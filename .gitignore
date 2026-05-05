@@ -141,3 +141,12 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# Chrome profile
+data/chrome-profile/
+
+# Database
+data/opportunity.db
+
+# Models cache
+data/models/

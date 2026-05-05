@@ -1,0 +1,888 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>个人创业机会情报系统</title>
+  <style>
+    :root {
+      --paper: #f7f0df;
+      --ink: #242018;
+      --muted: #766d5e;
+      --line: #ded0b8;
+      --clay: #b85c38;
+      --clay-dark: #74351f;
+      --moss: #60724f;
+      --gold: #c99327;
+      --sky: #2f6f89;
+      --card: rgba(255, 251, 240, 0.88);
+      --shadow: 0 18px 60px rgba(80, 55, 25, 0.16);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(184, 92, 56, 0.18), transparent 30%),
+        radial-gradient(circle at 88% 0%, rgba(47, 111, 137, 0.16), transparent 28%),
+        linear-gradient(135deg, #fbf3df 0%, #efe1c3 45%, #f8ecd0 100%);
+    }
+
+    header {
+      padding: 34px clamp(18px, 4vw, 52px) 18px;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 20px;
+      align-items: end;
+      max-width: 1220px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: clamp(30px, 5vw, 58px);
+      letter-spacing: -1.5px;
+    }
+
+    .subtitle {
+      margin: 10px 0 0;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    .stat-pill {
+      min-width: 180px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: rgba(255, 250, 236, 0.72);
+      box-shadow: var(--shadow);
+    }
+
+    .stat-pill strong {
+      display: block;
+      font-size: 30px;
+    }
+
+    main {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 0 clamp(18px, 4vw, 52px) 42px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding: 10px 0 18px;
+    }
+
+    .tab {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 10px 16px;
+      background: rgba(255, 251, 240, 0.72);
+      color: var(--muted);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 160ms ease, background 160ms ease, color 160ms ease;
+    }
+
+    .tab:hover {
+      transform: translateY(-1px);
+    }
+
+    .tab.active {
+      background: var(--ink);
+      color: #fff8e8;
+      border-color: var(--ink);
+    }
+
+    .panel {
+      display: none;
+      animation: rise 260ms ease both;
+    }
+
+    .panel.active {
+      display: block;
+    }
+
+    @keyframes rise {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .toolbar,
+    .section {
+      margin-bottom: 18px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(10px);
+    }
+
+    .section h2,
+    .section h3 {
+      margin: 0 0 14px;
+      font-family: Georgia, "Times New Roman", serif;
+    }
+
+    .count {
+      color: var(--clay-dark);
+      font-weight: 700;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: rgba(255, 253, 246, 0.92);
+      box-shadow: 0 12px 32px rgba(60, 42, 20, 0.1);
+    }
+
+    .card h3 {
+      margin: 0;
+      font-size: 20px;
+    }
+
+    .summary,
+    .risk,
+    .meta {
+      color: var(--muted);
+      line-height: 1.65;
+    }
+
+    .risk {
+      padding: 10px 12px;
+      border-left: 4px solid var(--clay);
+      background: rgba(184, 92, 56, 0.08);
+      border-radius: 12px;
+    }
+
+    .skills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .skill {
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(96, 114, 79, 0.14);
+      color: var(--moss);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .actions,
+    .row,
+    form {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+    }
+
+    button {
+      padding: 9px 13px;
+      color: #fff8e8;
+      background: var(--ink);
+      cursor: pointer;
+      transition: transform 140ms ease, opacity 140ms ease;
+    }
+
+    button:hover:not(:disabled) {
+      transform: translateY(-1px);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .secondary {
+      color: var(--ink);
+      background: #fff8e8;
+    }
+
+    .danger {
+      background: var(--clay);
+    }
+
+    input,
+    select,
+    textarea {
+      min-height: 42px;
+      padding: 9px 12px;
+      background: rgba(255, 253, 246, 0.9);
+      color: var(--ink);
+    }
+
+    input[type="checkbox"] {
+      min-height: auto;
+      width: 18px;
+      height: 18px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 98px;
+      resize: vertical;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      overflow: hidden;
+      border-radius: 18px;
+    }
+
+    th,
+    td {
+      padding: 11px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--muted);
+      font-size: 13px;
+      background: rgba(36, 32, 24, 0.05);
+    }
+
+    a {
+      color: var(--sky);
+      overflow-wrap: anywhere;
+    }
+
+    .source-item {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: rgba(255, 253, 246, 0.78);
+      cursor: pointer;
+    }
+
+    .source-item.selected {
+      border-color: var(--clay);
+      box-shadow: inset 0 0 0 2px rgba(184, 92, 56, 0.15);
+    }
+
+    .log {
+      height: 240px;
+      overflow: auto;
+      padding: 14px;
+      border-radius: 18px;
+      background: #211d16;
+      color: #f7e6bf;
+      font-family: Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+
+    .empty {
+      padding: 24px;
+      border: 1px dashed var(--line);
+      border-radius: 20px;
+      color: var(--muted);
+      background: rgba(255, 253, 246, 0.5);
+    }
+
+    .notice {
+      display: none;
+      margin-top: 12px;
+      padding: 11px 13px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: rgba(96, 114, 79, 0.12);
+      color: var(--moss);
+      font-weight: 700;
+    }
+
+    .notice.error {
+      background: rgba(184, 92, 56, 0.12);
+      color: var(--clay-dark);
+    }
+
+    @media (max-width: 720px) {
+      .hero {
+        grid-template-columns: 1fr;
+      }
+
+      input,
+      select,
+      button {
+        width: 100%;
+      }
+
+      table {
+        display: block;
+        overflow-x: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="hero">
+      <div>
+        <h1>个人创业机会情报系统</h1>
+        <p class="subtitle">从人工触发采集到 AI 研判，再到方向去重和标签沉淀。让混乱信息变成一张可行动的机会地图。</p>
+      </div>
+      <div class="stat-pill">
+        <span>待查看方向</span>
+        <strong id="heroPending">0</strong>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <nav class="tabs">
+      <button class="tab active" data-tab="pending">待查看</button>
+      <button class="tab" data-tab="focus">重点关注</button>
+      <button class="tab" data-tab="consider">可以考虑</button>
+      <button class="tab" data-tab="later">稍后再看</button>
+      <button class="tab" data-tab="manage">采集管理</button>
+      <button class="tab" data-tab="stats">统计</button>
+    </nav>
+
+    <section id="panel-pending" class="panel active">
+      <div class="toolbar">待查看数量：<span class="count" id="pendingCount">0</span></div>
+      <div id="pendingList" class="grid"></div>
+    </section>
+
+    <section id="panel-focus" class="panel">
+      <div class="toolbar">重点关注方向</div>
+      <div id="focusList" class="grid"></div>
+    </section>
+
+    <section id="panel-consider" class="panel">
+      <div class="toolbar">可以考虑方向</div>
+      <div id="considerList" class="grid"></div>
+    </section>
+
+    <section id="panel-later" class="panel">
+      <div class="toolbar">稍后再看方向</div>
+      <div id="laterList" class="grid"></div>
+    </section>
+
+    <section id="panel-manage" class="panel">
+      <div class="section">
+        <h2>采集触发</h2>
+        <div class="actions">
+          <button id="crawlAllBtn">采集全部</button>
+        </div>
+        <div id="sourceCrawlButtons" class="row" style="margin-top: 12px;"></div>
+        <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
+      </div>
+
+      <div class="section">
+        <h2>采集源管理</h2>
+        <form id="sourceForm">
+          <input name="name" placeholder="名称" required>
+          <input name="url" placeholder="URL" required>
+          <button type="submit" id="sourceSubmitBtn">新增采集源</button>
+        </form>
+        <div id="sourceNotice" class="notice"></div>
+        <div id="sourceList" class="grid" style="margin-top: 14px;"></div>
+      </div>
+
+      <div id="ruleArea" style="display: none;">
+        <div class="section">
+          <h2>URL过滤规则：<span id="selectedSourceName"></span></h2>
+          <form id="urlRuleForm">
+            <select name="ruleType">
+              <option value="include">include</option>
+              <option value="exclude">exclude</option>
+            </select>
+            <select name="matchType">
+              <option value="contains">contains</option>
+              <option value="starts_with">starts_with</option>
+              <option value="ends_with">ends_with</option>
+              <option value="regex">regex</option>
+            </select>
+            <input name="pattern" placeholder="匹配内容" required>
+            <input name="description" placeholder="说明">
+            <button type="submit">新增规则</button>
+          </form>
+          <div id="urlRuleList" style="margin-top: 14px;"></div>
+          <h3 style="margin-top: 18px;">规则测试</h3>
+          <textarea id="testUrls" placeholder="每行一个URL"></textarea>
+          <button id="testUrlRulesBtn" class="secondary">测试URL</button>
+          <div id="urlTestResult" style="margin-top: 12px;"></div>
+        </div>
+
+        <div class="section">
+          <h2>内容清洗规则</h2>
+          <form id="cleanRuleForm">
+            <select name="ruleType">
+              <option value="css_selector">css_selector</option>
+              <option value="keyword">keyword</option>
+            </select>
+            <input name="pattern" placeholder="选择器或关键词" required>
+            <input name="description" placeholder="说明">
+            <button type="submit">新增规则</button>
+          </form>
+          <div id="cleanRuleList" style="margin-top: 14px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-stats" class="panel">
+      <div class="section">
+        <h2>总体统计</h2>
+        <div id="statsCards" class="grid"></div>
+      </div>
+      <div class="section">
+        <h2>采集源命中率</h2>
+        <div id="sourceStats"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      activeTab: 'pending',
+      sources: [],
+      selectedSource: null,
+      crawling: false,
+    };
+
+    const labels = {
+      pending: '待查看',
+      focus: '重点关注',
+      consider: '可以考虑',
+      later: '稍后再看',
+      rejected: '不适合',
+    };
+
+    function $(selector) {
+      return document.querySelector(selector);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }
+
+    async function api(url, options = {}) {
+      const response = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options,
+      });
+
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+
+      return response.json();
+    }
+
+    function setActiveTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll('.tab').forEach((item) => {
+        item.classList.toggle('active', item.dataset.tab === tab);
+      });
+      document.querySelectorAll('.panel').forEach((item) => {
+        item.classList.toggle('active', item.id === `panel-${tab}`);
+      });
+
+      if (['pending', 'focus', 'consider', 'later'].includes(tab)) {
+        loadDirections(tab);
+      }
+      if (tab === 'manage') {
+        loadSources();
+      }
+      if (tab === 'stats') {
+        loadStats();
+      }
+    }
+
+    function renderDirectionCard(direction, mode) {
+      const skills = Array.isArray(direction.required_skills) ? direction.required_skills : [];
+      const links = direction.post_urls || [];
+      const stars = '★'.repeat(Number(direction.solo_score || 0)).slice(0, 10);
+      const actions = mode === 'pending'
+        ? `<div class="actions">
+            <button onclick="setLabel(${direction.id}, 'focus')">⭐重点关注</button>
+            <button onclick="setLabel(${direction.id}, 'consider')" class="secondary">✅可以考虑</button>
+            <button onclick="setLabel(${direction.id}, 'later')" class="secondary">🕐稍后再看</button>
+            <button onclick="setLabel(${direction.id}, 'rejected')" class="danger">❌不适合</button>
+          </div>`
+        : mode === 'later'
+          ? `<div class="actions"><button onclick="setLabel(${direction.id}, 'consider')">移入可考虑</button></div>`
+          : '';
+
+      return `<article class="card" id="direction-${direction.id}">
+        <h3>${escapeHtml(direction.title)}</h3>
+        <div class="summary">${escapeHtml(direction.summary)}</div>
+        <div class="skills">${skills.map((skill) => `<span class="skill">${escapeHtml(skill)}</span>`).join('')}</div>
+        <div class="meta">资金：${escapeHtml(direction.required_capital || '未知')}</div>
+        <div class="meta">独立评分：${escapeHtml(stars || '-')} ${escapeHtml(direction.solo_score || '')}</div>
+        <div class="meta">关联帖子：${escapeHtml(direction.post_count || links.length || 0)} 条</div>
+        <div class="risk">${escapeHtml(direction.risk_points || '暂无风险描述')}</div>
+        <div>${links.map((url) => `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`).join('<br>')}</div>
+        ${actions}
+      </article>`;
+    }
+
+    async function loadDirections(label) {
+      const list = await api(`/api/directions/${label}`);
+      const target = $(`#${label}List`);
+      if (!target) return;
+
+      target.innerHTML = list.length
+        ? list.map((item) => renderDirectionCard(item, label)).join('')
+        : `<div class="empty">这里暂时没有「${labels[label]}」方向。</div>`;
+
+      if (label === 'pending') {
+        $('#pendingCount').textContent = list.length;
+        $('#heroPending').textContent = list.length;
+      }
+    }
+
+    async function setLabel(id, label) {
+      await api(`/api/directions/${id}/label`, {
+        method: 'POST',
+        body: JSON.stringify({ label }),
+      });
+
+      const card = $(`#direction-${id}`);
+      if (card) card.remove();
+      if (state.activeTab === 'pending') {
+        const count = Math.max(0, Number($('#pendingCount').textContent) - 1);
+        $('#pendingCount').textContent = count;
+        $('#heroPending').textContent = count;
+      }
+    }
+
+    async function loadSources() {
+      state.sources = await api('/api/sources');
+      if (state.selectedSource) {
+        const fresh = state.sources.find((item) => item.id === state.selectedSource.id);
+        state.selectedSource = fresh || null;
+      }
+      renderSources();
+      renderCrawlButtons();
+    }
+
+    function renderCrawlButtons() {
+      $('#sourceCrawlButtons').innerHTML = state.sources.map((source) => (
+        `<button onclick="crawlSource(${source.id})" ${state.crawling ? 'disabled' : ''}>立即采集：${escapeHtml(source.name)}</button>`
+      )).join('');
+    }
+
+    function renderSources() {
+      $('#sourceList').innerHTML = state.sources.length
+        ? state.sources.map((source) => `<div class="source-item ${state.selectedSource?.id === source.id ? 'selected' : ''}" onclick="selectSource(${source.id})">
+            <strong>${escapeHtml(source.name)}</strong>
+            <div><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></div>
+            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% ｜ 最后采集：${escapeHtml(source.last_crawled_at || '-')}</div>
+            <label class="row" onclick="event.stopPropagation()">
+              <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)"> 启用
+            </label>
+          </div>`).join('')
+        : '<div class="empty">还没有采集源，先添加一个列表页 URL。</div>';
+    }
+
+    async function toggleSource(id, isActive) {
+      await api(`/api/sources/${id}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ isActive }),
+      });
+      await loadSources();
+    }
+
+    async function selectSource(id) {
+      state.selectedSource = state.sources.find((source) => source.id === id);
+      $('#ruleArea').style.display = state.selectedSource ? 'block' : 'none';
+      $('#selectedSourceName').textContent = state.selectedSource?.name || '';
+      renderSources();
+      await Promise.all([loadUrlRules(), loadCleanRules()]);
+    }
+
+    function ruleTable(rows, type) {
+      if (!rows.length) return '<div class="empty">暂无规则。</div>';
+
+      const isUrl = type === 'url';
+      return `<table>
+        <thead>
+          <tr>
+            <th>类型</th>
+            ${isUrl ? '<th>匹配方式</th>' : ''}
+            <th>内容</th>
+            <th>说明</th>
+            <th>启用</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((rule) => `<tr>
+            <td>${escapeHtml(rule.rule_type)}</td>
+            ${isUrl ? `<td>${escapeHtml(rule.match_type)}</td>` : ''}
+            <td>${escapeHtml(rule.pattern)}</td>
+            <td>${escapeHtml(rule.description || '')}</td>
+            <td><input type="checkbox" ${rule.is_active ? 'checked' : ''} onchange="${isUrl ? 'toggleUrlRule' : 'toggleCleanRule'}(${rule.id}, this.checked)"></td>
+            <td><button class="danger" onclick="${isUrl ? 'deleteUrlRule' : 'deleteCleanRule'}(${rule.id})">删除</button></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    }
+
+    async function loadUrlRules() {
+      if (!state.selectedSource) return;
+      const rows = await api(`/api/sources/${state.selectedSource.id}/url-rules`);
+      $('#urlRuleList').innerHTML = ruleTable(rows, 'url');
+    }
+
+    async function loadCleanRules() {
+      if (!state.selectedSource) return;
+      const rows = await api(`/api/sources/${state.selectedSource.id}/clean-rules`);
+      $('#cleanRuleList').innerHTML = ruleTable(rows, 'clean');
+    }
+
+    async function toggleUrlRule(id, isActive) {
+      await api(`/api/url-rules/${id}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ isActive }),
+      });
+      await loadUrlRules();
+    }
+
+    async function deleteUrlRule(id) {
+      await api(`/api/url-rules/${id}`, { method: 'DELETE' });
+      await loadUrlRules();
+    }
+
+    async function toggleCleanRule(id, isActive) {
+      await api(`/api/clean-rules/${id}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ isActive }),
+      });
+      await loadCleanRules();
+    }
+
+    async function deleteCleanRule(id) {
+      await api(`/api/clean-rules/${id}`, { method: 'DELETE' });
+      await loadCleanRules();
+    }
+
+    function appendLog(message) {
+      const log = $('#crawlLog');
+      const time = new Date().toLocaleTimeString();
+      log.textContent += `[${time}] ${message}\n`;
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function showSourceNotice(message, type = 'success') {
+      const notice = $('#sourceNotice');
+      notice.textContent = message;
+      notice.classList.toggle('error', type === 'error');
+      notice.style.display = 'block';
+    }
+
+    async function postSse(url, button) {
+      if (state.crawling) return;
+      state.crawling = true;
+      button.disabled = true;
+      renderCrawlButtons();
+      appendLog(`开始请求：${url}`);
+
+      try {
+        const response = await fetch(url, { method: 'POST' });
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const chunks = buffer.split('\n\n');
+          buffer = chunks.pop();
+
+          for (const chunk of chunks) {
+            const line = chunk.split('\n').find((item) => item.startsWith('data: '));
+            if (!line) continue;
+
+            const payload = JSON.parse(line.slice(6));
+            if (payload.type === 'log') appendLog(payload.message);
+            if (payload.type === 'done') appendLog(`完成：${JSON.stringify(payload.stats)}`);
+          }
+        }
+      } catch (err) {
+        appendLog(`请求失败：${err.message}`);
+      } finally {
+        state.crawling = false;
+        button.disabled = false;
+        await loadSources();
+      }
+    }
+
+    function crawlSource(id) {
+      postSse(`/api/crawl/source/${id}`, event.currentTarget);
+    }
+
+    async function loadStats() {
+      const [stats, sources] = await Promise.all([
+        api('/api/stats'),
+        api('/api/sources'),
+      ]);
+
+      $('#statsCards').innerHTML = [
+        ['总帖子', stats.totalPosts],
+        ['总方向', stats.totalDirections],
+        ['待查看', stats.pending],
+        ['重点关注', stats.focus],
+        ['可以考虑', stats.consider],
+        ['稍后再看', stats.later],
+        ['不适合', stats.rejected],
+      ].map(([name, value]) => `<div class="card"><span class="meta">${name}</span><h3>${value}</h3></div>`).join('');
+
+      $('#sourceStats').innerHTML = sources.length
+        ? `<table>
+            <thead><tr><th>名称</th><th>URL</th><th>命中率</th><th>最后采集</th></tr></thead>
+            <tbody>${sources.map((source) => `<tr>
+              <td>${escapeHtml(source.name)}</td>
+              <td><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></td>
+              <td>${Math.round(Number(source.hit_rate || 0) * 100)}%</td>
+              <td>${escapeHtml(source.last_crawled_at || '-')}</td>
+            </tr>`).join('')}</tbody>
+          </table>`
+        : '<div class="empty">暂无采集源统计。</div>';
+    }
+
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => setActiveTab(tab.dataset.tab));
+    });
+
+    $('#sourceForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const submitBtn = $('#sourceSubmitBtn');
+      const data = Object.fromEntries(new FormData(form));
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = '保存中...';
+
+      try {
+        const result = await api('/api/sources', {
+          method: 'POST',
+          body: JSON.stringify(data),
+        });
+
+        form.reset();
+        await loadSources();
+
+        if (result.source) {
+          await selectSource(result.source.id);
+        }
+
+        showSourceNotice(
+          result.existed
+            ? `采集源已存在，已显示并选中：${result.source.name}`
+            : `采集源添加成功：${result.source.name}`,
+        );
+      } catch (err) {
+        showSourceNotice(`采集源添加失败：${err.message}`, 'error');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '新增采集源';
+      }
+    });
+
+    $('#urlRuleForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!state.selectedSource) return;
+      const data = Object.fromEntries(new FormData(event.currentTarget));
+      await api(`/api/sources/${state.selectedSource.id}/url-rules`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      event.currentTarget.reset();
+      await loadUrlRules();
+    });
+
+    $('#cleanRuleForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!state.selectedSource) return;
+      const data = Object.fromEntries(new FormData(event.currentTarget));
+      await api(`/api/sources/${state.selectedSource.id}/clean-rules`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      event.currentTarget.reset();
+      await loadCleanRules();
+    });
+
+    $('#testUrlRulesBtn').addEventListener('click', async () => {
+      if (!state.selectedSource) return;
+      const urls = $('#testUrls').value.split('\n').map((url) => url.trim()).filter(Boolean);
+      const rows = await api(`/api/sources/${state.selectedSource.id}/url-rules/test`, {
+        method: 'POST',
+        body: JSON.stringify({ urls }),
+      });
+
+      $('#urlTestResult').innerHTML = rows.length
+        ? `<table>
+            <thead><tr><th>结果</th><th>URL</th><th>命中规则</th></tr></thead>
+            <tbody>${rows.map((row) => `<tr>
+              <td>${row.passed ? '✅通过' : '❌被过滤'}</td>
+              <td>${escapeHtml(row.url)}</td>
+              <td>${row.matchedRule ? `${escapeHtml(row.matchedRule.rule_type)} / ${escapeHtml(row.matchedRule.pattern)}` : '-'}</td>
+            </tr>`).join('')}</tbody>
+          </table>`
+        : '<div class="empty">请输入要测试的 URL。</div>';
+    });
+
+    $('#crawlAllBtn').addEventListener('click', (event) => {
+      postSse('/api/crawl/all', event.currentTarget);
+    });
+
+    loadDirections('pending').catch((err) => console.error(err));
+  </script>
+</body>
+</html>
