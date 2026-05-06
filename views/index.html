@@ -686,20 +686,30 @@
       }
     }
 
+    function renderDirectionLabelActions(direction, mode) {
+      const labelButtons = [
+        ['pending', '待查看', 'secondary'],
+        ['focus', '重点关注', ''],
+        ['consider', '可以考虑', 'secondary'],
+        ['later', '稍后再看', 'secondary'],
+        ['rejected', '不适合', 'danger'],
+      ];
+
+      const buttons = labelButtons
+        .filter(([label]) => label !== mode)
+        .map(([label, text, className]) => (
+          `<button onclick="setLabel(${direction.id}, '${label}')" class="${className}">${escapeHtml(text)}</button>`
+        ))
+        .join('');
+
+      return `<div class="actions">${buttons}</div>`;
+    }
+
     function renderDirectionCard(direction, mode) {
       const skills = Array.isArray(direction.required_skills) ? direction.required_skills : [];
       const links = direction.post_urls || [];
       const stars = '★'.repeat(Number(direction.solo_score || 0)).slice(0, 10);
-      const actions = mode === 'pending'
-        ? `<div class="actions">
-            <button onclick="setLabel(${direction.id}, 'focus')">⭐重点关注</button>
-            <button onclick="setLabel(${direction.id}, 'consider')" class="secondary">✅可以考虑</button>
-            <button onclick="setLabel(${direction.id}, 'later')" class="secondary">🕐稍后再看</button>
-            <button onclick="setLabel(${direction.id}, 'rejected')" class="danger">❌不适合</button>
-          </div>`
-        : mode === 'later'
-          ? `<div class="actions"><button onclick="setLabel(${direction.id}, 'consider')">移入可考虑</button></div>`
-          : '';
+      const actions = renderDirectionLabelActions(direction, mode);
 
       return `<article class="card" id="direction-${direction.id}">
         <h3>${escapeHtml(direction.title)}</h3>
@@ -765,6 +775,12 @@
         const count = Math.max(0, Number($('#pendingCount').textContent) - 1);
         $('#pendingCount').textContent = count;
         $('#heroPending').textContent = count;
+      }
+
+      if (state.activeTab === 'rejected') {
+        await loadRejectedDirections(state.rejectedPage);
+      } else if (['focus', 'consider', 'later'].includes(state.activeTab)) {
+        await loadDirections(state.activeTab);
       }
     }
 
