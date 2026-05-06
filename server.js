@@ -457,8 +457,14 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
   }
 }));
 
-app.get('/api/directions/:label', (req, res) => {
-  res.json(db.getDirectionsByLabel(req.params.label));
+app.get('/api/directions/:label/page', (req, res) => {
+  if (!DIRECTION_LABELS.has(req.params.label)) {
+    return badRequest(res, 'invalid label');
+  }
+
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  res.json(db.getDirectionsByLabelPaged(req.params.label, page, pageSize));
 });
 
 app.get('/api/directions/:id/posts', (req, res) => {
@@ -470,6 +476,10 @@ app.get('/api/directions/:id/posts', (req, res) => {
   const page = Number(req.query.page) || 1;
   const pageSize = Number(req.query.pageSize) || 20;
   res.json(db.getDirectionPosts(directionId, page, pageSize));
+});
+
+app.get('/api/directions/:label', (req, res) => {
+  res.json(db.getDirectionsByLabel(req.params.label));
 });
 
 app.post('/api/directions/:id/label', (req, res) => {

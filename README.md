@@ -191,6 +191,7 @@ AI 分析提取的创业方向支持以下标签，可在 Web 界面中为每个
 | POST | `/api/crawl/source/:sourceId` | 采集指定源（SSE 实时日志） |
 | POST | `/api/crawl/all` | 采集所有源（SSE 实时日志） |
 | GET | `/api/directions/:label` | 按标签获取方向列表 |
+| GET | `/api/directions/:label/page` | 分页获取某个标签的方向列表 |
 | GET | `/api/directions/:id/posts` | 分页查看某个方向关联的 URL |
 | POST | `/api/directions/:id/label` | 更新方向标签 |
 | GET | `/api/stats` | 获取统计数据 |
@@ -229,6 +230,7 @@ AI 分析提取的创业方向支持以下标签，可在 Web 界面中为每个
 - 每个采集源卡片可以点击“查看采集URL”，按采集时间从近到远分页查看 URL、标题、价值判断和关联方向。
 - 每个方向卡片可以点击“查看相关URL”，按采集时间从近到远分页查看提到该方向的 URL、标题和采集源信息。
 - 一篇帖子可以关联多个创业方向，关联关系保存在 `post_directions` 表中。
+- Web 界面包含“不适合”tab，位于“稍后再看”后面，用于分页查看已标记为 `rejected` 的方向。
 - 在“采集管理”中可以清空某个采集源已采集的数据；点击清空后会弹出确认框，需要勾选复选框才能最终删除。该操作会删除该源的帖子和已见 URL，并更新相关方向的帖子计数；不会删除采集源本身、规则配置或方向。
 - `seen_urls` 只在帖子已入库或确认已处理后写入；如果页面抓取或 AI 分析失败，下次采集仍会重试。
 - 正文超过 `MAX_CONTENT_CHARS` 会自动截断，以控制 token 消耗。

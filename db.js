@@ -417,6 +417,50 @@ function getDirectionsByLabel(label) {
   }));
 }
 
+function getDirectionsByLabelPaged(label, page = 1, pageSize = 20) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
+  const offset = (safePage - 1) * safePageSize;
+
+  const total = db
+    .prepare('SELECT COUNT(*) AS count FROM directions WHERE label = ?')
+    .get(label).count;
+
+  const directions = db
+    .prepare(`
+      SELECT *
+      FROM directions
+      WHERE label = @label
+      ORDER BY created_at DESC, id DESC
+      LIMIT @limit OFFSET @offset
+    `)
+    .all({
+      label,
+      limit: safePageSize,
+      offset,
+    })
+    .map(parseDirection);
+
+  const postsStmt = db.prepare(`
+    SELECT p.url
+    FROM posts p
+    JOIN post_directions pd ON pd.post_id = p.id
+    WHERE pd.direction_id = ?
+    ORDER BY p.crawled_at DESC, p.id DESC
+  `);
+
+  return {
+    items: directions.map((direction) => ({
+      ...direction,
+      post_urls: postsStmt.all(direction.id).map((post) => post.url),
+    })),
+    total,
+    page: safePage,
+    pageSize: safePageSize,
+    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+  };
+}
+
 function getDirectionPosts(directionId, page = 1, pageSize = 20) {
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
@@ -569,6 +613,7 @@ module.exports = {
   refreshDirectionPostCount,
   addPostDirection,
   getDirectionsByLabel,
+  getDirectionsByLabelPaged,
   getDirectionPosts,
   getRejectedSummary,
   getStats,

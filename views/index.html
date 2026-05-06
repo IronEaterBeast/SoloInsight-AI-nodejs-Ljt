@@ -448,6 +448,7 @@
       <button class="tab" data-tab="focus">重点关注</button>
       <button class="tab" data-tab="consider">可以考虑</button>
       <button class="tab" data-tab="later">稍后再看</button>
+      <button class="tab" data-tab="rejected">不适合</button>
       <button class="tab" data-tab="manage">采集管理</button>
       <button class="tab" data-tab="stats">统计</button>
     </nav>
@@ -470,6 +471,16 @@
     <section id="panel-later" class="panel">
       <div class="toolbar">稍后再看方向</div>
       <div id="laterList" class="grid"></div>
+    </section>
+
+    <section id="panel-rejected" class="panel">
+      <div class="toolbar">不适合方向</div>
+      <div id="rejectedList" class="grid"></div>
+      <div class="pagination">
+        <button id="prevRejectedBtn" class="secondary">上一页</button>
+        <span class="meta" id="rejectedPageInfo"></span>
+        <button id="nextRejectedBtn" class="secondary">下一页</button>
+      </div>
     </section>
 
     <section id="panel-manage" class="panel">
@@ -604,6 +615,9 @@
       directionUrlListPageSize: 20,
       directionUrlListTotalPages: 1,
       directionsById: {},
+      rejectedPage: 1,
+      rejectedPageSize: 20,
+      rejectedTotalPages: 1,
     };
 
     const labels = {
@@ -657,8 +671,12 @@
         item.classList.toggle('active', item.id === `panel-${tab}`);
       });
 
-      if (['pending', 'focus', 'consider', 'later'].includes(tab)) {
-        loadDirections(tab);
+      if (['pending', 'focus', 'consider', 'later', 'rejected'].includes(tab)) {
+        if (tab === 'rejected') {
+          loadRejectedDirections(1);
+        } else {
+          loadDirections(tab);
+        }
       }
       if (tab === 'manage') {
         loadSources();
@@ -715,6 +733,24 @@
         $('#pendingCount').textContent = list.length;
         $('#heroPending').textContent = list.length;
       }
+    }
+
+    async function loadRejectedDirections(page = state.rejectedPage) {
+      const data = await api(`/api/directions/rejected/page?page=${page}&pageSize=${state.rejectedPageSize}`);
+      const list = data.items || [];
+      list.forEach((direction) => {
+        state.directionsById[direction.id] = direction;
+      });
+
+      $('#rejectedList').innerHTML = list.length
+        ? list.map((item) => renderDirectionCard(item, 'rejected')).join('')
+        : '<div class="empty">这里暂时没有「不适合」方向。</div>';
+
+      state.rejectedPage = data.page;
+      state.rejectedTotalPages = data.totalPages;
+      $('#rejectedPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+      $('#prevRejectedBtn').disabled = data.page <= 1;
+      $('#nextRejectedBtn').disabled = data.page >= data.totalPages;
     }
 
     async function setLabel(id, label) {
@@ -804,8 +840,12 @@
         appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条，已更新方向计数 ${detail.updatedDirections || 0} 个`);
         closeClearSourceDataModal();
         await loadSources();
-        if (['pending', 'focus', 'consider', 'later'].includes(state.activeTab)) {
-          await loadDirections(state.activeTab);
+        if (['pending', 'focus', 'consider', 'later', 'rejected'].includes(state.activeTab)) {
+          if (state.activeTab === 'rejected') {
+            await loadRejectedDirections(state.rejectedPage);
+          } else {
+            await loadDirections(state.activeTab);
+          }
         }
       } catch (err) {
         appendLog(`清空失败：${err.message}`);
@@ -1226,6 +1266,13 @@
       if (event.target.id === 'sourceUrlsModal') {
         closeSourceUrlsModal();
       }
+    });
+
+    $('#prevRejectedBtn').addEventListener('click', () => {
+      loadRejectedDirections(Math.max(1, state.rejectedPage - 1));
+    });
+    $('#nextRejectedBtn').addEventListener('click', () => {
+      loadRejectedDirections(Math.min(state.rejectedTotalPages, state.rejectedPage + 1));
     });
 
     $('#prevDirectionUrlsBtn').addEventListener('click', () => {
