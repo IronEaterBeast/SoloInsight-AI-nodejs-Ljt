@@ -15,7 +15,49 @@ function stripJsonMarkdown(content) {
     .trim();
 }
 
+function parseJsonResponse(content) {
+  const stripped = stripJsonMarkdown(content);
+
+  try {
+    return JSON.parse(stripped);
+  } catch (err) {
+    const start = stripped.indexOf('{');
+    const end = stripped.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(stripped.slice(start, end + 1));
+    }
+    throw err;
+  }
+}
+
+function normalizeAnalysis(analysis) {
+  if (!analysis || typeof analysis !== 'object') {
+    return null;
+  }
+
+  if (!analysis.is_valuable) {
+    return { is_valuable: false };
+  }
+
+  return {
+    is_valuable: true,
+    title: String(analysis.title || '').slice(0, 80),
+    summary: String(analysis.summary || '').slice(0, 300),
+    required_skills: Array.isArray(analysis.required_skills)
+      ? analysis.required_skills.map((item) => String(item)).filter(Boolean).slice(0, 10)
+      : [],
+    required_capital: String(analysis.required_capital || ''),
+    solo_score: Math.max(0, Math.min(10, Number(analysis.solo_score) || 0)),
+    risk_points: String(analysis.risk_points || ''),
+  };
+}
+
 async function analyzePost(title, content, rejectedSummary) {
+  if (!config.DEEPSEEK_API_KEY) {
+    console.error('[AI] 未设置 DEEPSEEK_API_KEY，跳过分析');
+    return null;
+  }
+
   try {
     const completion = await client.chat.completions.create({
       model: config.DEEPSEEK_CHAT_MODEL,
@@ -57,7 +99,7 @@ ${rejectedSummary || ''}`,
       return null;
     }
 
-    return JSON.parse(stripJsonMarkdown(rawContent));
+    return normalizeAnalysis(parseJsonResponse(rawContent));
   } catch (err) {
     console.error('[AI] 分析失败:', err);
     return null;

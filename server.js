@@ -40,6 +40,32 @@ function asyncHandler(fn) {
   };
 }
 
+const DIRECTION_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'rejected']);
+const URL_RULE_TYPES = new Set(['include', 'exclude']);
+const URL_MATCH_TYPES = new Set(['contains', 'starts_with', 'ends_with', 'regex']);
+const CLEAN_RULE_TYPES = new Set(['css_selector', 'keyword']);
+
+function badRequest(res, message) {
+  return res.status(400).json({ error: message });
+}
+
+function requireString(value, fieldName, maxLength = 1000) {
+  const text = String(value || '').trim();
+  if (!text) {
+    throw new Error(`${fieldName} is required`);
+  }
+  return text.slice(0, maxLength);
+}
+
+function normalizeHttpUrl(value) {
+  const url = requireString(value, 'url', 2000);
+  const parsed = new URL(url);
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error('url must start with http:// or https://');
+  }
+  return parsed.href;
+}
+
 async function launchBrowserSession() {
   const session = await crawler.launchBrowser(config.CHROME_DEBUG_URL);
   if (session?.page) {
@@ -118,7 +144,6 @@ async function processSource(source, page, res) {
 
   const newUrls = filteredUrls.filter((url) => !db.urlSeen(url));
   stats.newUrls = newUrls.length;
-  db.markUrlsSeen(newUrls, source.id);
   sendLog(res, `新链接${stats.newUrls}个`);
 
   const rejectedSummary = db.getRejectedSummary();
@@ -128,6 +153,7 @@ async function processSource(source, page, res) {
     sendLog(res, `[${i + 1}/${newUrls.length}] ${url}`);
 
     if (db.postExists(url)) {
+      db.markUrlsSeen([url], source.id);
       stats.skipped += 1;
       sendLog(res, '已入库，跳过');
       continue;
@@ -156,6 +182,7 @@ async function processSource(source, page, res) {
 
     if (!analysis.is_valuable) {
       db.addPost(source.id, url, post.title, content, post.rawContent, null, 0);
+      db.markUrlsSeen([url], source.id);
       stats.processed += 1;
       sendLog(res, '无价值跳过');
       continue;
@@ -188,6 +215,7 @@ async function processSource(source, page, res) {
     }
 
     db.addPost(source.id, url, post.title, content, post.rawContent, finalDirectionId, 1);
+    db.markUrlsSeen([url], source.id);
     stats.processed += 1;
     stats.valuable += 1;
   }
@@ -207,14 +235,19 @@ app.get('/api/sources', (req, res) => {
 });
 
 app.post('/api/sources', (req, res) => {
-  const { name, url } = req.body;
-  const existing = db.getSources().find((source) => source.url === url);
-  const source = db.addSource(name, url);
-  res.json({
-    ok: true,
-    source,
-    existed: Boolean(existing),
-  });
+  try {
+    const name = requireString(req.body.name, 'name', 120);
+    const url = normalizeHttpUrl(req.body.url);
+    const existing = db.getSources().find((source) => source.url === url);
+    const source = db.addSource(name, url);
+    res.json({
+      ok: true,
+      source,
+      existed: Boolean(existing),
+    });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
 });
 
 app.post('/api/sources/:id/toggle', (req, res) => {
@@ -227,7 +260,25 @@ app.get('/api/sources/:sid/url-rules', (req, res) => {
 });
 
 app.post('/api/sources/:sid/url-rules', (req, res) => {
-  const { ruleType, matchType, pattern, description } = req.body;
+  const { ruleType, matchType } = req.body;
+  if (!URL_RULE_TYPES.has(ruleType)) {
+    return badRequest(res, 'invalid ruleType');
+  }
+  if (!URL_MATCH_TYPES.has(matchType)) {
+    return badRequest(res, 'invalid matchType');
+  }
+
+  let pattern;
+  try {
+    pattern = requireString(req.body.pattern, 'pattern', 2000);
+    if (matchType === 'regex') {
+      new RegExp(pattern);
+    }
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  const description = String(req.body.description || '').trim().slice(0, 500);
   const result = db.addUrlRule(req.params.sid, ruleType, matchType, pattern, description);
   res.json({ ok: true, id: result.lastInsertRowid });
 });
@@ -244,7 +295,8 @@ app.delete('/api/url-rules/:id', (req, res) => {
 
 app.post('/api/sources/:sid/url-rules/test', (req, res) => {
   const rules = db.getUrlRules(req.params.sid);
-  res.json(testUrlRules(req.body.urls || [], rules));
+  const urls = Array.isArray(req.body.urls) ? req.body.urls.map((url) => String(url).trim()).filter(Boolean) : [];
+  res.json(testUrlRules(urls, rules));
 });
 
 app.get('/api/sources/:sid/clean-rules', (req, res) => {
@@ -252,7 +304,19 @@ app.get('/api/sources/:sid/clean-rules', (req, res) => {
 });
 
 app.post('/api/sources/:sid/clean-rules', (req, res) => {
-  const { ruleType, pattern, description } = req.body;
+  const { ruleType } = req.body;
+  if (!CLEAN_RULE_TYPES.has(ruleType)) {
+    return badRequest(res, 'invalid ruleType');
+  }
+
+  let pattern;
+  try {
+    pattern = requireString(req.body.pattern, 'pattern', 2000);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  const description = String(req.body.description || '').trim().slice(0, 500);
   const result = db.addCleanRule(req.params.sid, ruleType, pattern, description);
   res.json({ ok: true, id: result.lastInsertRowid });
 });
@@ -339,6 +403,10 @@ app.get('/api/directions/:label', (req, res) => {
 });
 
 app.post('/api/directions/:id/label', (req, res) => {
+  if (!DIRECTION_LABELS.has(req.body.label)) {
+    return badRequest(res, 'invalid label');
+  }
+
   db.updateDirectionLabel(req.params.id, req.body.label);
   res.json({ ok: true });
 });

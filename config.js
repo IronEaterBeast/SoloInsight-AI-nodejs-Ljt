@@ -1,14 +1,24 @@
+function boolFromEnv(name, fallback) {
+  const value = process.env[name];
+  if (value === undefined) return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());
+}
+
+function numberFromEnv(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) ? value : fallback;
+}
+
 module.exports = {
   DEEPSEEK_API_KEY: 'sk-a395b9edbd5245909039a2e6fa08e514',
-  DEEPSEEK_BASE_URL: 'https://api.deepseek.com',
-  DEEPSEEK_CHAT_MODEL: 'deepseek-chat',
-  SIMILARITY_THRESHOLD: 0.85,
-  DB_PATH: './data/opportunity.db',
-  CHROME_DEBUG_URL: 'http://localhost:9222',
-  // 有头无头
-  PLAYWRIGHT_HEADLESS: false,
-  CRAWL_DELAY_MIN: 2000,
-  CRAWL_DELAY_MAX: 5000,
-  MAX_CONTENT_CHARS: 3000,
-  PORT: 3000,
+  DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+  DEEPSEEK_CHAT_MODEL: process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat',
+  SIMILARITY_THRESHOLD: numberFromEnv('SIMILARITY_THRESHOLD', 0.85),
+  DB_PATH: process.env.DB_PATH || './data/opportunity.db',
+  CHROME_DEBUG_URL: process.env.CHROME_DEBUG_URL || 'http://localhost:9222',
+  PLAYWRIGHT_HEADLESS: boolFromEnv('PLAYWRIGHT_HEADLESS', false),
+  CRAWL_DELAY_MIN: numberFromEnv('CRAWL_DELAY_MIN', 2000),
+  CRAWL_DELAY_MAX: numberFromEnv('CRAWL_DELAY_MAX', 5000),
+  MAX_CONTENT_CHARS: numberFromEnv('MAX_CONTENT_CHARS', 3000),
+  PORT: numberFromEnv('PORT', 3000),
 };

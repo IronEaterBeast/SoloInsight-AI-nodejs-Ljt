@@ -1,6 +1,6 @@
 # 个人创业机会情报系统
 
-这是一个运行在 Windows 本机的个人工具，用于从指定网页手动辅助采集帖子，通过 AI 分析提取创业方向，去重后存入本地数据库，并提供 Web 界面供用户浏览、打标签和触发采集。
+这是一个运行在 Windows 本机的个人工具，用于从指定网页手动采集帖子，通过 AI 分析提取创业方向，去重后存入本地 SQLite 数据库，并提供 Web 界面用于浏览、打标签和触发采集。
 
 采集通过 Web 界面手动触发，不使用定时任务。
 
@@ -8,7 +8,7 @@
 
 - Node.js 18+
 - Playwright 连接本机真实 Chrome
-- DeepSeek API，OpenAI 兼容格式，模型 `deepseek-chat`
+- DeepSeek API，OpenAI 兼容格式，默认模型 `deepseek-chat`
 - 本地向量模型 `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
 - better-sqlite3
 - Express + 原生 HTML/CSS/JS
@@ -24,22 +24,10 @@ npm install
 
 2. 设置 DeepSeek API Key。
 
-打开 `config.js`，把 `DEEPSEEK_API_KEY` 改成你的 DeepSeek API Key。
+打开 `config.js`，把 `DEEPSEEK_API_KEY` 改成你的 DeepSeek API Key：
 
 ```js
 DEEPSEEK_API_KEY: '你的key',
-```
-
-如果希望查看浏览器执行过程，保持默认有头模式：
-
-```js
-PLAYWRIGHT_HEADLESS: false,
-```
-
-如果希望后台无界面运行，可以改为：
-
-```js
-PLAYWRIGHT_HEADLESS: true,
 ```
 
 3. 双击 `start_chrome.bat` 启动独立 Chrome。
@@ -49,13 +37,13 @@ PLAYWRIGHT_HEADLESS: true,
 5. 可选：先运行采集验证脚本。
 
 ```bat
-node test.js
+npm run test:crawler
 ```
 
 6. 启动主服务：
 
 ```bat
-node server.js
+npm start
 ```
 
 7. 浏览器访问：
@@ -64,7 +52,7 @@ node server.js
 http://localhost:3000
 ```
 
-8. 在"采集管理"中新增采集源、配置 URL 过滤规则和内容清洗规则，然后手动触发采集。
+8. 在“采集管理”中新增采集源、配置 URL 过滤规则和内容清洗规则，然后手动触发采集。
 
 ## 使用假网站测试
 
@@ -78,7 +66,7 @@ http://localhost:3000
 | `fake-site/article-ai-shop.html` | 文章页：AI 商品图与详情页优化服务 |
 | `fake-site/article-local-service.html` | 文章页：社区家政预约聚合小站 |
 
-1. 启动假网站服务。
+1. 启动假网站服务：
 
 ```bat
 npm run fake-site
@@ -95,7 +83,7 @@ http://localhost:3100
 3. 可选：先用采集验证脚本测试列表页和文章页采集。
 
 ```bat
-node test.js
+npm run test:crawler
 ```
 
 当脚本提示输入列表页 URL 时，输入：
@@ -107,23 +95,23 @@ http://localhost:3100
 4. 如果要测试完整主系统，再打开一个命令行窗口启动主服务。
 
 ```bat
-node server.js
+npm start
 ```
 
-5. 打开 Web 界面。
+5. 打开 Web 界面：
 
 ```text
 http://localhost:3000
 ```
 
-6. 在"采集管理"中新增采集源。
+6. 在“采集管理”中新增采集源。
 
 | 字段 | 填写 |
 | --- | --- |
 | 名称 | 假网站 |
 | URL | `http://localhost:3100` |
 
-7. 选中"假网站"采集源，添加一条 URL include 规则。
+7. 选中“假网站”采集源，添加一条 URL include 规则。
 
 | 字段 | 填写 |
 | --- | --- |
@@ -132,31 +120,26 @@ http://localhost:3000
 | 内容 | `article-` |
 | 说明 | 只采集假网站文章页 |
 
-8. 点击该采集源的"立即采集"，观察下方 SSE 日志。
+8. 点击该采集源的“立即采集”，观察下方 SSE 日志。
 
 ## 后续使用
 
-1. 确认 DeepSeek API Key 已在 `config.js` 中设置。
-
-如果更换了 Key，直接修改 `config.js` 里的 `DEEPSEEK_API_KEY`。
-
+1. 确认 `config.js` 中已设置 `DEEPSEEK_API_KEY`。
 2. 双击 `start_chrome.bat` 启动独立 Chrome。
-
 3. 确认目标网站仍处于登录状态；如失效，在该 Chrome 中重新登录或完成验证。
-
-4. 启动主服务。
+4. 启动主服务：
 
 ```bat
-node server.js
+npm start
 ```
 
-5. 打开 Web 界面。
+5. 打开 Web 界面：
 
 ```text
 http://localhost:3000
 ```
 
-6. 在"采集管理"中点击"采集全部"或单个采集源的"立即采集"。
+6. 在“采集管理”中点击“采集全部”或单个采集源的“立即采集”。
 
 ## 方向标签系统
 
@@ -207,27 +190,9 @@ AI 分析提取的创业方向支持以下标签，可在 Web 界面中为每个
 | POST | `/api/directions/:id/label` | 更新方向标签 |
 | GET | `/api/stats` | 获取统计数据 |
 
-## 注意事项
-
-- `DEEPSEEK_API_KEY` 在 `config.js` 中设置；如果项目会提交到公开仓库，请不要提交真实 Key。
-- 向量模型首次运行会自动下载约 100MB，需要网络。
-- 向量模型缓存保存在项目目录 `data/models`，不会使用默认 C 盘缓存目录。
-- `start_chrome.bat` 使用独立 `data/chrome-profile`，不影响日常 Chrome。
-- `data/chrome-profile` 会保存登录状态，但网站仍可能要求重新登录或重新通过 Cloudflare。
-- `PLAYWRIGHT_HEADLESS` 在 `config.js` 中配置，默认 `false`，也就是有头模式，方便观察执行过程。
-- 如果已经通过 `start_chrome.bat` 启动真实 Chrome，采集模块会优先连接这个 Chrome；如果连接不上，才会按 `PLAYWRIGHT_HEADLESS` 启动 Playwright 浏览器。
-- `test.js` 只用于验证采集模块，不写入数据库，也不会调用 AI。
-- 假网站运行在 `http://localhost:3100`，主系统运行在 `http://localhost:3000`，两个服务需要分别启动。
-- 用假网站测试完整主系统时仍会调用 DeepSeek API 和本地向量模型；如果只想验证抓取链接和正文，请运行 `node test.js`。
-- 正式采集请使用 Web 界面中的"采集管理"，不要直接运行爬虫模块。
-- `seen_urls` 在列表页阶段过滤，`postExists` 在入库前二次校验。
-- 正文超过 3000 字符会自动截断，以控制 token 消耗。
-- 采集日志通过 SSE 实时推送，无需轮询。
-- 数据库默认路径为 `data/opportunity.db`。
-- 如果需要重新开始一个全新数据库，可以先停止服务，再备份或删除 `data/opportunity.db`。
-- 如果需要重新登录目标网站，可以删除 `data/chrome-profile` 后重新双击 `start_chrome.bat`。
-
 ## 配置文件
+
+主要配置在 `config.js` 中。除 `DEEPSEEK_API_KEY` 外，其他配置也支持用系统环境变量临时覆盖。
 
 | 配置项 | 说明 |
 | --- | --- |
@@ -243,6 +208,24 @@ AI 分析提取的创业方向支持以下标签，可在 Web 界面中为每个
 | `MAX_CONTENT_CHARS` | 正文最大字符数，默认 `3000` |
 | `PORT` | Web 服务端口，默认 `3000` |
 
+## 注意事项
+
+- 向量模型首次运行会自动下载约 100MB，需要网络。
+- 向量模型缓存保存在项目目录 `data/models`，不会使用默认 C 盘缓存目录。
+- `start_chrome.bat` 使用独立 `data/chrome-profile`，不影响日常 Chrome。
+- `data/chrome-profile` 会保存登录状态，但网站仍可能要求重新登录或重新通过 Cloudflare。
+- 如果已经通过 `start_chrome.bat` 启动真实 Chrome，采集模块会优先连接这个 Chrome；如果连接不上，才会按 `PLAYWRIGHT_HEADLESS` 启动 Playwright 浏览器。
+- `test.js` 只用于验证采集模块，不写入数据库，也不会调用 AI。
+- 假网站运行在 `http://localhost:3100`，主系统运行在 `http://localhost:3000`，两个服务需要分别启动。
+- 用假网站测试完整主系统时仍会调用 DeepSeek API 和本地向量模型；如果只想验证抓取链接和正文，请运行 `npm run test:crawler`。
+- 正式采集请使用 Web 界面中的“采集管理”，不要直接运行爬虫模块。
+- `seen_urls` 只在帖子已入库或确认已处理后写入；如果页面抓取或 AI 分析失败，下次采集仍会重试。
+- 正文超过 `MAX_CONTENT_CHARS` 会自动截断，以控制 token 消耗。
+- 采集日志通过 SSE 实时推送，无需轮询。
+- 数据库默认路径为 `data/opportunity.db`。
+- 如果需要重新开始一个全新数据库，可以先停止服务，再备份或删除 `data/opportunity.db`。
+- 如果需要重新登录目标网站，可以删除 `data/chrome-profile` 后重新双击 `start_chrome.bat`。
+
 ## 主要文件
 
 | 文件 | 说明 |
@@ -254,7 +237,7 @@ AI 分析提取的创业方向支持以下标签，可在 Web 界面中为每个
 | `db.js` | SQLite 数据库模块 |
 | `cleaner.js` | HTML 正文清洗模块 |
 | `urlFilter.js` | URL 过滤规则模块 |
-| `config.js` | 项目配置 |
+| `config.js` | 项目配置文件 |
 | `views/index.html` | Web 单页界面 |
 | `start_chrome.bat` | 启动带调试端口的独立 Chrome |
 | `test.js` | 采集模块验证脚本 |
