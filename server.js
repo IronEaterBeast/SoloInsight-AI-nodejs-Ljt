@@ -8,6 +8,7 @@ const { preprocess } = require('./cleaner');
 const { analyzePost } = require('./ai');
 const {
   encode,
+  isModelLoaded,
   findSimilarDirection,
 } = require('./vectorizer');
 const crawler = require('./crawler');
@@ -188,33 +189,45 @@ async function processSource(source, page, res) {
       continue;
     }
 
-    const newVector = await encode(analysis.title);
-    const directionId = findSimilarDirection(
-      newVector,
-      db.getAllDirectionVectors(),
-      config.SIMILARITY_THRESHOLD,
-    );
+    const postRecord = db.addPost(source.id, url, post.title, content, post.rawContent, null, 1);
+    const directions = Array.isArray(analysis.directions) ? analysis.directions : [analysis];
 
-    let finalDirectionId = directionId;
-    if (directionId) {
-      db.incrementDirectionPostCount(directionId);
-      stats.merged += 1;
-      sendLog(res, `合并至已有方向"${analysis.title}"`);
-    } else {
-      finalDirectionId = db.addDirection(
-        analysis.title,
-        analysis.summary,
-        analysis.required_skills,
-        analysis.required_capital,
-        analysis.solo_score,
-        analysis.risk_points,
+    for (const direction of directions) {
+      if (!isModelLoaded()) {
+        sendLog(res, '正在加载本地向量模型，首次加载可能需要较长时间...');
+      }
+
+      sendLog(res, `正在生成方向向量："${direction.title}"`);
+      const newVector = await encode(direction.title);
+      sendLog(res, '方向向量生成完成，开始相似方向匹配');
+
+      const directionId = findSimilarDirection(
+        newVector,
+        db.getAllDirectionVectors(),
+        config.SIMILARITY_THRESHOLD,
       );
-      db.addVector(finalDirectionId, newVector);
-      stats.created += 1;
-      sendLog(res, `新方向"${analysis.title}"`);
+
+      let finalDirectionId = directionId;
+      if (directionId) {
+        stats.merged += 1;
+        sendLog(res, `合并至已有方向"${direction.title}"`);
+      } else {
+        finalDirectionId = db.addDirection(
+          direction.title,
+          direction.summary,
+          direction.required_skills,
+          direction.required_capital,
+          direction.solo_score,
+          direction.risk_points,
+        );
+        db.addVector(finalDirectionId, newVector);
+        stats.created += 1;
+        sendLog(res, `新方向"${direction.title}"`);
+      }
+
+      db.addPostDirection(postRecord.id, finalDirectionId);
     }
 
-    db.addPost(source.id, url, post.title, content, post.rawContent, finalDirectionId, 1);
     db.markUrlsSeen([url], source.id);
     stats.processed += 1;
     stats.valuable += 1;
@@ -253,6 +266,31 @@ app.post('/api/sources', (req, res) => {
 app.post('/api/sources/:id/toggle', (req, res) => {
   db.toggleSource(req.params.id, req.body.isActive);
   res.json({ ok: true });
+});
+
+app.delete('/api/sources/:id/collected-data', (req, res) => {
+  if (req.body.confirm !== true) {
+    return badRequest(res, 'confirm is required');
+  }
+
+  const source = db.getSources().find((item) => Number(item.id) === Number(req.params.id));
+  if (!source) {
+    return res.status(404).json({ error: 'source_not_found' });
+  }
+
+  const result = db.clearSourceCollectedData(source.id);
+  res.json({ ok: true, result });
+});
+
+app.get('/api/sources/:id/collected-urls', (req, res) => {
+  const source = db.getSources().find((item) => Number(item.id) === Number(req.params.id));
+  if (!source) {
+    return res.status(404).json({ error: 'source_not_found' });
+  }
+
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  res.json(db.getSourceCollectedUrls(source.id, page, pageSize));
 });
 
 app.get('/api/sources/:sid/url-rules', (req, res) => {
@@ -400,6 +438,17 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
 
 app.get('/api/directions/:label', (req, res) => {
   res.json(db.getDirectionsByLabel(req.params.label));
+});
+
+app.get('/api/directions/:id/posts', (req, res) => {
+  const directionId = Number(req.params.id);
+  if (!Number.isInteger(directionId) || directionId <= 0) {
+    return badRequest(res, 'invalid direction id');
+  }
+
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  res.json(db.getDirectionPosts(directionId, page, pageSize));
 });
 
 app.post('/api/directions/:id/label', (req, res) => {

@@ -3,6 +3,10 @@ const path = require('path');
 
 let pipeline = null;
 
+function isModelLoaded() {
+  return Boolean(pipeline);
+}
+
 async function loadModel() {
   if (pipeline) return pipeline;
 
@@ -73,6 +77,7 @@ function findSimilarDirection(newVector, allVectors, threshold) {
 }
 
 module.exports = {
+  isModelLoaded,
   loadModel,
   encode,
   cosineSimilarity,

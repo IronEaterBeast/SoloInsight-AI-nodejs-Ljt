@@ -245,6 +245,74 @@
       background: var(--clay);
     }
 
+    .danger-zone {
+      margin-top: 4px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--line);
+    }
+
+    .confirm-line {
+      align-items: flex-start;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .confirm-line input {
+      flex: 0 0 auto;
+      margin-top: 2px;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(36, 32, 24, 0.46);
+    }
+
+    .modal-backdrop.active {
+      display: flex;
+    }
+
+    .modal {
+      width: min(520px, 100%);
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fffdf6;
+      box-shadow: var(--shadow);
+    }
+
+    .modal.wide {
+      width: min(980px, 100%);
+      max-height: 86vh;
+      overflow: auto;
+    }
+
+    .modal h3 {
+      margin: 0 0 10px;
+      font-size: 20px;
+    }
+
+    .modal p {
+      margin: 0 0 12px;
+      color: var(--muted);
+      line-height: 1.65;
+    }
+
+    .pagination {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
     input,
     select,
     textarea {
@@ -410,7 +478,6 @@
         <div class="actions">
           <button id="crawlAllBtn">采集全部</button>
         </div>
-        <div id="sourceCrawlButtons" class="row" style="margin-top: 12px;"></div>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
 
@@ -478,12 +545,65 @@
     </section>
   </main>
 
+  <div id="clearDataModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="clearDataTitle">
+    <div class="modal">
+      <h3 id="clearDataTitle">清空已采集数据</h3>
+      <p id="clearDataMessage"></p>
+      <label class="row confirm-line">
+        <input id="clearDataConfirm" type="checkbox">
+        <span>我确认要清空该采集源已采集的帖子、已见 URL 和仅由这些帖子产生的方向。</span>
+      </label>
+      <div class="actions" style="margin-top: 14px;">
+        <button id="confirmClearDataBtn" class="danger" disabled>确认清空</button>
+        <button id="cancelClearDataBtn" class="secondary">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sourceUrlsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sourceUrlsTitle">
+    <div class="modal wide">
+      <h3 id="sourceUrlsTitle">采集URL</h3>
+      <p id="sourceUrlsSummary"></p>
+      <div id="sourceUrlsList"></div>
+      <div class="pagination">
+        <button id="prevSourceUrlsBtn" class="secondary">上一页</button>
+        <span class="meta" id="sourceUrlsPageInfo"></span>
+        <button id="nextSourceUrlsBtn" class="secondary">下一页</button>
+        <button id="closeSourceUrlsBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="directionUrlsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="directionUrlsTitle">
+    <div class="modal wide">
+      <h3 id="directionUrlsTitle">方向相关URL</h3>
+      <p id="directionUrlsSummary"></p>
+      <div id="directionUrlsList"></div>
+      <div class="pagination">
+        <button id="prevDirectionUrlsBtn" class="secondary">上一页</button>
+        <span class="meta" id="directionUrlsPageInfo"></span>
+        <button id="nextDirectionUrlsBtn" class="secondary">下一页</button>
+        <button id="closeDirectionUrlsBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const state = {
       activeTab: 'pending',
       sources: [],
       selectedSource: null,
       crawling: false,
+      clearTargetSource: null,
+      urlListSource: null,
+      urlListPage: 1,
+      urlListPageSize: 20,
+      urlListTotalPages: 1,
+      directionUrlListDirection: null,
+      directionUrlListPage: 1,
+      directionUrlListPageSize: 20,
+      directionUrlListTotalPages: 1,
+      directionsById: {},
     };
 
     const labels = {
@@ -492,6 +612,14 @@
       consider: '可以考虑',
       later: '稍后再看',
       rejected: '不适合',
+    };
+
+    const directionLabelText = {
+      pending: '待处理',
+      focus: '重点关注',
+      consider: '可考虑',
+      later: '以后再说',
+      rejected: '已排除',
     };
 
     function $(selector) {
@@ -564,12 +692,18 @@
         <div class="meta">关联帖子：${escapeHtml(direction.post_count || links.length || 0)} 条</div>
         <div class="risk">${escapeHtml(direction.risk_points || '暂无风险描述')}</div>
         <div>${links.map((url) => `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`).join('<br>')}</div>
+        <div class="actions">
+          <button class="secondary" onclick="openDirectionUrlsModal(${direction.id})">查看相关URL</button>
+        </div>
         ${actions}
       </article>`;
     }
 
     async function loadDirections(label) {
       const list = await api(`/api/directions/${label}`);
+      list.forEach((direction) => {
+        state.directionsById[direction.id] = direction;
+      });
       const target = $(`#${label}List`);
       if (!target) return;
 
@@ -605,13 +739,6 @@
         state.selectedSource = fresh || null;
       }
       renderSources();
-      renderCrawlButtons();
-    }
-
-    function renderCrawlButtons() {
-      $('#sourceCrawlButtons').innerHTML = state.sources.map((source) => (
-        `<button onclick="crawlSource(${source.id})" ${state.crawling ? 'disabled' : ''}>立即采集：${escapeHtml(source.name)}</button>`
-      )).join('');
     }
 
     function renderSources() {
@@ -619,10 +746,16 @@
         ? state.sources.map((source) => `<div class="source-item ${state.selectedSource?.id === source.id ? 'selected' : ''}" onclick="selectSource(${source.id})">
             <strong>${escapeHtml(source.name)}</strong>
             <div><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></div>
+            <div class="meta">已采集URL：${escapeHtml(source.seen_url_count || 0)} ｜ 入库帖子：${escapeHtml(source.post_count || 0)} ｜ 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
             <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% ｜ 最后采集：${escapeHtml(source.last_crawled_at || '-')}</div>
             <label class="row" onclick="event.stopPropagation()">
               <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)"> 启用
             </label>
+            <div class="actions danger-zone" onclick="event.stopPropagation()">
+              <button class="secondary" onclick="openSourceUrlsModal(${source.id})">查看采集URL</button>
+              <button onclick="crawlSource(${source.id}, event.currentTarget)" ${state.crawling ? 'disabled' : ''}>立即采集</button>
+              <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空已采集数据</button>
+            </div>
           </div>`).join('')
         : '<div class="empty">还没有采集源，先添加一个列表页 URL。</div>';
     }
@@ -633,6 +766,191 @@
         body: JSON.stringify({ isActive }),
       });
       await loadSources();
+    }
+
+    function openClearSourceDataModal(id) {
+      const source = state.sources.find((item) => item.id === id);
+      if (!source || state.crawling) return;
+
+      state.clearTargetSource = source;
+      $('#clearDataMessage').textContent = `将清空「${source.name}」已采集的数据。采集源和规则配置会保留，之后可以重新采集。`;
+      $('#clearDataConfirm').checked = false;
+      $('#confirmClearDataBtn').disabled = true;
+      $('#confirmClearDataBtn').textContent = '确认清空';
+      $('#clearDataModal').classList.add('active');
+    }
+
+    function closeClearSourceDataModal() {
+      $('#clearDataModal').classList.remove('active');
+      state.clearTargetSource = null;
+    }
+
+    async function clearSourceData() {
+      const source = state.clearTargetSource;
+      const checkbox = $('#clearDataConfirm');
+      const button = $('#confirmClearDataBtn');
+      if (!source || !checkbox.checked || !button) return;
+
+      button.disabled = true;
+      button.textContent = '清空中...';
+
+      try {
+        const result = await api(`/api/sources/${source.id}/collected-data`, {
+          method: 'DELETE',
+          body: JSON.stringify({ confirm: true }),
+        });
+
+        const detail = result.result || {};
+        appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条，方向 ${detail.deletedDirections || 0} 个`);
+        closeClearSourceDataModal();
+        await loadSources();
+        if (['pending', 'focus', 'consider', 'later'].includes(state.activeTab)) {
+          await loadDirections(state.activeTab);
+        }
+      } catch (err) {
+        appendLog(`清空失败：${err.message}`);
+        button.disabled = false;
+        button.textContent = '确认清空';
+      }
+    }
+
+    function openSourceUrlsModal(id, page = 1) {
+      const source = state.sources.find((item) => item.id === id);
+      if (!source) return;
+
+      state.urlListSource = source;
+      state.urlListPage = page;
+      $('#sourceUrlsModal').classList.add('active');
+      loadSourceUrls(page).catch((err) => {
+        $('#sourceUrlsList').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
+      });
+    }
+
+    function closeSourceUrlsModal() {
+      $('#sourceUrlsModal').classList.remove('active');
+      state.urlListSource = null;
+      state.urlListPage = 1;
+      state.urlListTotalPages = 1;
+      $('#sourceUrlsList').innerHTML = '';
+    }
+
+    function renderSourceUrlRows(items) {
+      if (!items.length) {
+        return '<div class="empty">这个采集源还没有采集到 URL。</div>';
+      }
+
+      const renderDirections = (item) => {
+        const titles = String(item.direction_titles || item.direction_title || '').split('||').filter(Boolean);
+        const labels = String(item.direction_labels || item.direction_label || '').split('||').filter(Boolean);
+        if (!titles.length) return '-';
+
+        return titles.map((title, index) => {
+          const label = labels[index] || '';
+          return `${escapeHtml(title)}${label ? `<br><span class="meta">${escapeHtml(directionLabelText[label] || label)}</span>` : ''}`;
+        }).join('<hr>');
+      };
+
+      return `<table>
+        <thead>
+          <tr>
+            <th>采集时间</th>
+            <th>URL</th>
+            <th>标题</th>
+            <th>价值</th>
+            <th>关联方向</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((item) => `<tr>
+            <td>${escapeHtml(item.collected_at || item.crawled_at || '-')}</td>
+            <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
+            <td>${escapeHtml(item.title || '-')}</td>
+            <td>${item.is_valuable === null || item.is_valuable === undefined ? '未入库' : item.is_valuable ? '有价值' : '无价值'}</td>
+            <td>${renderDirections(item)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    }
+
+    async function loadSourceUrls(page = state.urlListPage) {
+      const source = state.urlListSource;
+      if (!source) return;
+
+      $('#sourceUrlsSummary').textContent = `采集源：${source.name}，按采集时间从近到远排序。`;
+      $('#sourceUrlsList').innerHTML = '<div class="empty">加载中...</div>';
+
+      const data = await api(`/api/sources/${source.id}/collected-urls?page=${page}&pageSize=${state.urlListPageSize}`);
+      state.urlListPage = data.page;
+      state.urlListTotalPages = data.totalPages;
+
+      $('#sourceUrlsList').innerHTML = renderSourceUrlRows(data.items || []);
+      $('#sourceUrlsPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+      $('#prevSourceUrlsBtn').disabled = data.page <= 1;
+      $('#nextSourceUrlsBtn').disabled = data.page >= data.totalPages;
+    }
+
+    function openDirectionUrlsModal(directionId, page = 1) {
+      const direction = state.directionsById[directionId];
+      if (!direction) return;
+
+      state.directionUrlListDirection = direction;
+      state.directionUrlListPage = page;
+      $('#directionUrlsModal').classList.add('active');
+      loadDirectionUrls(page).catch((err) => {
+        $('#directionUrlsList').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
+      });
+    }
+
+    function closeDirectionUrlsModal() {
+      $('#directionUrlsModal').classList.remove('active');
+      state.directionUrlListDirection = null;
+      state.directionUrlListPage = 1;
+      state.directionUrlListTotalPages = 1;
+      $('#directionUrlsList').innerHTML = '';
+    }
+
+    function renderDirectionUrlRows(items) {
+      if (!items.length) {
+        return '<div class="empty">这个方向还没有关联 URL。</div>';
+      }
+
+      return `<table>
+        <thead>
+          <tr>
+            <th>采集时间</th>
+            <th>URL</th>
+            <th>标题</th>
+            <th>采集源</th>
+            <th>价值</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((item) => `<tr>
+            <td>${escapeHtml(item.crawled_at || '-')}</td>
+            <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
+            <td>${escapeHtml(item.title || '-')}</td>
+            <td>${item.source_name ? `${escapeHtml(item.source_name)}<br><span class="meta">${escapeHtml(item.source_url || '')}</span>` : '-'}</td>
+            <td>${item.is_valuable ? '有价值' : '无价值'}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    }
+
+    async function loadDirectionUrls(page = state.directionUrlListPage) {
+      const direction = state.directionUrlListDirection;
+      if (!direction) return;
+
+      $('#directionUrlsSummary').textContent = `方向：${direction.title}，按采集时间从近到远排序。`;
+      $('#directionUrlsList').innerHTML = '<div class="empty">加载中...</div>';
+
+      const data = await api(`/api/directions/${direction.id}/posts?page=${page}&pageSize=${state.directionUrlListPageSize}`);
+      state.directionUrlListPage = data.page;
+      state.directionUrlListTotalPages = data.totalPages;
+
+      $('#directionUrlsList').innerHTML = renderDirectionUrlRows(data.items || []);
+      $('#directionUrlsPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+      $('#prevDirectionUrlsBtn').disabled = data.page <= 1;
+      $('#nextDirectionUrlsBtn').disabled = data.page >= data.totalPages;
     }
 
     async function selectSource(id) {
@@ -727,7 +1045,7 @@
       if (state.crawling) return;
       state.crawling = true;
       button.disabled = true;
-      renderCrawlButtons();
+      renderSources();
       appendLog(`开始请求：${url}`);
 
       try {
@@ -762,8 +1080,8 @@
       }
     }
 
-    function crawlSource(id) {
-      postSse(`/api/crawl/source/${id}`, event.currentTarget);
+    function crawlSource(id, button) {
+      postSse(`/api/crawl/source/${id}`, button);
     }
 
     async function loadStats() {
@@ -784,10 +1102,13 @@
 
       $('#sourceStats').innerHTML = sources.length
         ? `<table>
-            <thead><tr><th>名称</th><th>URL</th><th>命中率</th><th>最后采集</th></tr></thead>
+            <thead><tr><th>名称</th><th>URL</th><th>已采集URL</th><th>入库帖子</th><th>有价值</th><th>命中率</th><th>最后采集</th></tr></thead>
             <tbody>${sources.map((source) => `<tr>
               <td>${escapeHtml(source.name)}</td>
               <td><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></td>
+              <td>${escapeHtml(source.seen_url_count || 0)}</td>
+              <td>${escapeHtml(source.post_count || 0)}</td>
+              <td>${escapeHtml(source.valuable_post_count || 0)}</td>
               <td>${Math.round(Number(source.hit_rate || 0) * 100)}%</td>
               <td>${escapeHtml(source.last_crawled_at || '-')}</td>
             </tr>`).join('')}</tbody>
@@ -880,6 +1201,44 @@
 
     $('#crawlAllBtn').addEventListener('click', (event) => {
       postSse('/api/crawl/all', event.currentTarget);
+    });
+
+    $('#clearDataConfirm').addEventListener('change', (event) => {
+      $('#confirmClearDataBtn').disabled = !event.currentTarget.checked;
+    });
+
+    $('#confirmClearDataBtn').addEventListener('click', clearSourceData);
+    $('#cancelClearDataBtn').addEventListener('click', closeClearSourceDataModal);
+    $('#clearDataModal').addEventListener('click', (event) => {
+      if (event.target.id === 'clearDataModal') {
+        closeClearSourceDataModal();
+      }
+    });
+
+    $('#prevSourceUrlsBtn').addEventListener('click', () => {
+      loadSourceUrls(Math.max(1, state.urlListPage - 1));
+    });
+    $('#nextSourceUrlsBtn').addEventListener('click', () => {
+      loadSourceUrls(Math.min(state.urlListTotalPages, state.urlListPage + 1));
+    });
+    $('#closeSourceUrlsBtn').addEventListener('click', closeSourceUrlsModal);
+    $('#sourceUrlsModal').addEventListener('click', (event) => {
+      if (event.target.id === 'sourceUrlsModal') {
+        closeSourceUrlsModal();
+      }
+    });
+
+    $('#prevDirectionUrlsBtn').addEventListener('click', () => {
+      loadDirectionUrls(Math.max(1, state.directionUrlListPage - 1));
+    });
+    $('#nextDirectionUrlsBtn').addEventListener('click', () => {
+      loadDirectionUrls(Math.min(state.directionUrlListTotalPages, state.directionUrlListPage + 1));
+    });
+    $('#closeDirectionUrlsBtn').addEventListener('click', closeDirectionUrlsModal);
+    $('#directionUrlsModal').addEventListener('click', (event) => {
+      if (event.target.id === 'directionUrlsModal') {
+        closeDirectionUrlsModal();
+      }
     });
 
     loadDirections('pending').catch((err) => console.error(err));

@@ -82,6 +82,15 @@ function initDb() {
       FOREIGN KEY (direction_id) REFERENCES directions(id)
     );
 
+    CREATE TABLE IF NOT EXISTS post_directions (
+      post_id INTEGER NOT NULL,
+      direction_id INTEGER NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (post_id, direction_id),
+      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+      FOREIGN KEY (direction_id) REFERENCES directions(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS vectors (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       direction_id INTEGER NOT NULL UNIQUE,
@@ -89,6 +98,32 @@ function initDb() {
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (direction_id) REFERENCES directions(id)
     );
+  `);
+
+  db.exec(`
+    INSERT OR IGNORE INTO post_directions (post_id, direction_id)
+    SELECT id, direction_id
+    FROM posts
+    WHERE direction_id IS NOT NULL;
+
+    INSERT OR IGNORE INTO post_directions (post_id, direction_id)
+    SELECT p.id, d.id
+    FROM directions d
+    JOIN posts p
+      ON p.title = d.title
+      OR instr(COALESCE(p.content, ''), d.title) > 0
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM post_directions pd
+      WHERE pd.direction_id = d.id
+    );
+
+    UPDATE directions
+    SET post_count = COALESCE((
+      SELECT COUNT(*)
+      FROM post_directions
+      WHERE post_directions.direction_id = directions.id
+    ), 0);
   `);
 }
 
@@ -104,7 +139,18 @@ function addSource(name, url) {
 }
 
 function getSources() {
-  return db.prepare('SELECT * FROM sources ORDER BY created_at DESC, id DESC').all();
+  return db.prepare(`
+    SELECT
+      s.*,
+      COUNT(DISTINCT su.url) AS seen_url_count,
+      COUNT(DISTINCT p.id) AS post_count,
+      COUNT(DISTINCT CASE WHEN p.is_valuable = 1 THEN p.id END) AS valuable_post_count
+    FROM sources s
+    LEFT JOIN seen_urls su ON su.source_id = s.id
+    LEFT JOIN posts p ON p.source_id = s.id
+    GROUP BY s.id
+    ORDER BY s.created_at DESC, s.id DESC
+  `).all();
 }
 
 function toggleSource(id, isActive) {
@@ -115,6 +161,123 @@ function updateSourceStats(id, hitRate) {
   return db
     .prepare('UPDATE sources SET hit_rate = ?, last_crawled_at = ? WHERE id = ?')
     .run(hitRate, nowUtc(), id);
+}
+
+function clearSourceCollectedData(sourceId) {
+  const clearData = db.transaction((id) => {
+    const affectedDirections = db
+      .prepare(`
+        SELECT DISTINCT pd.direction_id
+        FROM post_directions pd
+        JOIN posts p ON p.id = pd.post_id
+        WHERE p.source_id = ?
+      `)
+      .all(id)
+      .map((row) => row.direction_id);
+
+    db
+      .prepare('DELETE FROM post_directions WHERE post_id IN (SELECT id FROM posts WHERE source_id = ?)')
+      .run(id);
+    const deletedPosts = db.prepare('DELETE FROM posts WHERE source_id = ?').run(id).changes;
+    const deletedSeenUrls = db.prepare('DELETE FROM seen_urls WHERE source_id = ?').run(id).changes;
+
+    const postCountStmt = db.prepare('SELECT COUNT(*) AS count FROM post_directions WHERE direction_id = ?');
+    const updateCountStmt = db.prepare('UPDATE directions SET post_count = ? WHERE id = ?');
+    const deleteVectorStmt = db.prepare('DELETE FROM vectors WHERE direction_id = ?');
+    const deleteDirectionStmt = db.prepare('DELETE FROM directions WHERE id = ?');
+
+    let deletedDirections = 0;
+    for (const directionId of affectedDirections) {
+      const postCount = postCountStmt.get(directionId).count;
+      if (postCount === 0) {
+        deleteVectorStmt.run(directionId);
+        deletedDirections += deleteDirectionStmt.run(directionId).changes;
+      } else {
+        updateCountStmt.run(postCount, directionId);
+      }
+    }
+
+    db.prepare('UPDATE sources SET hit_rate = 0, last_crawled_at = NULL WHERE id = ?').run(id);
+
+    return {
+      deletedPosts,
+      deletedSeenUrls,
+      deletedDirections,
+    };
+  });
+
+  return clearData(sourceId);
+}
+
+function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
+  const offset = (safePage - 1) * safePageSize;
+
+  const baseCte = `
+    WITH collected AS (
+      SELECT url, seen_at AS collected_at
+      FROM seen_urls
+      WHERE source_id = @sourceId
+      UNION ALL
+      SELECT url, crawled_at AS collected_at
+      FROM posts
+      WHERE source_id = @sourceId
+    ),
+    grouped AS (
+      SELECT url, MAX(collected_at) AS collected_at
+      FROM collected
+      GROUP BY url
+    )
+  `;
+
+  const total = db
+    .prepare(`${baseCte} SELECT COUNT(*) AS count FROM grouped`)
+    .get({ sourceId }).count;
+
+  const items = db
+    .prepare(`
+      ${baseCte}
+      SELECT
+        g.url,
+        g.collected_at,
+        p.title,
+        p.is_valuable,
+        p.crawled_at,
+        linked.direction_ids,
+        linked.direction_titles,
+        linked.direction_labels,
+        linked.direction_ids AS direction_id,
+        linked.direction_titles AS direction_title,
+        linked.direction_labels AS direction_label
+      FROM grouped g
+      LEFT JOIN posts p ON p.source_id = @sourceId AND p.url = g.url
+      LEFT JOIN (
+        SELECT
+          pd.post_id,
+          GROUP_CONCAT(d.id, '||') AS direction_ids,
+          GROUP_CONCAT(d.title, '||') AS direction_titles,
+          GROUP_CONCAT(d.label, '||') AS direction_labels
+        FROM post_directions pd
+        JOIN directions d ON d.id = pd.direction_id
+        GROUP BY pd.post_id
+      ) linked ON linked.post_id = p.id
+      ORDER BY g.collected_at DESC, g.url DESC
+      LIMIT @limit OFFSET @offset
+    `)
+    .all({
+      sourceId,
+      limit: safePageSize,
+      offset,
+    });
+
+  return {
+    items,
+    total,
+    page: safePage,
+    pageSize: safePageSize,
+    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+  };
 }
 
 function urlSeen(url) {
@@ -148,7 +311,7 @@ function addPost(sourceId, url, title, content, rawContent, directionId, isValua
       (?, ?, ?, ?, ?, ?, ?)
   `);
 
-  return stmt.run(
+  stmt.run(
     sourceId,
     url,
     title,
@@ -157,6 +320,13 @@ function addPost(sourceId, url, title, content, rawContent, directionId, isValua
     directionId,
     isValuable ? 1 : 0,
   );
+
+  const post = db.prepare('SELECT id FROM posts WHERE url = ?').get(url);
+  if (post && directionId) {
+    addPostDirection(post.id, directionId);
+  }
+
+  return post;
 }
 
 function addDirection(title, summary, requiredSkills, requiredCapital, soloScore, riskPoints) {
@@ -198,6 +368,29 @@ function incrementDirectionPostCount(directionId) {
     .run(directionId);
 }
 
+function refreshDirectionPostCount(directionId) {
+  return db
+    .prepare(`
+      UPDATE directions
+      SET post_count = (
+        SELECT COUNT(*)
+        FROM post_directions
+        WHERE direction_id = ?
+      )
+      WHERE id = ?
+    `)
+    .run(directionId, directionId);
+}
+
+function addPostDirection(postId, directionId) {
+  const result = db
+    .prepare('INSERT OR IGNORE INTO post_directions (post_id, direction_id) VALUES (?, ?)')
+    .run(postId, directionId);
+
+  refreshDirectionPostCount(directionId);
+  return result;
+}
+
 function parseDirection(row) {
   if (!row) return row;
 
@@ -220,11 +413,59 @@ function getDirectionsByLabel(label) {
     .all(label)
     .map(parseDirection);
 
-  const postsStmt = db.prepare('SELECT url FROM posts WHERE direction_id = ? ORDER BY crawled_at DESC, id DESC');
+  const postsStmt = db.prepare(`
+    SELECT p.url
+    FROM posts p
+    JOIN post_directions pd ON pd.post_id = p.id
+    WHERE pd.direction_id = ?
+    ORDER BY p.crawled_at DESC, p.id DESC
+  `);
   return directions.map((direction) => ({
     ...direction,
     post_urls: postsStmt.all(direction.id).map((post) => post.url),
   }));
+}
+
+function getDirectionPosts(directionId, page = 1, pageSize = 20) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
+  const offset = (safePage - 1) * safePageSize;
+
+  const total = db
+    .prepare('SELECT COUNT(*) AS count FROM post_directions WHERE direction_id = ?')
+    .get(directionId).count;
+
+  const items = db
+    .prepare(`
+      SELECT
+        p.id,
+        p.url,
+        p.title,
+        p.is_valuable,
+        p.crawled_at,
+        s.id AS source_id,
+        s.name AS source_name,
+        s.url AS source_url
+      FROM posts p
+      JOIN post_directions pd ON pd.post_id = p.id
+      LEFT JOIN sources s ON s.id = p.source_id
+      WHERE pd.direction_id = @directionId
+      ORDER BY p.crawled_at DESC, p.id DESC
+      LIMIT @limit OFFSET @offset
+    `)
+    .all({
+      directionId,
+      limit: safePageSize,
+      offset,
+    });
+
+  return {
+    items,
+    total,
+    page: safePage,
+    pageSize: safePageSize,
+    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+  };
 }
 
 function getRejectedSummary() {
@@ -323,6 +564,8 @@ module.exports = {
   getSources,
   toggleSource,
   updateSourceStats,
+  clearSourceCollectedData,
+  getSourceCollectedUrls,
   urlSeen,
   markUrlsSeen,
   postExists,
@@ -332,7 +575,10 @@ module.exports = {
   addVector,
   updateDirectionLabel,
   incrementDirectionPostCount,
+  refreshDirectionPostCount,
+  addPostDirection,
   getDirectionsByLabel,
+  getDirectionPosts,
   getRejectedSummary,
   getStats,
   addUrlRule,

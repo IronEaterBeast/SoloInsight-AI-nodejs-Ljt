@@ -30,6 +30,19 @@ function parseJsonResponse(content) {
   }
 }
 
+function normalizeDirection(direction) {
+  return {
+    title: String(direction.title || '').slice(0, 80),
+    summary: String(direction.summary || '').slice(0, 300),
+    required_skills: Array.isArray(direction.required_skills)
+      ? direction.required_skills.map((item) => String(item)).filter(Boolean).slice(0, 10)
+      : [],
+    required_capital: String(direction.required_capital || ''),
+    solo_score: Math.max(0, Math.min(10, Number(direction.solo_score) || 0)),
+    risk_points: String(direction.risk_points || ''),
+  };
+}
+
 function normalizeAnalysis(analysis) {
   if (!analysis || typeof analysis !== 'object') {
     return null;
@@ -39,16 +52,18 @@ function normalizeAnalysis(analysis) {
     return { is_valuable: false };
   }
 
+  const directions = Array.isArray(analysis.directions)
+    ? analysis.directions.map(normalizeDirection).filter((item) => item.title)
+    : [normalizeDirection(analysis)].filter((item) => item.title);
+
+  if (directions.length === 0) {
+    return null;
+  }
+
   return {
     is_valuable: true,
-    title: String(analysis.title || '').slice(0, 80),
-    summary: String(analysis.summary || '').slice(0, 300),
-    required_skills: Array.isArray(analysis.required_skills)
-      ? analysis.required_skills.map((item) => String(item)).filter(Boolean).slice(0, 10)
-      : [],
-    required_capital: String(analysis.required_capital || ''),
-    solo_score: Math.max(0, Math.min(10, Number(analysis.solo_score) || 0)),
-    risk_points: String(analysis.risk_points || ''),
+    directions,
+    ...directions[0],
   };
 }
 
@@ -78,16 +93,20 @@ ${rejectedSummary || ''}`,
           role: 'user',
           content: `标题：${title || ''}
 内容：${content || ''}
-请判断是否包含适合该用户的创业机会，只返回如下JSON之一：
+请判断是否包含适合该用户的创业机会。若一篇内容包含多个不同创业方向，可以返回最多3个方向。只返回如下JSON之一：
 有价值：
 {
   "is_valuable": true,
-  "title": "20字以内",
-  "summary": "100字以内",
-  "required_skills": ["技能1"],
-  "required_capital": "低/中/高，一句话",
-  "solo_score": 8,
-  "risk_points": "风险描述"
+  "directions": [
+    {
+      "title": "20字以内",
+      "summary": "100字以内",
+      "required_skills": ["技能1"],
+      "required_capital": "低/中/高，一句话",
+      "solo_score": 8,
+      "risk_points": "风险描述"
+    }
+  ]
 }
 无价值：{"is_valuable": false}`,
         },
