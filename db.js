@@ -183,18 +183,9 @@ function clearSourceCollectedData(sourceId) {
 
     const postCountStmt = db.prepare('SELECT COUNT(*) AS count FROM post_directions WHERE direction_id = ?');
     const updateCountStmt = db.prepare('UPDATE directions SET post_count = ? WHERE id = ?');
-    const deleteVectorStmt = db.prepare('DELETE FROM vectors WHERE direction_id = ?');
-    const deleteDirectionStmt = db.prepare('DELETE FROM directions WHERE id = ?');
-
-    let deletedDirections = 0;
     for (const directionId of affectedDirections) {
       const postCount = postCountStmt.get(directionId).count;
-      if (postCount === 0) {
-        deleteVectorStmt.run(directionId);
-        deletedDirections += deleteDirectionStmt.run(directionId).changes;
-      } else {
-        updateCountStmt.run(postCount, directionId);
-      }
+      updateCountStmt.run(postCount, directionId);
     }
 
     db.prepare('UPDATE sources SET hit_rate = 0, last_crawled_at = NULL WHERE id = ?').run(id);
@@ -202,7 +193,7 @@ function clearSourceCollectedData(sourceId) {
     return {
       deletedPosts,
       deletedSeenUrls,
-      deletedDirections,
+      updatedDirections: affectedDirections.length,
     };
   });
 

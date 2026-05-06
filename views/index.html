@@ -551,7 +551,7 @@
       <p id="clearDataMessage"></p>
       <label class="row confirm-line">
         <input id="clearDataConfirm" type="checkbox">
-        <span>我确认要清空该采集源已采集的帖子、已见 URL 和仅由这些帖子产生的方向。</span>
+        <span>我确认要清空该采集源已采集的帖子和已见 URL；采集源、规则配置和方向会保留。</span>
       </label>
       <div class="actions" style="margin-top: 14px;">
         <button id="confirmClearDataBtn" class="danger" disabled>确认清空</button>
@@ -773,7 +773,7 @@
       if (!source || state.crawling) return;
 
       state.clearTargetSource = source;
-      $('#clearDataMessage').textContent = `将清空「${source.name}」已采集的数据。采集源和规则配置会保留，之后可以重新采集。`;
+        $('#clearDataMessage').textContent = `将清空「${source.name}」已采集的帖子和已见 URL。采集源、规则配置和方向会保留，之后可以重新采集。`;
       $('#clearDataConfirm').checked = false;
       $('#confirmClearDataBtn').disabled = true;
       $('#confirmClearDataBtn').textContent = '确认清空';
@@ -801,7 +801,7 @@
         });
 
         const detail = result.result || {};
-        appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条，方向 ${detail.deletedDirections || 0} 个`);
+        appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条，已更新方向计数 ${detail.updatedDirections || 0} 个`);
         closeClearSourceDataModal();
         await loadSources();
         if (['pending', 'focus', 'consider', 'later'].includes(state.activeTab)) {

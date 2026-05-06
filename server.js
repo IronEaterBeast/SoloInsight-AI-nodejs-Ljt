@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 
@@ -20,11 +21,27 @@ app.use(express.urlencoded({ extended: true }));
 
 db.initDb();
 
+const runtimeLogDir = path.join(__dirname, 'runtime-logs-delete-periodically');
+
+function appendRuntimeLog(message) {
+  try {
+    fs.mkdirSync(runtimeLogDir, { recursive: true });
+    const now = new Date();
+    const date = now.toISOString().slice(0, 10);
+    const timestamp = now.toISOString();
+    const logPath = path.join(runtimeLogDir, `${date}.log`);
+    fs.appendFileSync(logPath, `[${timestamp}] ${message}\n`, 'utf8');
+  } catch (err) {
+    console.error('[日志] 写入运行日志失败:', err);
+  }
+}
+
 function sendSse(res, payload) {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
 function sendLog(res, message) {
+  appendRuntimeLog(message);
   sendSse(res, { type: 'log', message });
 }
 
@@ -388,11 +405,13 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
     await closeBrowserSession(session);
     session = null;
 
+    appendRuntimeLog(`采集完成：${JSON.stringify(stats)}`);
     sendSse(res, { type: 'done', stats });
     res.end();
   } catch (err) {
     console.error('[采集] 失败:', err);
     sendLog(res, `采集失败：${err.message}`);
+    appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message })}`);
     sendSse(res, { type: 'done', stats: { error: err.message } });
     res.end();
   } finally {
@@ -422,11 +441,13 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
     await closeBrowserSession(session);
     session = null;
 
+    appendRuntimeLog(`采集完成：${JSON.stringify({ sources: allStats })}`);
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
     console.error('[采集] 失败:', err);
     sendLog(res, `采集失败：${err.message}`);
+    appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
     sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
     res.end();
   } finally {
