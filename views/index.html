@@ -340,6 +340,16 @@
       white-space: pre-wrap;
     }
 
+    .log a {
+      color: #9fd8ff;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .log-line {
+      min-height: 1.6em;
+    }
+
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -695,8 +705,33 @@
       const log = $('#crawlLog');
       if (!log) return;
       const time = new Date().toLocaleTimeString();
-      log.textContent += `[${time}] ${message}\n`;
+      const line = document.createElement('div');
+      line.className = 'log-line';
+      line.innerHTML = linkifyLogText(`[${time}] ${message}`);
+      log.appendChild(line);
       log.scrollTop = log.scrollHeight;
+    }
+
+    function linkifyLogText(value) {
+      const text = String(value ?? '');
+      const urlPattern = /https?:\/\/[^\s<>"']+/g;
+      let result = '';
+      let lastIndex = 0;
+      let match;
+
+      while ((match = urlPattern.exec(text)) !== null) {
+        const rawUrl = match[0];
+        const trailing = rawUrl.match(/[),.;，。；）]+$/)?.[0] || '';
+        const url = trailing ? rawUrl.slice(0, -trailing.length) : rawUrl;
+
+        result += escapeHtml(text.slice(lastIndex, match.index));
+        result += `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`;
+        result += escapeHtml(trailing);
+        lastIndex = match.index + rawUrl.length;
+      }
+
+      result += escapeHtml(text.slice(lastIndex));
+      return result;
     }
 
     function showSourceNotice(message, type = 'success') {
