@@ -449,6 +449,7 @@
       <button class="tab" data-tab="consider">可以考虑</button>
       <button class="tab" data-tab="later">稍后再看</button>
       <button class="tab" data-tab="rejected">不适合</button>
+      <button class="tab" data-tab="all">查看所有</button>
       <button class="tab" data-tab="manage">采集管理</button>
       <button class="tab" data-tab="stats">统计</button>
     </nav>
@@ -480,6 +481,16 @@
         <button id="prevRejectedBtn" class="secondary">上一页</button>
         <span class="meta" id="rejectedPageInfo"></span>
         <button id="nextRejectedBtn" class="secondary">下一页</button>
+      </div>
+    </section>
+
+    <section id="panel-all" class="panel">
+      <div class="toolbar">全部方向，按创建时间从近到远排列</div>
+      <div id="allList" class="grid"></div>
+      <div class="pagination">
+        <button id="prevAllBtn" class="secondary">上一页</button>
+        <span class="meta" id="allPageInfo"></span>
+        <button id="nextAllBtn" class="secondary">下一页</button>
       </div>
     </section>
 
@@ -619,6 +630,9 @@
       rejectedPage: 1,
       rejectedPageSize: 20,
       rejectedTotalPages: 1,
+      allPage: 1,
+      allPageSize: 20,
+      allTotalPages: 1,
     };
 
     const labels = {
@@ -672,9 +686,11 @@
         item.classList.toggle('active', item.id === `panel-${tab}`);
       });
 
-      if (['pending', 'focus', 'consider', 'later', 'rejected'].includes(tab)) {
+      if (['pending', 'focus', 'consider', 'later', 'rejected', 'all'].includes(tab)) {
         if (tab === 'rejected') {
           loadRejectedDirections(1);
+        } else if (tab === 'all') {
+          loadAllDirections(1);
         } else {
           loadDirections(tab);
         }
@@ -688,6 +704,7 @@
     }
 
     function renderDirectionLabelActions(direction, mode) {
+      const currentLabel = mode === 'all' ? direction.label : mode;
       const labelButtons = [
         ['pending', '待查看', 'secondary'],
         ['focus', '重点关注', ''],
@@ -697,7 +714,7 @@
       ];
 
       const buttons = labelButtons
-        .filter(([label]) => label !== mode)
+        .filter(([label]) => label !== currentLabel)
         .map(([label, text, className]) => (
           `<button onclick="setLabel(${direction.id}, '${label}')" class="${className}">${escapeHtml(text)}</button>`
         ))
@@ -711,11 +728,19 @@
       const links = direction.post_urls || [];
       const stars = '★'.repeat(Number(direction.solo_score || 0)).slice(0, 10);
       const actions = renderDirectionLabelActions(direction, mode);
+      const labelMeta = mode === 'all'
+        ? `<div class="meta">状态：${escapeHtml(labels[direction.label] || direction.label || '未知')}</div>`
+        : '';
+      const createdMeta = mode === 'all'
+        ? `<div class="meta">创建时间：${escapeHtml(direction.created_at || '-')}</div>`
+        : '';
 
       return `<article class="card" id="direction-${direction.id}">
         <h3>${escapeHtml(direction.title)}</h3>
         <div class="summary">${escapeHtml(direction.summary)}</div>
         <div class="skills">${skills.map((skill) => `<span class="skill">${escapeHtml(skill)}</span>`).join('')}</div>
+        ${labelMeta}
+        ${createdMeta}
         <div class="meta">资金：${escapeHtml(direction.required_capital || '未知')}</div>
         <div class="meta">独立评分：${escapeHtml(stars || '-')} ${escapeHtml(direction.solo_score || '')}</div>
         <div class="meta">关联帖子：${escapeHtml(direction.post_count || links.length || 0)} 条</div>
@@ -764,6 +789,24 @@
       $('#nextRejectedBtn').disabled = data.page >= data.totalPages;
     }
 
+    async function loadAllDirections(page = state.allPage) {
+      const data = await api(`/api/directions/all/page?page=${page}&pageSize=${state.allPageSize}`);
+      const list = data.items || [];
+      list.forEach((direction) => {
+        state.directionsById[direction.id] = direction;
+      });
+
+      $('#allList').innerHTML = list.length
+        ? list.map((item) => renderDirectionCard(item, 'all')).join('')
+        : '<div class="empty">暂时还没有方向。</div>';
+
+      state.allPage = data.page;
+      state.allTotalPages = data.totalPages;
+      $('#allPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+      $('#prevAllBtn').disabled = data.page <= 1;
+      $('#nextAllBtn').disabled = data.page >= data.totalPages;
+    }
+
     async function setLabel(id, label) {
       await api(`/api/directions/${id}/label`, {
         method: 'POST',
@@ -780,6 +823,8 @@
 
       if (state.activeTab === 'rejected') {
         await loadRejectedDirections(state.rejectedPage);
+      } else if (state.activeTab === 'all') {
+        await loadAllDirections(state.allPage);
       } else if (['focus', 'consider', 'later'].includes(state.activeTab)) {
         await loadDirections(state.activeTab);
       }
@@ -895,9 +940,11 @@
         appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条，已更新方向计数 ${detail.updatedDirections || 0} 个`);
         closeClearSourceDataModal();
         await loadSources();
-        if (['pending', 'focus', 'consider', 'later', 'rejected'].includes(state.activeTab)) {
+        if (['pending', 'focus', 'consider', 'later', 'rejected', 'all'].includes(state.activeTab)) {
           if (state.activeTab === 'rejected') {
             await loadRejectedDirections(state.rejectedPage);
+          } else if (state.activeTab === 'all') {
+            await loadAllDirections(state.allPage);
           } else {
             await loadDirections(state.activeTab);
           }
@@ -1330,6 +1377,12 @@
     });
     $('#nextRejectedBtn').addEventListener('click', () => {
       loadRejectedDirections(Math.min(state.rejectedTotalPages, state.rejectedPage + 1));
+    });
+    $('#prevAllBtn').addEventListener('click', () => {
+      loadAllDirections(Math.max(1, state.allPage - 1));
+    });
+    $('#nextAllBtn').addEventListener('click', () => {
+      loadAllDirections(Math.min(state.allTotalPages, state.allPage + 1));
     });
 
     $('#prevDirectionUrlsBtn').addEventListener('click', () => {

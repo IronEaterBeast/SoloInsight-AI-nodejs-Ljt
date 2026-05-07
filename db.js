@@ -508,6 +508,48 @@ function getDirectionsByLabelPaged(label, page = 1, pageSize = 20) {
   };
 }
 
+function getAllDirectionsPaged(page = 1, pageSize = 20) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
+  const offset = (safePage - 1) * safePageSize;
+
+  const total = db
+    .prepare('SELECT COUNT(*) AS count FROM directions')
+    .get().count;
+
+  const directions = db
+    .prepare(`
+      SELECT *
+      FROM directions
+      ORDER BY created_at DESC, id DESC
+      LIMIT @limit OFFSET @offset
+    `)
+    .all({
+      limit: safePageSize,
+      offset,
+    })
+    .map(parseDirection);
+
+  const postsStmt = db.prepare(`
+    SELECT p.url
+    FROM posts p
+    JOIN post_directions pd ON pd.post_id = p.id
+    WHERE pd.direction_id = ?
+    ORDER BY p.crawled_at DESC, p.id DESC
+  `);
+
+  return {
+    items: directions.map((direction) => ({
+      ...direction,
+      post_urls: postsStmt.all(direction.id).map((post) => post.url),
+    })),
+    total,
+    page: safePage,
+    pageSize: safePageSize,
+    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+  };
+}
+
 function getDirectionPosts(directionId, page = 1, pageSize = 20) {
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
@@ -664,6 +706,7 @@ module.exports = {
   addPostDirection,
   getDirectionsByLabel,
   getDirectionsByLabelPaged,
+  getAllDirectionsPaged,
   getDirectionPosts,
   getRejectedSummary,
   getStats,

@@ -520,6 +520,12 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
   }
 }));
 
+app.get('/api/directions/all/page', (req, res) => {
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  res.json(db.getAllDirectionsPaged(page, pageSize));
+});
+
 app.get('/api/directions/:label/page', (req, res) => {
   if (!DIRECTION_LABELS.has(req.params.label)) {
     return badRequest(res, 'invalid label');
