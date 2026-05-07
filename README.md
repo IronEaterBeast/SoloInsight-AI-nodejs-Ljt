@@ -1,8 +1,6 @@
 # 个人创业机会情报系统
 
-这是一个运行在 Windows 本机的个人工具，用于从指定网页手动采集内容，通过 AI 提炼适合个人启动的创业机会，执行可配置硬过滤和程序评分后存入本地 SQLite，并提供 Web 界面用于浏览、筛选、验证和沉淀情报。
-
-系统已从“简单判断是否有价值”升级为“创业机会情报分析系统”。现在 Web 主工作流以 `opportunities` 表为准，“机会情报”取代原来的“待查看方向”。旧版 `directions`、`post_directions`、`vectors` 表已不再使用，程序启动迁移时会删除这些旧表。
+这是一个运行在 Windows 本机的个人创业机会情报工具。它通过 Web 界面手动采集网页内容，清洗正文后调用 AI 提炼创业机会，再执行程序评分、可配置硬过滤、入库和标签管理。
 
 采集通过 Web 界面手动触发，不使用定时任务。
 
@@ -11,11 +9,11 @@
 - Node.js 18+
 - Express
 - better-sqlite3
+- SQLite 本地数据库
 - Playwright 连接本机真实 Chrome
 - cheerio HTML 内容清洗
 - DeepSeek API，OpenAI 兼容格式，默认模型 `deepseek-chat`
 - 本地向量模型 `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
-- SQLite 本地数据库
 - 原生 HTML/CSS/JS Web 界面
 
 ## 核心流程
@@ -28,7 +26,7 @@
 6. 程序根据 Web 界面配置的硬过滤关键词执行过滤；未配置关键词时不做关键词硬拒绝。
 7. 程序重新计算 `overall_score`，不完全相信 AI 返回的分数。
 8. 通过过滤的机会写入 `opportunities`，并用 `post_opportunities` 记录来源帖子和机会的对应关系。
-9. 在“机会情报”页筛选、分页查看，并把机会打上待查看、重点关注、可以考虑、稍后再看或不适合标签。
+9. 在“机会情报”页筛选、分页查看，并给机会打标签。
 
 ## 初次使用
 
@@ -50,25 +48,168 @@ DEEPSEEK_API_KEY: '你的key',
 
 4. 在新打开的 Chrome 中完成目标网站登录和 Cloudflare 验证。
 
-5. 可选：先运行采集验证脚本。
-
-```bat
-npm run test:crawler
-```
-
-6. 启动主服务：
+5. 启动主服务：
 
 ```bat
 npm start
 ```
 
-7. 浏览器访问：
+6. 浏览器访问：
 
 ```text
 http://localhost:3000
 ```
 
-8. 在“采集管理”中新增采集源、配置 URL 过滤规则和内容清洗规则，然后手动触发采集。
+7. 在“采集管理”中新增采集源。
+
+常用字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| 名称 | 自己能识别的采集源名称 |
+| URL | 入口列表页 URL |
+| source_type | 默认 `auto`，也可以手动选 `forum` / `job` / `product` 等 |
+| 文章页上限 | 本次最多处理多少个文章页；设置为 `1` 时，只分析 1 篇文章 |
+
+8. 给采集源配置 URL 过滤规则。
+
+建议至少添加 include 规则，避免把登录页、分类页、用户页、广告页都当文章采集。
+
+9. 点击“立即采集”或“采集全部”。
+
+采集过程中可以切换到其他 tab；只要不刷新或关闭页面，采集任务会继续执行，回到“采集管理”后能看到日志继续更新。
+
+## 后续使用
+
+日常使用一般按这个节奏：
+
+1. 双击 `start_chrome.bat`，确认目标网站仍处于登录状态。
+2. 运行 `npm start`。
+3. 打开 `http://localhost:3000`。
+4. 在“采集管理”里触发采集。
+5. 在“机会情报”里查看待查看机会。
+6. 用筛选条件缩小范围，例如最低总分、来源类型、机会类型、销售依赖、自动化潜力、资产积累潜力。
+7. 对机会打标签：待查看、重点关注、可以考虑、稍后再看、不适合。
+8. 对“不适合”的机会填写原因，作为后续 AI 判断的参考。
+
+如果需要反复测试，可以到“设置”tab 使用“重置数据库”。该操作需要输入 `RESET DATABASE` 二次确认，会清空业务数据但保留表结构。
+
+## 使用本地假网站测试
+
+项目内置了一个本地假网站，用来在不访问真实网站、不处理登录和 Cloudflare 的情况下测试采集流程。
+
+1. 启动假网站：
+
+```bat
+npm run fake-site
+```
+
+2. 访问：
+
+```text
+http://localhost:3100
+```
+
+3. 可选：先运行采集验证脚本。
+
+```bat
+npm run test:crawler
+```
+
+4. 如果要测试完整主系统，再启动：
+
+```bat
+npm start
+```
+
+5. 在“采集管理”中添加采集源：
+
+| 字段 | 值 |
+| --- | --- |
+| 名称 | 假网站 |
+| URL | `http://localhost:3100` |
+| source_type | `auto` 或 `unknown` |
+| 文章页上限 | `1` / `2` / `3` 均可测试 |
+
+6. 建议添加 URL include 规则：
+
+| 字段 | 值 |
+| --- | --- |
+| 类型 | `include` |
+| 匹配方式 | `contains` |
+| 内容 | `article-` |
+| 说明 | 只采集假网站文章页 |
+
+假网站页面：
+
+| 页面 | 说明 |
+| --- | --- |
+| `fake-site/index.html` | 列表页，包含文章链接 |
+| `fake-site/article-ai-shop.html` | AI 商品图与详情页优化服务 |
+| `fake-site/article-local-service.html` | 本地服务方向，通常不适合 |
+| `fake-site/article-niche-monitor.html` | 垂直行业价格监控与线索提醒工具 |
+
+## Web 界面
+
+主要 tab：
+
+| Tab | 说明 |
+| --- | --- |
+| 机会情报 | 机会列表，默认显示待查看机会，支持筛选、分页、标签管理 |
+| 采集管理 | 采集源、URL 规则、内容清洗规则、硬过滤关键词、触发采集 |
+| 设置 | 数据库重置等全局设置 |
+| 统计 | 总体统计和采集源命中率 |
+
+### 机会情报
+
+机会列表默认排序：
+
+```sql
+overall_score DESC,
+created_at DESC,
+id DESC
+```
+
+筛选条件包括：
+
+- 最低 `overall_score`
+- `source_type`
+- `opportunity_type`
+- `market_stage`
+- `label`
+- `sales_dependency <= 某值`
+- `automation_potential >= 某值`
+- `asset_potential >= 某值`
+
+每张机会卡片只预览最新 3 条来源帖子。点击“查看全部来源帖子”后，可按采集时间从近到远分页查看所有提到该机会的帖子。
+
+机会标签：
+
+| label | 含义 |
+| --- | --- |
+| `pending` | 待查看 |
+| `focus` | 重点关注 |
+| `consider` | 可以考虑 |
+| `later` | 稍后再看 |
+| `rejected` | 不适合 |
+
+点击“不适合”时会弹出输入框填写 reason。reason 会写入 `rejected_patterns` 表。当前版本先保存 `title` 和 `reason`，暂未为 `rejected_patterns` 生成 embedding。
+
+### 采集管理
+
+采集源支持：
+
+- 添加 / 恢复采集源
+- 启用 / 禁用采集源
+- 设置文章页上限
+- 查看采集 URL
+- 清空某个采集源已采集的数据
+- 软删除采集源
+- 配置 URL 过滤规则
+- 配置内容清洗规则
+- 配置硬过滤关键词
+
+`seen_urls` 只在帖子已入库或确认已处理后写入；如果页面抓取或 AI 分析失败，下次采集仍会重试。
 
 ## Source Type
 
@@ -93,7 +234,7 @@ http://localhost:3000
 - 常见招聘域名，例如 LinkedIn、Indeed、Glassdoor、BOSS 直聘、拉勾、猎聘、51job、智联、Greenhouse、Lever、Workable -> `job`
 - 其他 -> `unknown`
 
-## 机会情报分析
+## AI 分析逻辑
 
 新版 AI prompt 不再只判断网页是否“有价值”，而是从内容中提炼：
 
@@ -154,53 +295,22 @@ speed * 0.13 +
 
 `sales_dependency`、`solo_score`、`required_capital` 等字段仍参与展示和评分，但不再作为硬过滤条件。
 
-## Web 界面
+## 配置文件
 
-主要 tab：
+主要配置在 `config.js` 中。除 `DEEPSEEK_API_KEY` 外，其他配置也支持用系统环境变量临时覆盖。
 
-| Tab | 说明 |
+| 配置项 | 说明 |
 | --- | --- |
-| 机会情报 | 机会列表，默认显示待查看机会，支持筛选、分页、标签管理 |
-| 采集管理 | 采集源、规则、清空数据、触发采集 |
-| 设置 | 数据库重置等全局设置 |
-| 统计 | 总体统计和采集源命中率 |
-
-### 机会情报筛选
-
-“机会情报”页支持：
-
-- 最低 `overall_score`
-- `source_type`
-- `opportunity_type`
-- `market_stage`
-- `label`
-- `sales_dependency <= 某值`
-- `automation_potential >= 某值`
-- `asset_potential >= 某值`
-
-每张机会卡片只预览最新 3 条来源帖子。点击“查看全部来源帖子”后，可按采集时间从近到远分页查看所有提到该机会的帖子。
-
-默认排序：
-
-```sql
-overall_score DESC,
-created_at DESC,
-id DESC
-```
-
-### 机会标签
-
-机会支持以下标签：
-
-| label | 含义 |
-| --- | --- |
-| `pending` | 待查看 |
-| `focus` | 重点关注 |
-| `consider` | 可以考虑 |
-| `later` | 稍后再看 |
-| `rejected` | 不适合 |
-
-点击“不适合”时会弹出输入框填写 reason。reason 会写入 `rejected_patterns` 表。当前版本先保存 `title` 和 `reason`，暂未为 `rejected_patterns` 生成 embedding。
+| `DEEPSEEK_API_KEY` | DeepSeek API Key |
+| `DEEPSEEK_BASE_URL` | DeepSeek API 地址，默认 `https://api.deepseek.com` |
+| `DEEPSEEK_CHAT_MODEL` | 模型名称，默认 `deepseek-chat` |
+| `DB_PATH` | 数据库路径，默认 `./data/opportunity.db` |
+| `CHROME_DEBUG_URL` | Chrome 调试端口地址，默认 `http://localhost:9222` |
+| `PLAYWRIGHT_HEADLESS` | Playwright 是否无头运行，默认 `false` |
+| `CRAWL_DELAY_MIN` | 采集最小延迟，毫秒，默认 `2000` |
+| `CRAWL_DELAY_MAX` | 采集最大延迟，毫秒，默认 `5000` |
+| `MAX_CONTENT_CHARS` | 正文最大字符数，默认 `3000` |
+| `PORT` | Web 服务端口，默认 `3000` |
 
 ## 数据库表结构
 
@@ -211,12 +321,10 @@ id DESC
 | `content_clean_rules` | 内容清洗规则 |
 | `seen_urls` | 已见 URL 记录，用于去重 |
 | `posts` | 采集并入库的帖子 |
-| `opportunities` | 新版创业机会情报表 |
+| `opportunities` | 创业机会情报表 |
 | `post_opportunities` | 帖子和机会的关联表，用于追溯每个机会来自哪些帖子 |
 | `rejected_patterns` | 拒绝记录，保存拒绝标题和原因 |
 | `hard_reject_rules` | Web 可配置的硬过滤关键词 |
-
-旧版方向模型相关表 `directions`、`post_directions`、`vectors` 已废弃。新版关联表是 `post_opportunities`。兼容迁移会把旧 `posts.direction_id` 列移除，并删除这些旧表；后续不要再基于它们开发功能。
 
 ### opportunities 主要字段
 
@@ -281,78 +389,6 @@ id DESC
 | POST | `/api/opportunities/:id/label` | 更新机会标签；标记为 `rejected` 时可传 `reason` |
 | GET | `/api/stats` | 获取统计数据 |
 
-## 使用本地假网站测试
-
-项目内置了一个本地假网站，用来在不访问真实网站、不处理登录和 Cloudflare 的情况下测试采集流程。
-
-启动假网站：
-
-```bat
-npm run fake-site
-```
-
-访问：
-
-```text
-http://localhost:3100
-```
-
-假网站页面：
-
-| 页面 | 说明 |
-| --- | --- |
-| `fake-site/index.html` | 列表页，包含文章链接 |
-| `fake-site/article-ai-shop.html` | AI 商品图与详情页优化服务 |
-| `fake-site/article-local-service.html` | 本地服务方向，通常不适合 |
-| `fake-site/article-niche-monitor.html` | 垂直行业价格监控与线索提醒工具 |
-
-可以先运行：
-
-```bat
-npm run test:crawler
-```
-
-如果要测试完整主系统，再启动：
-
-```bat
-npm start
-```
-
-在“采集管理”中添加：
-
-| 字段 | 值 |
-| --- | --- |
-| 名称 | 假网站 |
-| URL | `http://localhost:3100` |
-| source_type | `auto` 或 `unknown` |
-
-建议添加 URL include 规则：
-
-| 字段 | 值 |
-| --- | --- |
-| 类型 | `include` |
-| 匹配方式 | `contains` |
-| 内容 | `article-` |
-| 说明 | 只采集假网站文章页 |
-
-## 配置文件
-
-主要配置在 `config.js` 中。除 `DEEPSEEK_API_KEY` 外，其他配置也支持用系统环境变量临时覆盖。
-
-| 配置项 | 说明 |
-| --- | --- |
-| `DEEPSEEK_API_KEY` | DeepSeek API Key |
-| `DEEPSEEK_BASE_URL` | DeepSeek API 地址，默认 `https://api.deepseek.com` |
-| `DEEPSEEK_CHAT_MODEL` | 模型名称，默认 `deepseek-chat` |
-| `SIMILARITY_THRESHOLD` | 历史兼容配置，默认 `0.85` |
-| `DB_PATH` | 数据库路径，默认 `./data/opportunity.db` |
-| `CHROME_DEBUG_URL` | Chrome 调试端口地址，默认 `http://localhost:9222` |
-| `PLAYWRIGHT_HEADLESS` | Playwright 是否无头运行，默认 `false` |
-| `CRAWL_DELAY_MIN` | 采集最小延迟，毫秒，默认 `2000` |
-| `CRAWL_DELAY_MAX` | 采集最大延迟，毫秒，默认 `5000` |
-| `MAX_CONTENT_CHARS` | 正文最大字符数，默认 `3000` |
-| `PORT` | Web 服务端口，默认 `3000` |
-
 ## 注意事项
 
 - 向量模型首次运行会自动下载，缓存保存在项目目录 `data/models`。
@@ -360,12 +396,10 @@ npm start
 - `data/chrome-profile` 会保存登录状态，但网站仍可能要求重新登录或重新通过 Cloudflare。
 - `test.js` 只用于验证采集模块，不写入数据库，也不会调用 AI。
 - 正式采集请使用 Web 界面中的“采集管理”，不要直接运行爬虫模块。
-- 如果页面抓取或 AI 分析失败，URL 不会被写入 `seen_urls`，下次采集仍会重试。
 - 正文超过 `MAX_CONTENT_CHARS` 会自动截断，以控制 token 消耗。
+- AI 分析耗时会受正文长度、网络和 DeepSeek 服务端负载影响，几十秒并不罕见。
 - 采集日志通过 SSE 实时推送，也会增量写入 `runtime-logs-delete-periodically`。
 - 默认数据库路径为 `data/opportunity.db`。
-- 如果需要重新开始一个全新数据库，可以先停止服务，再备份或删除 `data/opportunity.db`。
-- Web 界面的“设置”tab 提供“重置数据库”按钮，点击后还需要输入 `RESET DATABASE` 二次确认；该操作会清空所有业务数据，但保留表结构。
 
 ## 主要文件
 
