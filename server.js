@@ -84,6 +84,20 @@ function normalizeHttpUrl(value) {
   return parsed.href;
 }
 
+function normalizeMaxPages(value, fallback = 3) {
+  const number = value === undefined || value === null || value === '' ? fallback : Number(value);
+  if (!Number.isFinite(number)) {
+    throw new Error('maxPages must be a non-negative integer');
+  }
+
+  const maxPages = Math.floor(number);
+  if (maxPages < 0) {
+    throw new Error('maxPages must be a non-negative integer');
+  }
+
+  return maxPages;
+}
+
 async function launchBrowserSession() {
   const session = await crawler.launchBrowser(config.CHROME_DEBUG_URL);
   if (session?.page) {
@@ -118,6 +132,19 @@ async function crawlListPage(page, sourceUrl) {
   return crawler.crawlListPage(page, sourceUrl);
 }
 
+async function crawlListPages(page, sourceUrl, maxPages, res) {
+  if (crawler.crawlListPages) {
+    return crawler.crawlListPages(page, sourceUrl, maxPages, (pageNumber, url) => {
+      sendLog(res, `采集列表页 ${pageNumber}/${maxPages}：${url}`);
+    });
+  }
+
+  return {
+    urls: await crawlListPage(page, sourceUrl),
+    crawledPages: 1,
+  };
+}
+
 async function crawlPostPage(page, url) {
   const result = await crawler.crawlPostPage(page, url);
 
@@ -141,6 +168,8 @@ function getActiveSources() {
 async function processSource(source, page, res) {
   const stats = {
     sourceId: source.id,
+    maxPages: Number(source.max_pages ?? 3),
+    crawledPages: 0,
     links: 0,
     filtered: 0,
     newUrls: 0,
@@ -151,10 +180,20 @@ async function processSource(source, page, res) {
     skipped: 0,
   };
 
-  const urls = await crawlListPage(page, source.url);
+  const maxPages = Math.max(0, Number(source.max_pages ?? 3) || 0);
+  stats.maxPages = maxPages;
+  if (maxPages === 0) {
+    sendLog(res, `采集源"${source.name}"采集页数为0，跳过`);
+    db.updateSourceStats(source.id, 0);
+    return stats;
+  }
+
+  const listResult = await crawlListPages(page, source.url, maxPages, res);
+  const urls = listResult.urls;
+  stats.crawledPages = listResult.crawledPages;
   const listUrls = Array.isArray(urls) ? urls : [];
   stats.links = listUrls.length;
-  sendLog(res, `获取到${stats.links}个链接`);
+  sendLog(res, `已采集${stats.crawledPages}个列表页，获取到${stats.links}个链接`);
 
   const filteredUrls = filterUrls(listUrls, source.id);
   stats.filtered = filteredUrls.length;
@@ -268,12 +307,14 @@ app.post('/api/sources', (req, res) => {
   try {
     const name = requireString(req.body.name, 'name', 120);
     const url = normalizeHttpUrl(req.body.url);
+    const maxPages = normalizeMaxPages(req.body.maxPages, 3);
     const existing = db.getSources().find((source) => source.url === url);
-    const source = db.addSource(name, url);
+    const source = db.addSource(name, url, maxPages);
     res.json({
       ok: true,
       source,
-      existed: Boolean(existing),
+      existed: Boolean(existing && existing.id === source.id),
+      restored: Boolean(source.restored),
     });
   } catch (err) {
     badRequest(res, err.message);
@@ -285,12 +326,24 @@ app.post('/api/sources/:id/toggle', (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/sources/:id/max-pages', (req, res) => {
+  let maxPages;
+  try {
+    maxPages = normalizeMaxPages(req.body.maxPages, 3);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  db.updateSourceMaxPages(req.params.id, maxPages);
+  res.json({ ok: true });
+});
+
 app.delete('/api/sources/:id/collected-data', (req, res) => {
   if (req.body.confirm !== true) {
     return badRequest(res, 'confirm is required');
   }
 
-  const source = db.getSources().find((item) => Number(item.id) === Number(req.params.id));
+  const source = db.getSourceById(req.params.id);
   if (!source) {
     return res.status(404).json({ error: 'source_not_found' });
   }
@@ -299,8 +352,18 @@ app.delete('/api/sources/:id/collected-data', (req, res) => {
   res.json({ ok: true, result });
 });
 
+app.delete('/api/sources/:id', (req, res) => {
+  const source = db.getSourceById(req.params.id);
+  if (!source) {
+    return res.status(404).json({ error: 'source_not_found' });
+  }
+
+  const result = db.deleteSource(source.id);
+  res.json({ ok: true, result });
+});
+
 app.get('/api/sources/:id/collected-urls', (req, res) => {
-  const source = db.getSources().find((item) => Number(item.id) === Number(req.params.id));
+  const source = db.getSourceById(req.params.id);
   if (!source) {
     return res.status(404).json({ error: 'source_not_found' });
   }
@@ -391,7 +454,7 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
 
   let session = null;
   try {
-    const source = db.getSources().find((item) => Number(item.id) === Number(req.params.sourceId));
+    const source = db.getSourceById(req.params.sourceId);
     if (!source) {
       sendSse(res, { type: 'done', stats: { error: 'source_not_found' } });
       res.end();

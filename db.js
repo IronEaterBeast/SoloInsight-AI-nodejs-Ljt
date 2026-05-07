@@ -21,7 +21,9 @@ function initDb() {
       url TEXT NOT NULL UNIQUE,
       is_active INTEGER DEFAULT 1,
       hit_rate REAL DEFAULT 0.0,
+      max_pages INTEGER DEFAULT 3,
       last_crawled_at TEXT,
+      deleted_at TEXT,
       created_at TEXT DEFAULT (datetime('now'))
     );
 
@@ -100,6 +102,14 @@ function initDb() {
     );
   `);
 
+  const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
+  if (!sourceColumns.includes('max_pages')) {
+    db.exec('ALTER TABLE sources ADD COLUMN max_pages INTEGER DEFAULT 3');
+  }
+  if (!sourceColumns.includes('deleted_at')) {
+    db.exec('ALTER TABLE sources ADD COLUMN deleted_at TEXT');
+  }
+
   db.exec(`
     INSERT OR IGNORE INTO post_directions (post_id, direction_id)
     SELECT id, direction_id
@@ -127,15 +137,31 @@ function initDb() {
   `);
 }
 
-function addSource(name, url) {
+function addSource(name, url, maxPages = 3) {
   const existing = db.prepare('SELECT * FROM sources WHERE url = ?').get(url);
   if (existing) {
-    return existing;
+    if (existing.deleted_at) {
+      db
+        .prepare('UPDATE sources SET name = ?, max_pages = ?, is_active = 1, deleted_at = NULL WHERE id = ?')
+        .run(name, maxPages, existing.id);
+      return {
+        ...db.prepare('SELECT * FROM sources WHERE id = ?').get(existing.id),
+        restored: true,
+      };
+    }
+
+    return {
+      ...existing,
+      restored: false,
+    };
   }
 
-  const stmt = db.prepare('INSERT INTO sources (name, url) VALUES (?, ?)');
-  const info = stmt.run(name, url);
-  return db.prepare('SELECT * FROM sources WHERE id = ?').get(info.lastInsertRowid);
+  const stmt = db.prepare('INSERT INTO sources (name, url, max_pages) VALUES (?, ?, ?)');
+  const info = stmt.run(name, url, maxPages);
+  return {
+    ...db.prepare('SELECT * FROM sources WHERE id = ?').get(info.lastInsertRowid),
+    restored: false,
+  };
 }
 
 function getSources() {
@@ -148,13 +174,22 @@ function getSources() {
     FROM sources s
     LEFT JOIN seen_urls su ON su.source_id = s.id
     LEFT JOIN posts p ON p.source_id = s.id
+    WHERE s.deleted_at IS NULL
     GROUP BY s.id
     ORDER BY s.created_at DESC, s.id DESC
   `).all();
 }
 
+function getSourceById(id) {
+  return db.prepare('SELECT * FROM sources WHERE id = ? AND deleted_at IS NULL').get(id);
+}
+
 function toggleSource(id, isActive) {
   return db.prepare('UPDATE sources SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id);
+}
+
+function updateSourceMaxPages(id, maxPages) {
+  return db.prepare('UPDATE sources SET max_pages = ? WHERE id = ?').run(maxPages, id);
 }
 
 function updateSourceStats(id, hitRate) {
@@ -198,6 +233,18 @@ function clearSourceCollectedData(sourceId) {
   });
 
   return clearData(sourceId);
+}
+
+function deleteSource(sourceId) {
+  const deleteData = db.transaction((id) => {
+    const result = db.prepare('UPDATE sources SET deleted_at = ? WHERE id = ?').run(nowUtc(), id);
+
+    return {
+      softDeletedSources: result.changes,
+    };
+  });
+
+  return deleteData(sourceId);
 }
 
 function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
@@ -597,9 +644,12 @@ module.exports = {
   initDb,
   addSource,
   getSources,
+  getSourceById,
   toggleSource,
+  updateSourceMaxPages,
   updateSourceStats,
   clearSourceCollectedData,
+  deleteSource,
   getSourceCollectedUrls,
   urlSeen,
   markUrlsSeen,

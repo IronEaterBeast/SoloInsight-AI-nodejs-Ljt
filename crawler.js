@@ -59,6 +59,65 @@ async function crawlListPage(page, url) {
   return Array.from(uniqueUrls);
 }
 
+async function findNextPageUrl(page, currentUrl) {
+  const href = await page.evaluate(() => {
+    const relNext = document.querySelector('a[rel="next"], link[rel="next"]');
+    if (relNext?.getAttribute('href')) {
+      return relNext.getAttribute('href');
+    }
+
+    const candidates = Array.from(document.querySelectorAll('a[href]'));
+    const nextLink = candidates.find((link) => {
+      const text = (link.textContent || '').trim().toLowerCase();
+      const aria = (link.getAttribute('aria-label') || '').trim().toLowerCase();
+      return [
+        '下一页',
+        '下页',
+        'next',
+        'older',
+        '>',
+        '›',
+        '»',
+      ].some((keyword) => text === keyword || aria.includes(keyword));
+    });
+
+    return nextLink?.getAttribute('href') || null;
+  });
+
+  if (!href) return null;
+
+  try {
+    return new URL(href, currentUrl).href;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function crawlListPages(page, startUrl, maxPages = 3, onPage) {
+  const safeMaxPages = Math.max(0, Number(maxPages) || 0);
+  const uniqueUrls = new Set();
+  const visitedPages = new Set();
+  let currentUrl = startUrl;
+  let crawledPages = 0;
+
+  while (currentUrl && crawledPages < safeMaxPages && !visitedPages.has(currentUrl)) {
+    visitedPages.add(currentUrl);
+    crawledPages += 1;
+    await onPage?.(crawledPages, currentUrl);
+
+    const urls = await crawlListPage(page, currentUrl);
+    urls.forEach((url) => uniqueUrls.add(url));
+
+    if (crawledPages >= safeMaxPages) break;
+    currentUrl = await findNextPageUrl(page, currentUrl);
+  }
+
+  return {
+    urls: Array.from(uniqueUrls),
+    crawledPages,
+  };
+}
+
 async function crawlPostPage(page, url) {
   try {
     await page.goto(url, {
@@ -90,6 +149,7 @@ module.exports = {
   launchBrowser,
   closeBrowser,
   crawlListPage,
+  crawlListPages,
   crawlPostPage,
   randomDelay,
 };

@@ -497,6 +497,7 @@
         <form id="sourceForm">
           <input name="name" placeholder="名称" required>
           <input name="url" placeholder="URL" required>
+          <input name="maxPages" type="number" min="0" step="1" value="3" placeholder="采集页数">
           <button type="submit" id="sourceSubmitBtn">新增采集源</button>
         </form>
         <div id="sourceNotice" class="notice"></div>
@@ -799,14 +800,20 @@
             <strong>${escapeHtml(source.name)}</strong>
             <div><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></div>
             <div class="meta">已采集URL：${escapeHtml(source.seen_url_count || 0)} ｜ 入库帖子：${escapeHtml(source.post_count || 0)} ｜ 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
+            <div class="meta">采集页数上限：${escapeHtml(source.max_pages ?? 3)} 页（0 表示不采集）</div>
             <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% ｜ 最后采集：${escapeHtml(source.last_crawled_at || '-')}</div>
             <label class="row" onclick="event.stopPropagation()">
               <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)"> 启用
             </label>
+            <div class="row" onclick="event.stopPropagation()">
+              <input id="maxPages-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.max_pages ?? 3)}" style="width: 120px;">
+              <button class="secondary" onclick="updateSourceMaxPages(${source.id})">保存页数</button>
+            </div>
             <div class="actions danger-zone" onclick="event.stopPropagation()">
               <button class="secondary" onclick="openSourceUrlsModal(${source.id})">查看采集URL</button>
               <button onclick="crawlSource(${source.id}, event.currentTarget)" ${state.crawling ? 'disabled' : ''}>立即采集</button>
               <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空已采集数据</button>
+              <button class="danger" onclick="deleteSource(${source.id})" ${state.crawling ? 'disabled' : ''}>删除采集源</button>
             </div>
           </div>`).join('')
         : '<div class="empty">还没有采集源，先添加一个列表页 URL。</div>';
@@ -817,6 +824,38 @@
         method: 'POST',
         body: JSON.stringify({ isActive }),
       });
+      await loadSources();
+    }
+
+    async function updateSourceMaxPages(id) {
+      const input = $(`#maxPages-${id}`);
+      const maxPages = Math.max(0, Math.floor(Number(input?.value || 0)));
+      await api(`/api/sources/${id}/max-pages`, {
+        method: 'POST',
+        body: JSON.stringify({ maxPages }),
+      });
+      showSourceNotice(`采集页数已更新为 ${maxPages}`);
+      await loadSources();
+    }
+
+    async function deleteSource(id) {
+      const source = state.sources.find((item) => item.id === id);
+      if (!source) return;
+
+      const confirmed = window.confirm(`确定隐藏采集源「${source.name}」吗？不会删除任何数据；以后再次添加同 URL 会恢复它。`);
+      if (!confirmed) return;
+
+      const result = await api(`/api/sources/${id}`, { method: 'DELETE' });
+      const detail = result.result || {};
+      showSourceNotice(`已隐藏采集源：${source.name}`);
+      appendLog(`已隐藏采集源 ${source.name}：未删除规则、帖子、已见URL或方向`);
+
+      if (state.selectedSource?.id === id) {
+        state.selectedSource = null;
+        $('#ruleArea').style.display = 'none';
+        $('#selectedSourceName').textContent = '';
+      }
+
       await loadSources();
     }
 
@@ -1199,7 +1238,9 @@
         }
 
         showSourceNotice(
-          result.existed
+          result.restored
+            ? `采集源已恢复，已显示并选中：${result.source.name}`
+            : result.existed
             ? `采集源已存在，已显示并选中：${result.source.name}`
             : `采集源添加成功：${result.source.name}`,
         );
