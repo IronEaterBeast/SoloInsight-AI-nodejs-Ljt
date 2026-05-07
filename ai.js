@@ -114,10 +114,13 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
   }
 
   try {
-    const completion = await client.chat.completions.create({
+    const request = {
       model: config.DEEPSEEK_CHAT_MODEL,
       max_tokens: 2000,
       temperature: 0,
+      thinking: {
+        type: config.DEEPSEEK_THINKING_TYPE,
+      },
       messages: [
         {
           role: 'system',
@@ -196,7 +199,9 @@ ${rejectedSummary || ''}
 {"is_valuable": false}`,
         },
       ],
-    });
+    };
+
+    const completion = await client.chat.completions.create(request);
 
     const rawContent = completion.choices?.[0]?.message?.content;
     if (!rawContent) {

@@ -304,6 +304,7 @@ speed * 0.13 +
 | `DEEPSEEK_API_KEY` | DeepSeek API Key |
 | `DEEPSEEK_BASE_URL` | DeepSeek API 地址，默认 `https://api.deepseek.com` |
 | `DEEPSEEK_CHAT_MODEL` | 模型名称，默认 `deepseek-chat` |
+| `DEEPSEEK_THINKING_TYPE` | DeepSeek 思考模式，`enabled` 或 `disabled`，默认 `disabled` |
 | `DB_PATH` | 数据库路径，默认 `./data/opportunity.db` |
 | `CHROME_DEBUG_URL` | Chrome 调试端口地址，默认 `http://localhost:9222` |
 | `PLAYWRIGHT_HEADLESS` | Playwright 是否无头运行，默认 `false` |
