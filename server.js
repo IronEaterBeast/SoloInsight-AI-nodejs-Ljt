@@ -150,6 +150,15 @@ function resolveSourceType(source) {
   return configured === 'auto' ? inferSourceType(source.url) : configured;
 }
 
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function launchBrowserSession() {
   const session = await crawler.launchBrowser(config.CHROME_DEBUG_URL);
   if (session?.page) {
@@ -277,13 +286,24 @@ async function processSource(source, page, res) {
       continue;
     }
 
-    const post = await crawlPostPage(page, url);
+    sendLog(res, '正在打开文章页...');
+    let post;
+    try {
+      post = await withTimeout(crawlPostPage(page, url), 30000, '打开文章页超时');
+    } catch (err) {
+      stats.skipped += 1;
+      sendLog(res, `文章页采集失败：${err.message}`);
+      continue;
+    }
+
     if (!post.rawContent) {
       stats.skipped += 1;
       sendLog(res, '内容为空，跳过');
       continue;
     }
 
+    sendLog(res, `文章页打开完成，标题：${post.title || '无标题'}`);
+    sendLog(res, '正在清洗正文...');
     const content = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
     if (!content) {
       stats.skipped += 1;
@@ -291,12 +311,27 @@ async function processSource(source, page, res) {
       continue;
     }
 
-    const analysis = await analyzePost(post.title, content, rejectedSummary, sourceType);
+    sendLog(res, `正文清洗完成，长度${content.length}，正在AI分析...`);
+    let analysis;
+    try {
+      analysis = await withTimeout(
+        analyzePost(post.title, content, rejectedSummary, sourceType),
+        60000,
+        'AI分析超时',
+      );
+    } catch (err) {
+      stats.skipped += 1;
+      sendLog(res, `AI分析失败：${err.message}`);
+      continue;
+    }
+
     if (!analysis) {
       stats.skipped += 1;
       sendLog(res, 'AI分析失败');
       continue;
     }
+
+    sendLog(res, 'AI分析完成');
 
     if (!analysis.is_valuable) {
       db.markUrlsSeen([url], source.id);

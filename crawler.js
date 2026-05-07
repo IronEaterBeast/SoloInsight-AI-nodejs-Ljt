@@ -121,8 +121,8 @@ async function crawlListPages(page, startUrl, maxPages = 3, onPage) {
 async function crawlPostPage(page, url) {
   try {
     await page.goto(url, {
-      waitUntil: 'networkidle',
-      timeout: 30000,
+      waitUntil: 'domcontentloaded',
+      timeout: 20000,
     });
 
     const title = await page.title();
