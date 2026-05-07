@@ -8,10 +8,9 @@ const { filterUrls, testUrlRules } = require('./urlFilter');
 const { preprocess } = require('./cleaner');
 const { analyzePost } = require('./ai');
 const {
-  encode,
-  isModelLoaded,
-  findSimilarDirection,
-} = require('./vectorizer');
+  calculateOpportunityScore,
+  hardRejectOpportunity,
+} = require('./opportunityRules');
 const crawler = require('./crawler');
 
 const app = express();
@@ -58,7 +57,8 @@ function asyncHandler(fn) {
   };
 }
 
-const DIRECTION_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'rejected']);
+const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'trend', 'unknown']);
+const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'rejected']);
 const URL_RULE_TYPES = new Set(['include', 'exclude']);
 const URL_MATCH_TYPES = new Set(['contains', 'starts_with', 'ends_with', 'regex']);
 const CLEAN_RULE_TYPES = new Set(['css_selector', 'keyword']);
@@ -98,6 +98,58 @@ function normalizeMaxPages(value, fallback = 3) {
   return maxPages;
 }
 
+function normalizeSourceType(value) {
+  const sourceType = String(value || 'auto').trim().toLowerCase();
+  if (!SOURCE_TYPES.has(sourceType)) {
+    throw new Error('invalid sourceType');
+  }
+  return sourceType;
+}
+
+function inferSourceType(url) {
+  let hostname = '';
+  try {
+    hostname = new URL(url).hostname.toLowerCase();
+  } catch (err) {
+    return 'unknown';
+  }
+
+  const host = hostname.replace(/^www\./, '');
+  if (host.includes('reddit.com')) return 'reddit';
+  if (host.includes('producthunt.com') || host.includes('betalist.com') || host.includes('indiehackers.com')) return 'product';
+  if (host.includes('trends.google.com')) return 'trend';
+  if (
+    host.includes('blackhatworld.com') ||
+    host.includes('forum') ||
+    host.includes('bbs.') ||
+    host.includes('discourse.')
+  ) {
+    return 'forum';
+  }
+  if (
+    host.includes('linkedin.com') ||
+    host.includes('indeed.com') ||
+    host.includes('glassdoor.com') ||
+    host.includes('zhipin.com') ||
+    host.includes('lagou.com') ||
+    host.includes('liepin.com') ||
+    host.includes('51job.com') ||
+    host.includes('zhaopin.com') ||
+    host.includes('greenhouse.io') ||
+    host.includes('lever.co') ||
+    host.includes('workable.com')
+  ) {
+    return 'job';
+  }
+
+  return 'unknown';
+}
+
+function resolveSourceType(source) {
+  const configured = normalizeSourceType(source?.source_type || 'auto');
+  return configured === 'auto' ? inferSourceType(source.url) : configured;
+}
+
 async function launchBrowserSession() {
   const session = await crawler.launchBrowser(config.CHROME_DEBUG_URL);
   if (session?.page) {
@@ -135,7 +187,7 @@ async function crawlListPage(page, sourceUrl) {
 async function crawlListPages(page, sourceUrl, maxPages, res) {
   if (crawler.crawlListPages) {
     return crawler.crawlListPages(page, sourceUrl, maxPages, (pageNumber, url) => {
-      sendLog(res, `采集列表页 ${pageNumber}/${maxPages}：${url}`);
+      sendLog(res, `采集入口列表页 ${pageNumber}/${maxPages}：${url}`);
     });
   }
 
@@ -166,42 +218,51 @@ function getActiveSources() {
 }
 
 async function processSource(source, page, res) {
+  const sourceType = resolveSourceType(source);
+  const hardRejectRules = db.getActiveHardRejectRules();
+  const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
+  const listPageLimit = 1;
   const stats = {
     sourceId: source.id,
-    maxPages: Number(source.max_pages ?? 3),
+    sourceType,
+    articleLimit,
+    maxPages: articleLimit,
     crawledPages: 0,
     links: 0,
     filtered: 0,
     newUrls: 0,
+    queuedUrls: 0,
     processed: 0,
     valuable: 0,
     merged: 0,
     created: 0,
+    opportunities: 0,
+    hardRejected: 0,
     skipped: 0,
   };
 
-  const maxPages = Math.max(0, Number(source.max_pages ?? 3) || 0);
-  stats.maxPages = maxPages;
-  if (maxPages === 0) {
-    sendLog(res, `采集源"${source.name}"采集页数为0，跳过`);
+  if (articleLimit === 0) {
+    sendLog(res, `采集源"${source.name}"文章页上限为0，跳过`);
     db.updateSourceStats(source.id, 0);
     return stats;
   }
 
-  const listResult = await crawlListPages(page, source.url, maxPages, res);
+  const listResult = await crawlListPages(page, source.url, listPageLimit, res);
   const urls = listResult.urls;
   stats.crawledPages = listResult.crawledPages;
   const listUrls = Array.isArray(urls) ? urls : [];
   stats.links = listUrls.length;
-  sendLog(res, `已采集${stats.crawledPages}个列表页，获取到${stats.links}个链接`);
+  sendLog(res, `已采集入口列表页${stats.crawledPages}个，获取到${stats.links}个链接`);
 
   const filteredUrls = filterUrls(listUrls, source.id);
   stats.filtered = filteredUrls.length;
   sendLog(res, `规则过滤后${stats.filtered}个`);
 
-  const newUrls = filteredUrls.filter((url) => !db.urlSeen(url));
-  stats.newUrls = newUrls.length;
-  sendLog(res, `新链接${stats.newUrls}个`);
+  const discoveredNewUrls = filteredUrls.filter((url) => !db.urlSeen(url));
+  const newUrls = discoveredNewUrls.slice(0, articleLimit);
+  stats.newUrls = discoveredNewUrls.length;
+  stats.queuedUrls = newUrls.length;
+  sendLog(res, `新链接${stats.newUrls}个，本次按文章页上限处理${stats.queuedUrls}个`);
 
   const rejectedSummary = db.getRejectedSummary();
 
@@ -230,7 +291,7 @@ async function processSource(source, page, res) {
       continue;
     }
 
-    const analysis = await analyzePost(post.title, content, rejectedSummary);
+    const analysis = await analyzePost(post.title, content, rejectedSummary, sourceType);
     if (!analysis) {
       stats.skipped += 1;
       sendLog(res, 'AI分析失败');
@@ -238,50 +299,45 @@ async function processSource(source, page, res) {
     }
 
     if (!analysis.is_valuable) {
-      db.addPost(source.id, url, post.title, content, post.rawContent, null, 0);
       db.markUrlsSeen([url], source.id);
       stats.processed += 1;
       sendLog(res, '无价值跳过');
       continue;
     }
 
-    const postRecord = db.addPost(source.id, url, post.title, content, post.rawContent, null, 1);
-    const directions = Array.isArray(analysis.directions) ? analysis.directions : [analysis];
+    const rawOpportunities = Array.isArray(analysis.directions) ? analysis.directions : [analysis];
+    const opportunities = rawOpportunities
+      .map((opportunity) => ({
+        ...opportunity,
+        source_type: analysis.source_type || sourceType,
+        overall_score: calculateOpportunityScore(opportunity),
+        label: 'pending',
+      }))
+      .filter((opportunity) => {
+        const rejected = hardRejectOpportunity(opportunity, hardRejectRules);
+        if (rejected) {
+          stats.hardRejected += 1;
+          sendLog(res, `硬过滤拒绝机会"${opportunity.title || '未命名'}"`);
+        }
+        return !rejected;
+      });
 
-    for (const direction of directions) {
-      if (!isModelLoaded()) {
-        sendLog(res, '正在加载本地向量模型，首次加载可能需要较长时间...');
-      }
+    if (opportunities.length === 0) {
+      db.markUrlsSeen([url], source.id);
+      stats.processed += 1;
+      sendLog(res, 'AI返回机会均被硬过滤，跳过入库');
+      continue;
+    }
 
-      sendLog(res, `正在生成方向向量："${direction.title}"`);
-      const newVector = await encode(direction.title);
-      sendLog(res, '方向向量生成完成，开始相似方向匹配');
+    const postRecord = db.addPost(source.id, url, post.title, content, post.rawContent, 1);
 
-      const directionId = findSimilarDirection(
-        newVector,
-        db.getAllDirectionVectors(),
-        config.SIMILARITY_THRESHOLD,
-      );
+    for (const opportunity of opportunities) {
+      const opportunityId = db.addOpportunity(opportunity);
+      db.addPostOpportunity(postRecord.id, opportunityId);
+      stats.opportunities += 1;
 
-      let finalDirectionId = directionId;
-      if (directionId) {
-        stats.merged += 1;
-        sendLog(res, `合并至已有方向"${direction.title}"`);
-      } else {
-        finalDirectionId = db.addDirection(
-          direction.title,
-          direction.summary,
-          direction.required_skills,
-          direction.required_capital,
-          direction.solo_score,
-          direction.risk_points,
-        );
-        db.addVector(finalDirectionId, newVector);
-        stats.created += 1;
-        sendLog(res, `新方向"${direction.title}"`);
-      }
-
-      db.addPostDirection(postRecord.id, finalDirectionId);
+      stats.created += 1;
+      sendLog(res, `新机会"${opportunity.title}"`);
     }
 
     db.markUrlsSeen([url], source.id);
@@ -308,8 +364,9 @@ app.post('/api/sources', (req, res) => {
     const name = requireString(req.body.name, 'name', 120);
     const url = normalizeHttpUrl(req.body.url);
     const maxPages = normalizeMaxPages(req.body.maxPages, 3);
+    const sourceType = normalizeSourceType(req.body.sourceType || req.body.source_type || 'auto');
     const existing = db.getSources().find((source) => source.url === url);
-    const source = db.addSource(name, url, maxPages);
+    const source = db.addSource(name, url, maxPages, sourceType);
     res.json({
       ok: true,
       source,
@@ -359,6 +416,15 @@ app.delete('/api/sources/:id', (req, res) => {
   }
 
   const result = db.deleteSource(source.id);
+  res.json({ ok: true, result });
+});
+
+app.delete('/api/database/reset', (req, res) => {
+  if (req.body.confirm !== true || req.body.phrase !== 'RESET DATABASE') {
+    return badRequest(res, 'reset confirmation is required');
+  }
+
+  const result = db.resetDatabase();
   res.json({ ok: true, result });
 });
 
@@ -520,43 +586,86 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
   }
 }));
 
-app.get('/api/directions/all/page', (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const pageSize = Number(req.query.pageSize) || 20;
-  res.json(db.getAllDirectionsPaged(page, pageSize));
+app.get('/api/hard-reject-rules', (req, res) => {
+  res.json(db.getHardRejectRules());
 });
 
-app.get('/api/directions/:label/page', (req, res) => {
-  if (!DIRECTION_LABELS.has(req.params.label)) {
+app.post('/api/hard-reject-rules', (req, res) => {
+  let keyword;
+  try {
+    keyword = requireString(req.body.keyword, 'keyword', 200);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  const description = String(req.body.description || '').trim().slice(0, 500);
+  const result = db.addHardRejectRule(keyword, description);
+  res.json({ ok: true, id: result.lastInsertRowid });
+});
+
+app.post('/api/hard-reject-rules/:id/toggle', (req, res) => {
+  db.toggleHardRejectRule(req.params.id, req.body.isActive);
+  res.json({ ok: true });
+});
+
+app.delete('/api/hard-reject-rules/:id', (req, res) => {
+  db.deleteHardRejectRule(req.params.id);
+  res.json({ ok: true });
+});
+
+app.get('/api/opportunities', (req, res) => {
+  res.json(db.getOpportunities({
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+    minScore: req.query.minScore,
+    sourceType: req.query.sourceType,
+    opportunityType: req.query.opportunityType,
+    marketStage: req.query.marketStage,
+    label: req.query.label,
+    maxSalesDependency: req.query.maxSalesDependency,
+    minAutomationPotential: req.query.minAutomationPotential,
+    minAssetPotential: req.query.minAssetPotential,
+  }));
+});
+
+app.get('/api/opportunities/:id/posts', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid opportunity id');
+  }
+
+  const opportunity = db.getOpportunityById(id);
+  if (!opportunity) {
+    return res.status(404).json({ error: 'opportunity_not_found' });
+  }
+
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  res.json(db.getOpportunityPosts(id, page, pageSize));
+});
+
+app.post('/api/opportunities/:id/label', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid opportunity id');
+  }
+
+  const label = String(req.body.label || '').trim();
+  if (!OPPORTUNITY_LABELS.has(label)) {
     return badRequest(res, 'invalid label');
   }
 
-  const page = Number(req.query.page) || 1;
-  const pageSize = Number(req.query.pageSize) || 20;
-  res.json(db.getDirectionsByLabelPaged(req.params.label, page, pageSize));
-});
-
-app.get('/api/directions/:id/posts', (req, res) => {
-  const directionId = Number(req.params.id);
-  if (!Number.isInteger(directionId) || directionId <= 0) {
-    return badRequest(res, 'invalid direction id');
+  const opportunity = db.getOpportunityById(id);
+  if (!opportunity) {
+    return res.status(404).json({ error: 'opportunity_not_found' });
   }
 
-  const page = Number(req.query.page) || 1;
-  const pageSize = Number(req.query.pageSize) || 20;
-  res.json(db.getDirectionPosts(directionId, page, pageSize));
-});
-
-app.get('/api/directions/:label', (req, res) => {
-  res.json(db.getDirectionsByLabel(req.params.label));
-});
-
-app.post('/api/directions/:id/label', (req, res) => {
-  if (!DIRECTION_LABELS.has(req.body.label)) {
-    return badRequest(res, 'invalid label');
+  db.updateOpportunityLabel(id, label);
+  if (label === 'rejected') {
+    const reason = String(req.body.reason || '').trim().slice(0, 1000);
+    db.addRejectedPattern(opportunity.title, reason);
   }
 
-  db.updateDirectionLabel(req.params.id, req.body.label);
   res.json({ ok: true });
 });
 

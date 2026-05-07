@@ -22,6 +22,7 @@ function initDb() {
       is_active INTEGER DEFAULT 1,
       hit_rate REAL DEFAULT 0.0,
       max_pages INTEGER DEFAULT 3,
+      source_type TEXT DEFAULT 'auto',
       last_crawled_at TEXT,
       deleted_at TEXT,
       created_at TEXT DEFAULT (datetime('now'))
@@ -56,20 +57,6 @@ function initDb() {
       seen_at TEXT DEFAULT (datetime('now'))
     );
 
-    CREATE TABLE IF NOT EXISTS directions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL,
-      summary TEXT,
-      required_skills TEXT,
-      required_capital TEXT,
-      solo_score INTEGER,
-      risk_points TEXT,
-      label TEXT DEFAULT 'pending',
-      label_updated_at TEXT,
-      post_count INTEGER DEFAULT 1,
-      created_at TEXT DEFAULT (datetime('now'))
-    );
-
     CREATE TABLE IF NOT EXISTS posts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       source_id INTEGER,
@@ -77,73 +64,244 @@ function initDb() {
       title TEXT,
       content TEXT,
       raw_content TEXT,
-      direction_id INTEGER,
       is_valuable INTEGER DEFAULT 0,
       crawled_at TEXT DEFAULT (datetime('now')),
-      FOREIGN KEY (source_id) REFERENCES sources(id),
-      FOREIGN KEY (direction_id) REFERENCES directions(id)
+      FOREIGN KEY (source_id) REFERENCES sources(id)
     );
 
-    CREATE TABLE IF NOT EXISTS post_directions (
-      post_id INTEGER NOT NULL,
-      direction_id INTEGER NOT NULL,
-      created_at TEXT DEFAULT (datetime('now')),
-      PRIMARY KEY (post_id, direction_id),
-      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
-      FOREIGN KEY (direction_id) REFERENCES directions(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS vectors (
+    CREATE TABLE IF NOT EXISTS opportunities (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      direction_id INTEGER NOT NULL UNIQUE,
-      vector TEXT NOT NULL,
+      title TEXT,
+      source_type TEXT,
+      opportunity_type TEXT,
+      target_user TEXT,
+      pain_point TEXT,
+      solution TEXT,
+      why_now TEXT,
+      evidence TEXT,
+      business_model TEXT,
+      traffic_channel TEXT,
+      required_skills TEXT,
+      required_capital TEXT,
+      market_stage TEXT,
+      china_advantage TEXT,
+      solo_score INTEGER,
+      sales_dependency INTEGER,
+      automation_potential INTEGER,
+      asset_potential INTEGER,
+      competition_risk INTEGER,
+      speed_to_money INTEGER,
+      overall_score REAL,
+      risk_points TEXT,
+      next_validation_steps TEXT,
+      label TEXT DEFAULT 'pending',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS post_opportunities (
+      post_id INTEGER NOT NULL,
+      opportunity_id INTEGER NOT NULL,
       created_at TEXT DEFAULT (datetime('now')),
-      FOREIGN KEY (direction_id) REFERENCES directions(id)
+      PRIMARY KEY (post_id, opportunity_id),
+      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+      FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS rejected_patterns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT,
+      reason TEXT,
+      embedding BLOB,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hard_reject_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      keyword TEXT NOT NULL,
+      description TEXT,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now'))
     );
   `);
 
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
+  if (!sourceColumns.includes('is_active')) {
+    db.exec('ALTER TABLE sources ADD COLUMN is_active INTEGER DEFAULT 1');
+  }
+  if (!sourceColumns.includes('hit_rate')) {
+    db.exec('ALTER TABLE sources ADD COLUMN hit_rate REAL DEFAULT 0.0');
+  }
   if (!sourceColumns.includes('max_pages')) {
     db.exec('ALTER TABLE sources ADD COLUMN max_pages INTEGER DEFAULT 3');
+  }
+  if (!sourceColumns.includes('source_type')) {
+    db.exec("ALTER TABLE sources ADD COLUMN source_type TEXT DEFAULT 'auto'");
+  }
+  if (!sourceColumns.includes('last_crawled_at')) {
+    db.exec('ALTER TABLE sources ADD COLUMN last_crawled_at TEXT');
   }
   if (!sourceColumns.includes('deleted_at')) {
     db.exec('ALTER TABLE sources ADD COLUMN deleted_at TEXT');
   }
+  if (!sourceColumns.includes('created_at')) {
+    db.exec('ALTER TABLE sources ADD COLUMN created_at TEXT');
+  }
 
+  const postColumns = db.prepare('PRAGMA table_info(posts)').all().map((column) => column.name);
+  if (postColumns.includes('direction_id')) {
+    const oldPosts = db.prepare('SELECT * FROM posts').all();
+
+    db.pragma('foreign_keys = OFF');
+    db.exec(`
+      DROP TABLE IF EXISTS posts_new;
+
+      CREATE TABLE IF NOT EXISTS posts_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER,
+        url TEXT NOT NULL UNIQUE,
+        title TEXT,
+        content TEXT,
+        raw_content TEXT,
+        is_valuable INTEGER DEFAULT 0,
+        crawled_at TEXT DEFAULT (datetime('now')),
+        FOREIGN KEY (source_id) REFERENCES sources(id)
+      );
+    `);
+
+    const insertPost = db.prepare(`
+      INSERT OR IGNORE INTO posts_new
+        (id, source_id, url, title, content, raw_content, is_valuable, crawled_at)
+      VALUES
+        (@id, @source_id, @url, @title, @content, @raw_content, @is_valuable, @crawled_at)
+    `);
+
+    const migratePosts = db.transaction((rows) => {
+      for (const row of rows) {
+        if (!row.url) continue;
+        insertPost.run({
+          id: row.id,
+          source_id: row.source_id ?? null,
+          url: String(row.url),
+          title: String(row.title || ''),
+          content: String(row.content || ''),
+          raw_content: String(row.raw_content || ''),
+          is_valuable: Number(row.is_valuable || 0),
+          crawled_at: row.crawled_at || nowUtc(),
+        });
+      }
+    });
+
+    migratePosts(oldPosts);
+
+    db.exec(`
+      DROP TABLE posts;
+      ALTER TABLE posts_new RENAME TO posts;
+    `);
+    db.pragma('foreign_keys = ON');
+  }
+
+  db.pragma('foreign_keys = OFF');
   db.exec(`
-    INSERT OR IGNORE INTO post_directions (post_id, direction_id)
-    SELECT id, direction_id
-    FROM posts
-    WHERE direction_id IS NOT NULL;
-
-    INSERT OR IGNORE INTO post_directions (post_id, direction_id)
-    SELECT p.id, d.id
-    FROM directions d
-    JOIN posts p
-      ON p.title = d.title
-      OR instr(COALESCE(p.content, ''), d.title) > 0
-    WHERE NOT EXISTS (
-      SELECT 1
-      FROM post_directions pd
-      WHERE pd.direction_id = d.id
-    );
-
-    UPDATE directions
-    SET post_count = COALESCE((
-      SELECT COUNT(*)
-      FROM post_directions
-      WHERE post_directions.direction_id = directions.id
-    ), 0);
+    DROP TABLE IF EXISTS vectors;
+    DROP TABLE IF EXISTS post_directions;
+    DROP TABLE IF EXISTS directions;
   `);
+  db.pragma('foreign_keys = ON');
+
+  const opportunityColumns = db.prepare('PRAGMA table_info(opportunities)').all().map((column) => column.name);
+  const opportunityMigrations = [
+    ['title', 'TEXT'],
+    ['source_type', 'TEXT'],
+    ['opportunity_type', 'TEXT'],
+    ['target_user', 'TEXT'],
+    ['pain_point', 'TEXT'],
+    ['solution', 'TEXT'],
+    ['why_now', 'TEXT'],
+    ['evidence', 'TEXT'],
+    ['business_model', 'TEXT'],
+    ['traffic_channel', 'TEXT'],
+    ['required_skills', 'TEXT'],
+    ['required_capital', 'TEXT'],
+    ['market_stage', 'TEXT'],
+    ['china_advantage', 'TEXT'],
+    ['solo_score', 'INTEGER'],
+    ['sales_dependency', 'INTEGER'],
+    ['automation_potential', 'INTEGER'],
+    ['asset_potential', 'INTEGER'],
+    ['competition_risk', 'INTEGER'],
+    ['speed_to_money', 'INTEGER'],
+    ['overall_score', 'REAL'],
+    ['risk_points', 'TEXT'],
+    ['next_validation_steps', 'TEXT'],
+    ['label', "TEXT DEFAULT 'pending'"],
+    ['created_at', 'TEXT'],
+  ];
+
+  for (const [column, definition] of opportunityMigrations) {
+    if (!opportunityColumns.includes(column)) {
+      db.exec(`ALTER TABLE opportunities ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const migratedOpportunityColumns = db.prepare('PRAGMA table_info(opportunities)').all().map((column) => column.name);
+  if (migratedOpportunityColumns.includes('status') && migratedOpportunityColumns.includes('label')) {
+    db.exec(`
+      UPDATE opportunities
+      SET label = CASE status
+        WHEN 'favorite' THEN 'focus'
+        WHEN 'validating' THEN 'consider'
+        WHEN 'validated' THEN 'focus'
+        WHEN 'rejected' THEN 'rejected'
+        WHEN 'new' THEN 'pending'
+        ELSE COALESCE(NULLIF(label, ''), 'pending')
+      END
+      WHERE label IS NULL OR label = '' OR label = 'pending';
+    `);
+
+    try {
+      db.exec('ALTER TABLE opportunities DROP COLUMN status');
+    } catch (err) {
+      // Older SQLite versions may not support DROP COLUMN; the app no longer reads status.
+    }
+  }
+
+  const rejectedPatternColumns = db.prepare('PRAGMA table_info(rejected_patterns)').all().map((column) => column.name);
+  const rejectedPatternMigrations = [
+    ['title', 'TEXT'],
+    ['reason', 'TEXT'],
+    ['embedding', 'BLOB'],
+    ['created_at', 'DATETIME'],
+  ];
+
+  for (const [column, definition] of rejectedPatternMigrations) {
+    if (!rejectedPatternColumns.includes(column)) {
+      db.exec(`ALTER TABLE rejected_patterns ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const hardRejectRuleColumns = db.prepare('PRAGMA table_info(hard_reject_rules)').all().map((column) => column.name);
+  const hardRejectRuleMigrations = [
+    ['keyword', 'TEXT'],
+    ['description', 'TEXT'],
+    ['is_active', 'INTEGER DEFAULT 1'],
+    ['created_at', 'TEXT'],
+  ];
+
+  for (const [column, definition] of hardRejectRuleMigrations) {
+    if (!hardRejectRuleColumns.includes(column)) {
+      db.exec(`ALTER TABLE hard_reject_rules ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
 }
 
-function addSource(name, url, maxPages = 3) {
+function addSource(name, url, maxPages = 3, sourceType = 'auto') {
   const existing = db.prepare('SELECT * FROM sources WHERE url = ?').get(url);
   if (existing) {
     if (existing.deleted_at) {
       db
-        .prepare('UPDATE sources SET name = ?, max_pages = ?, is_active = 1, deleted_at = NULL WHERE id = ?')
-        .run(name, maxPages, existing.id);
+        .prepare('UPDATE sources SET name = ?, max_pages = ?, source_type = ?, is_active = 1, deleted_at = NULL WHERE id = ?')
+        .run(name, maxPages, sourceType, existing.id);
       return {
         ...db.prepare('SELECT * FROM sources WHERE id = ?').get(existing.id),
         restored: true,
@@ -156,8 +314,8 @@ function addSource(name, url, maxPages = 3) {
     };
   }
 
-  const stmt = db.prepare('INSERT INTO sources (name, url, max_pages) VALUES (?, ?, ?)');
-  const info = stmt.run(name, url, maxPages);
+  const stmt = db.prepare('INSERT INTO sources (name, url, max_pages, source_type) VALUES (?, ?, ?, ?)');
+  const info = stmt.run(name, url, maxPages, sourceType);
   return {
     ...db.prepare('SELECT * FROM sources WHERE id = ?').get(info.lastInsertRowid),
     restored: false,
@@ -200,35 +358,21 @@ function updateSourceStats(id, hitRate) {
 
 function clearSourceCollectedData(sourceId) {
   const clearData = db.transaction((id) => {
-    const affectedDirections = db
-      .prepare(`
-        SELECT DISTINCT pd.direction_id
-        FROM post_directions pd
-        JOIN posts p ON p.id = pd.post_id
-        WHERE p.source_id = ?
-      `)
-      .all(id)
-      .map((row) => row.direction_id);
+    db.prepare(`
+      DELETE FROM post_opportunities
+      WHERE post_id IN (
+        SELECT id FROM posts WHERE source_id = ?
+      )
+    `).run(id);
 
-    db
-      .prepare('DELETE FROM post_directions WHERE post_id IN (SELECT id FROM posts WHERE source_id = ?)')
-      .run(id);
     const deletedPosts = db.prepare('DELETE FROM posts WHERE source_id = ?').run(id).changes;
     const deletedSeenUrls = db.prepare('DELETE FROM seen_urls WHERE source_id = ?').run(id).changes;
-
-    const postCountStmt = db.prepare('SELECT COUNT(*) AS count FROM post_directions WHERE direction_id = ?');
-    const updateCountStmt = db.prepare('UPDATE directions SET post_count = ? WHERE id = ?');
-    for (const directionId of affectedDirections) {
-      const postCount = postCountStmt.get(directionId).count;
-      updateCountStmt.run(postCount, directionId);
-    }
 
     db.prepare('UPDATE sources SET hit_rate = 0, last_crawled_at = NULL WHERE id = ?').run(id);
 
     return {
       deletedPosts,
       deletedSeenUrls,
-      updatedDirections: affectedDirections.length,
     };
   });
 
@@ -245,6 +389,36 @@ function deleteSource(sourceId) {
   });
 
   return deleteData(sourceId);
+}
+
+function resetDatabase() {
+  const reset = db.transaction(() => {
+    const tables = [
+      'post_opportunities',
+      'posts',
+      'opportunities',
+      'rejected_patterns',
+      'hard_reject_rules',
+      'seen_urls',
+      'url_rules',
+      'content_clean_rules',
+      'sources',
+    ];
+
+    const counts = {};
+    for (const table of tables) {
+      counts[table] = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count;
+      db.prepare(`DELETE FROM ${table}`).run();
+    }
+
+    db
+      .prepare(`DELETE FROM sqlite_sequence WHERE name IN (${tables.map(() => '?').join(', ')})`)
+      .run(...tables);
+
+    return counts;
+  });
+
+  return reset();
 }
 
 function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
@@ -281,25 +455,9 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
         g.collected_at,
         p.title,
         p.is_valuable,
-        p.crawled_at,
-        linked.direction_ids,
-        linked.direction_titles,
-        linked.direction_labels,
-        linked.direction_ids AS direction_id,
-        linked.direction_titles AS direction_title,
-        linked.direction_labels AS direction_label
+        p.crawled_at
       FROM grouped g
       LEFT JOIN posts p ON p.source_id = @sourceId AND p.url = g.url
-      LEFT JOIN (
-        SELECT
-          pd.post_id,
-          GROUP_CONCAT(d.id, '||') AS direction_ids,
-          GROUP_CONCAT(d.title, '||') AS direction_titles,
-          GROUP_CONCAT(d.label, '||') AS direction_labels
-        FROM post_directions pd
-        JOIN directions d ON d.id = pd.direction_id
-        GROUP BY pd.post_id
-      ) linked ON linked.post_id = p.id
       ORDER BY g.collected_at DESC, g.url DESC
       LIMIT @limit OFFSET @offset
     `)
@@ -341,12 +499,12 @@ function postExists(url) {
   return Boolean(row);
 }
 
-function addPost(sourceId, url, title, content, rawContent, directionId, isValuable) {
+function addPost(sourceId, url, title, content, rawContent, isValuable) {
   const stmt = db.prepare(`
     INSERT OR IGNORE INTO posts
-      (source_id, url, title, content, raw_content, direction_id, is_valuable)
+      (source_id, url, title, content, raw_content, is_valuable)
     VALUES
-      (?, ?, ?, ?, ?, ?, ?)
+      (?, ?, ?, ?, ?, ?)
   `);
 
   stmt.run(
@@ -355,152 +513,215 @@ function addPost(sourceId, url, title, content, rawContent, directionId, isValua
     title,
     content,
     rawContent,
-    directionId,
     isValuable ? 1 : 0,
   );
 
   const post = db.prepare('SELECT id FROM posts WHERE url = ?').get(url);
-  if (post && directionId) {
-    addPostDirection(post.id, directionId);
-  }
-
   return post;
 }
 
-function addDirection(title, summary, requiredSkills, requiredCapital, soloScore, riskPoints) {
+function addOpportunity(opportunity) {
   const stmt = db.prepare(`
-    INSERT INTO directions
-      (title, summary, required_skills, required_capital, solo_score, risk_points)
+    INSERT INTO opportunities
+      (
+        title,
+        source_type,
+        opportunity_type,
+        target_user,
+        pain_point,
+        solution,
+        why_now,
+        evidence,
+        business_model,
+        traffic_channel,
+        required_skills,
+        required_capital,
+        market_stage,
+        china_advantage,
+        solo_score,
+        sales_dependency,
+        automation_potential,
+        asset_potential,
+        competition_risk,
+        speed_to_money,
+        overall_score,
+        risk_points,
+        next_validation_steps,
+        label
+      )
     VALUES
-      (?, ?, ?, ?, ?, ?)
+      (
+        @title,
+        @source_type,
+        @opportunity_type,
+        @target_user,
+        @pain_point,
+        @solution,
+        @why_now,
+        @evidence,
+        @business_model,
+        @traffic_channel,
+        @required_skills,
+        @required_capital,
+        @market_stage,
+        @china_advantage,
+        @solo_score,
+        @sales_dependency,
+        @automation_potential,
+        @asset_potential,
+        @competition_risk,
+        @speed_to_money,
+        @overall_score,
+        @risk_points,
+        @next_validation_steps,
+        @label
+      )
   `);
 
-  const skills = Array.isArray(requiredSkills) ? JSON.stringify(requiredSkills) : requiredSkills;
-  const info = stmt.run(title, summary, skills, requiredCapital, soloScore, riskPoints);
+  const info = stmt.run({
+    title: String(opportunity.title || ''),
+    source_type: String(opportunity.source_type || 'unknown'),
+    opportunity_type: String(opportunity.opportunity_type || ''),
+    target_user: String(opportunity.target_user || ''),
+    pain_point: String(opportunity.pain_point || ''),
+    solution: String(opportunity.solution || ''),
+    why_now: String(opportunity.why_now || ''),
+    evidence: String(opportunity.evidence || ''),
+    business_model: String(opportunity.business_model || ''),
+    traffic_channel: String(opportunity.traffic_channel || ''),
+    required_skills: JSON.stringify(Array.isArray(opportunity.required_skills) ? opportunity.required_skills : []),
+    required_capital: String(opportunity.required_capital || ''),
+    market_stage: String(opportunity.market_stage || 'unknown'),
+    china_advantage: String(opportunity.china_advantage || ''),
+    solo_score: Math.max(0, Math.min(10, Number(opportunity.solo_score) || 0)),
+    sales_dependency: Math.max(0, Math.min(10, Number(opportunity.sales_dependency) || 0)),
+    automation_potential: Math.max(0, Math.min(10, Number(opportunity.automation_potential) || 0)),
+    asset_potential: Math.max(0, Math.min(10, Number(opportunity.asset_potential) || 0)),
+    competition_risk: Math.max(0, Math.min(10, Number(opportunity.competition_risk) || 0)),
+    speed_to_money: Math.max(0, Math.min(10, Number(opportunity.speed_to_money) || 0)),
+    overall_score: Number(opportunity.overall_score || 0),
+    risk_points: String(opportunity.risk_points || ''),
+    next_validation_steps: JSON.stringify(Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : []),
+    label: String(opportunity.label || 'pending'),
+  });
+
   return Number(info.lastInsertRowid);
 }
 
-function getAllDirectionVectors() {
-  const rows = db.prepare('SELECT direction_id, vector FROM vectors').all();
-  return rows.map((row) => ({
-    directionId: row.direction_id,
-    vector: JSON.parse(row.vector),
-  }));
-}
-
-function addVector(directionId, vectorArray) {
+function addPostOpportunity(postId, opportunityId) {
   return db
-    .prepare('INSERT OR REPLACE INTO vectors (direction_id, vector) VALUES (?, ?)')
-    .run(directionId, JSON.stringify(vectorArray));
+    .prepare('INSERT OR IGNORE INTO post_opportunities (post_id, opportunity_id) VALUES (?, ?)')
+    .run(postId, opportunityId);
 }
 
-function updateDirectionLabel(directionId, label) {
-  return db
-    .prepare('UPDATE directions SET label = ?, label_updated_at = ? WHERE id = ?')
-    .run(label, nowUtc(), directionId);
-}
-
-function incrementDirectionPostCount(directionId) {
-  return db
-    .prepare('UPDATE directions SET post_count = post_count + 1 WHERE id = ?')
-    .run(directionId);
-}
-
-function refreshDirectionPostCount(directionId) {
-  return db
-    .prepare(`
-      UPDATE directions
-      SET post_count = (
-        SELECT COUNT(*)
-        FROM post_directions
-        WHERE direction_id = ?
-      )
-      WHERE id = ?
-    `)
-    .run(directionId, directionId);
-}
-
-function addPostDirection(postId, directionId) {
-  const result = db
-    .prepare('INSERT OR IGNORE INTO post_directions (post_id, direction_id) VALUES (?, ?)')
-    .run(postId, directionId);
-
-  refreshDirectionPostCount(directionId);
-  return result;
-}
-
-function parseDirection(row) {
-  if (!row) return row;
-
-  let requiredSkills = row.required_skills;
+function parseJsonArray(value) {
   try {
-    requiredSkills = requiredSkills ? JSON.parse(requiredSkills) : [];
+    const parsed = value ? JSON.parse(value) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch (err) {
-    requiredSkills = requiredSkills ? [requiredSkills] : [];
+    return value ? [value] : [];
   }
+}
+
+function parseOpportunity(row) {
+  if (!row) return row;
 
   return {
     ...row,
-    required_skills: requiredSkills,
+    required_skills: parseJsonArray(row.required_skills),
+    next_validation_steps: parseJsonArray(row.next_validation_steps),
   };
 }
 
-function getDirectionsByLabel(label) {
-  const directions = db
-    .prepare('SELECT * FROM directions WHERE label = ? ORDER BY created_at DESC, id DESC')
-    .all(label)
-    .map(parseDirection);
+function getOpportunities(filters = {}) {
+  const safePage = Math.max(1, Number(filters.page) || 1);
+  const safePageSize = Math.min(100, Math.max(1, Number(filters.pageSize) || 20));
+  const offset = (safePage - 1) * safePageSize;
+  const where = [];
+  const params = {
+    limit: safePageSize,
+    offset,
+  };
+
+  if (filters.minScore !== undefined && filters.minScore !== '') {
+    where.push('overall_score >= @minScore');
+    params.minScore = Number(filters.minScore) || 0;
+  }
+  if (filters.sourceType) {
+    where.push('source_type = @sourceType');
+    params.sourceType = String(filters.sourceType);
+  }
+  if (filters.opportunityType) {
+    where.push('opportunity_type = @opportunityType');
+    params.opportunityType = String(filters.opportunityType);
+  }
+  if (filters.marketStage) {
+    where.push('market_stage = @marketStage');
+    params.marketStage = String(filters.marketStage);
+  }
+  if (filters.label) {
+    where.push('label = @label');
+    params.label = String(filters.label);
+  }
+  if (filters.maxSalesDependency !== undefined && filters.maxSalesDependency !== '') {
+    where.push('sales_dependency <= @maxSalesDependency');
+    params.maxSalesDependency = Number(filters.maxSalesDependency) || 0;
+  }
+  if (filters.minAutomationPotential !== undefined && filters.minAutomationPotential !== '') {
+    where.push('automation_potential >= @minAutomationPotential');
+    params.minAutomationPotential = Number(filters.minAutomationPotential) || 0;
+  }
+  if (filters.minAssetPotential !== undefined && filters.minAssetPotential !== '') {
+    where.push('asset_potential >= @minAssetPotential');
+    params.minAssetPotential = Number(filters.minAssetPotential) || 0;
+  }
+
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const total = db
+    .prepare(`SELECT COUNT(*) AS count FROM opportunities ${whereSql}`)
+    .get(params).count;
+
+  const rows = db
+    .prepare(`
+      SELECT *
+      FROM opportunities
+      ${whereSql}
+      ORDER BY overall_score DESC, created_at DESC, id DESC
+      LIMIT @limit OFFSET @offset
+    `)
+    .all(params);
+
+  const postCountStmt = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM post_opportunities
+    WHERE opportunity_id = ?
+  `);
 
   const postsStmt = db.prepare(`
-    SELECT p.url
-    FROM posts p
-    JOIN post_directions pd ON pd.post_id = p.id
-    WHERE pd.direction_id = ?
+    SELECT
+      p.id,
+      p.url,
+      p.title,
+      p.crawled_at,
+      s.id AS source_id,
+      s.name AS source_name,
+      s.url AS source_url
+    FROM post_opportunities po
+    JOIN posts p ON p.id = po.post_id
+    LEFT JOIN sources s ON s.id = p.source_id
+    WHERE po.opportunity_id = ?
     ORDER BY p.crawled_at DESC, p.id DESC
+    LIMIT 3
   `);
-  return directions.map((direction) => ({
-    ...direction,
-    post_urls: postsStmt.all(direction.id).map((post) => post.url),
+
+  const items = rows.map((row) => ({
+    ...parseOpportunity(row),
+    post_count: postCountStmt.get(row.id).count,
+    posts: postsStmt.all(row.id),
   }));
-}
-
-function getDirectionsByLabelPaged(label, page = 1, pageSize = 20) {
-  const safePage = Math.max(1, Number(page) || 1);
-  const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
-  const offset = (safePage - 1) * safePageSize;
-
-  const total = db
-    .prepare('SELECT COUNT(*) AS count FROM directions WHERE label = ?')
-    .get(label).count;
-
-  const directions = db
-    .prepare(`
-      SELECT *
-      FROM directions
-      WHERE label = @label
-      ORDER BY created_at DESC, id DESC
-      LIMIT @limit OFFSET @offset
-    `)
-    .all({
-      label,
-      limit: safePageSize,
-      offset,
-    })
-    .map(parseDirection);
-
-  const postsStmt = db.prepare(`
-    SELECT p.url
-    FROM posts p
-    JOIN post_directions pd ON pd.post_id = p.id
-    WHERE pd.direction_id = ?
-    ORDER BY p.crawled_at DESC, p.id DESC
-  `);
 
   return {
-    items: directions.map((direction) => ({
-      ...direction,
-      post_urls: postsStmt.all(direction.id).map((post) => post.url),
-    })),
+    items,
     total,
     page: safePage,
     pageSize: safePageSize,
@@ -508,56 +729,24 @@ function getDirectionsByLabelPaged(label, page = 1, pageSize = 20) {
   };
 }
 
-function getAllDirectionsPaged(page = 1, pageSize = 20) {
-  const safePage = Math.max(1, Number(page) || 1);
-  const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
-  const offset = (safePage - 1) * safePageSize;
-
-  const total = db
-    .prepare('SELECT COUNT(*) AS count FROM directions')
-    .get().count;
-
-  const directions = db
-    .prepare(`
-      SELECT *
-      FROM directions
-      ORDER BY created_at DESC, id DESC
-      LIMIT @limit OFFSET @offset
-    `)
-    .all({
-      limit: safePageSize,
-      offset,
-    })
-    .map(parseDirection);
-
-  const postsStmt = db.prepare(`
-    SELECT p.url
-    FROM posts p
-    JOIN post_directions pd ON pd.post_id = p.id
-    WHERE pd.direction_id = ?
-    ORDER BY p.crawled_at DESC, p.id DESC
-  `);
-
-  return {
-    items: directions.map((direction) => ({
-      ...direction,
-      post_urls: postsStmt.all(direction.id).map((post) => post.url),
-    })),
-    total,
-    page: safePage,
-    pageSize: safePageSize,
-    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
-  };
+function updateOpportunityLabel(id, label) {
+  return db
+    .prepare('UPDATE opportunities SET label = ? WHERE id = ?')
+    .run(label, id);
 }
 
-function getDirectionPosts(directionId, page = 1, pageSize = 20) {
+function getOpportunityById(id) {
+  return parseOpportunity(db.prepare('SELECT * FROM opportunities WHERE id = ?').get(id));
+}
+
+function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
   const offset = (safePage - 1) * safePageSize;
 
   const total = db
-    .prepare('SELECT COUNT(*) AS count FROM post_directions WHERE direction_id = ?')
-    .get(directionId).count;
+    .prepare('SELECT COUNT(*) AS count FROM post_opportunities WHERE opportunity_id = ?')
+    .get(opportunityId).count;
 
   const items = db
     .prepare(`
@@ -570,15 +759,15 @@ function getDirectionPosts(directionId, page = 1, pageSize = 20) {
         s.id AS source_id,
         s.name AS source_name,
         s.url AS source_url
-      FROM posts p
-      JOIN post_directions pd ON pd.post_id = p.id
+      FROM post_opportunities po
+      JOIN posts p ON p.id = po.post_id
       LEFT JOIN sources s ON s.id = p.source_id
-      WHERE pd.direction_id = @directionId
+      WHERE po.opportunity_id = @opportunityId
       ORDER BY p.crawled_at DESC, p.id DESC
       LIMIT @limit OFFSET @offset
     `)
     .all({
-      directionId,
+      opportunityId,
       limit: safePageSize,
       offset,
     });
@@ -592,32 +781,70 @@ function getDirectionPosts(directionId, page = 1, pageSize = 20) {
   };
 }
 
+function addRejectedPattern(title, reason, embedding = null) {
+  const info = db
+    .prepare('INSERT INTO rejected_patterns (title, reason, embedding) VALUES (?, ?, ?)')
+    .run(String(title || ''), String(reason || ''), embedding);
+
+  return Number(info.lastInsertRowid);
+}
+
+function addHardRejectRule(keyword, description) {
+  const stmt = db.prepare(`
+    INSERT INTO hard_reject_rules
+      (keyword, description)
+    VALUES
+      (?, ?)
+  `);
+  return stmt.run(keyword, description);
+}
+
+function getHardRejectRules() {
+  return db
+    .prepare('SELECT * FROM hard_reject_rules ORDER BY created_at DESC, id DESC')
+    .all();
+}
+
+function getActiveHardRejectRules() {
+  return db
+    .prepare('SELECT * FROM hard_reject_rules WHERE is_active = 1 ORDER BY created_at DESC, id DESC')
+    .all();
+}
+
+function toggleHardRejectRule(id, isActive) {
+  return db.prepare('UPDATE hard_reject_rules SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id);
+}
+
+function deleteHardRejectRule(id) {
+  return db.prepare('DELETE FROM hard_reject_rules WHERE id = ?').run(id);
+}
+
 function getRejectedSummary() {
   const rows = db
     .prepare(`
-      SELECT title, summary, risk_points
-      FROM directions
+      SELECT title, solution AS summary, risk_points
+      FROM opportunities
       WHERE label = 'rejected'
-      ORDER BY label_updated_at DESC, created_at DESC
+      ORDER BY created_at DESC
       LIMIT 50
     `)
     .all();
 
   return rows
-    .map((row) => [row.title, row.summary, row.risk_points].filter(Boolean).join('：'))
-    .join('\n');
+    .map((row) => [row.title, row.summary, row.risk_points].filter(Boolean).join(' | '))
+    .join('\\n');
 }
 
 function getStats() {
   const totalPosts = db.prepare('SELECT COUNT(*) AS count FROM posts').get().count;
-  const totalDirections = db.prepare('SELECT COUNT(*) AS count FROM directions').get().count;
+  const totalOpportunities = db.prepare('SELECT COUNT(*) AS count FROM opportunities').get().count;
   const labelRows = db
-    .prepare('SELECT label, COUNT(*) AS count FROM directions GROUP BY label')
+    .prepare('SELECT label, COUNT(*) AS count FROM opportunities GROUP BY label')
     .all();
 
   const stats = {
     totalPosts,
-    totalDirections,
+    totalOpportunities,
     pending: 0,
     focus: 0,
     consider: 0,
@@ -692,22 +919,24 @@ module.exports = {
   updateSourceStats,
   clearSourceCollectedData,
   deleteSource,
+  resetDatabase,
   getSourceCollectedUrls,
   urlSeen,
   markUrlsSeen,
   postExists,
   addPost,
-  addDirection,
-  getAllDirectionVectors,
-  addVector,
-  updateDirectionLabel,
-  incrementDirectionPostCount,
-  refreshDirectionPostCount,
-  addPostDirection,
-  getDirectionsByLabel,
-  getDirectionsByLabelPaged,
-  getAllDirectionsPaged,
-  getDirectionPosts,
+  addOpportunity,
+  addPostOpportunity,
+  getOpportunities,
+  updateOpportunityLabel,
+  getOpportunityById,
+  getOpportunityPosts,
+  addRejectedPattern,
+  addHardRejectRule,
+  getHardRejectRules,
+  getActiveHardRejectRules,
+  toggleHardRejectRule,
+  deleteHardRejectRule,
   getRejectedSummary,
   getStats,
   addUrlRule,

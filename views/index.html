@@ -13,15 +13,12 @@
       --clay: #b85c38;
       --clay-dark: #74351f;
       --moss: #60724f;
-      --gold: #c99327;
       --sky: #2f6f89;
-      --card: rgba(255, 251, 240, 0.88);
+      --card: rgba(255, 251, 240, 0.9);
       --shadow: 0 18px 60px rgba(80, 55, 25, 0.16);
     }
 
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     body {
       margin: 0;
@@ -29,8 +26,8 @@
       color: var(--ink);
       font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
       background:
-        radial-gradient(circle at 12% 10%, rgba(184, 92, 56, 0.18), transparent 30%),
-        radial-gradient(circle at 88% 0%, rgba(47, 111, 137, 0.16), transparent 28%),
+        radial-gradient(circle at 12% 10%, rgba(184, 92, 56, 0.16), transparent 30%),
+        radial-gradient(circle at 88% 0%, rgba(47, 111, 137, 0.14), transparent 28%),
         linear-gradient(135deg, #fbf3df 0%, #efe1c3 45%, #f8ecd0 100%);
     }
 
@@ -51,7 +48,7 @@
       margin: 0;
       font-family: Georgia, "Times New Roman", serif;
       font-size: clamp(30px, 5vw, 58px);
-      letter-spacing: -1.5px;
+      letter-spacing: 0;
     }
 
     .subtitle {
@@ -64,7 +61,7 @@
       min-width: 180px;
       padding: 18px;
       border: 1px solid var(--line);
-      border-radius: 22px;
+      border-radius: 8px;
       background: rgba(255, 250, 236, 0.72);
       box-shadow: var(--shadow);
     }
@@ -80,127 +77,7 @@
       padding: 0 clamp(18px, 4vw, 52px) 42px;
     }
 
-    .tabs {
-      display: flex;
-      gap: 10px;
-      overflow-x: auto;
-      padding: 10px 0 18px;
-    }
-
-    .tab {
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      padding: 10px 16px;
-      background: rgba(255, 251, 240, 0.72);
-      color: var(--muted);
-      cursor: pointer;
-      white-space: nowrap;
-      transition: transform 160ms ease, background 160ms ease, color 160ms ease;
-    }
-
-    .tab:hover {
-      transform: translateY(-1px);
-    }
-
-    .tab.active {
-      background: var(--ink);
-      color: #fff8e8;
-      border-color: var(--ink);
-    }
-
-    .panel {
-      display: none;
-      animation: rise 260ms ease both;
-    }
-
-    .panel.active {
-      display: block;
-    }
-
-    @keyframes rise {
-      from {
-        opacity: 0;
-        transform: translateY(8px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    .toolbar,
-    .section {
-      margin-bottom: 18px;
-      padding: 18px;
-      border: 1px solid var(--line);
-      border-radius: 24px;
-      background: var(--card);
-      box-shadow: var(--shadow);
-      backdrop-filter: blur(10px);
-    }
-
-    .section h2,
-    .section h3 {
-      margin: 0 0 14px;
-      font-family: Georgia, "Times New Roman", serif;
-    }
-
-    .count {
-      color: var(--clay-dark);
-      font-weight: 700;
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 16px;
-    }
-
-    .card {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      padding: 18px;
-      border: 1px solid var(--line);
-      border-radius: 24px;
-      background: rgba(255, 253, 246, 0.92);
-      box-shadow: 0 12px 32px rgba(60, 42, 20, 0.1);
-    }
-
-    .card h3 {
-      margin: 0;
-      font-size: 20px;
-    }
-
-    .summary,
-    .risk,
-    .meta {
-      color: var(--muted);
-      line-height: 1.65;
-    }
-
-    .risk {
-      padding: 10px 12px;
-      border-left: 4px solid var(--clay);
-      background: rgba(184, 92, 56, 0.08);
-      border-radius: 12px;
-    }
-
-    .skills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .skill {
-      padding: 6px 10px;
-      border-radius: 999px;
-      background: rgba(96, 114, 79, 0.14);
-      color: var(--moss);
-      font-size: 13px;
-      font-weight: 700;
-    }
-
+    .tabs,
     .actions,
     .row,
     form {
@@ -210,25 +87,40 @@
       align-items: center;
     }
 
+    .tabs {
+      overflow-x: auto;
+      padding: 10px 0 18px;
+    }
+
+    .tab,
     button,
     input,
     select,
     textarea {
       font: inherit;
-      border-radius: 14px;
       border: 1px solid var(--line);
+      border-radius: 8px;
     }
 
+    .tab,
     button {
       padding: 9px 13px;
-      color: #fff8e8;
-      background: var(--ink);
+      color: var(--ink);
+      background: #fff8e8;
       cursor: pointer;
       transition: transform 140ms ease, opacity 140ms ease;
     }
 
+    .tab:hover,
     button:hover:not(:disabled) {
       transform: translateY(-1px);
+    }
+
+    .tab.active,
+    button:not(.secondary):not(.danger) {
+      color: #fff8e8;
+      background: var(--ink);
+      border-color: var(--ink);
     }
 
     button:disabled {
@@ -242,75 +134,9 @@
     }
 
     .danger {
+      color: #fff8e8;
       background: var(--clay);
-    }
-
-    .danger-zone {
-      margin-top: 4px;
-      padding-top: 12px;
-      border-top: 1px dashed var(--line);
-    }
-
-    .confirm-line {
-      align-items: flex-start;
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.5;
-    }
-
-    .confirm-line input {
-      flex: 0 0 auto;
-      margin-top: 2px;
-    }
-
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 20;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 18px;
-      background: rgba(36, 32, 24, 0.46);
-    }
-
-    .modal-backdrop.active {
-      display: flex;
-    }
-
-    .modal {
-      width: min(520px, 100%);
-      padding: 18px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: #fffdf6;
-      box-shadow: var(--shadow);
-    }
-
-    .modal.wide {
-      width: min(980px, 100%);
-      max-height: 86vh;
-      overflow: auto;
-    }
-
-    .modal h3 {
-      margin: 0 0 10px;
-      font-size: 20px;
-    }
-
-    .modal p {
-      margin: 0 0 12px;
-      color: var(--muted);
-      line-height: 1.65;
-    }
-
-    .pagination {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-      justify-content: flex-end;
-      flex-wrap: wrap;
-      margin-top: 12px;
+      border-color: var(--clay);
     }
 
     input,
@@ -334,11 +160,119 @@
       resize: vertical;
     }
 
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .toolbar,
+    .section {
+      margin-bottom: 18px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(10px);
+    }
+
+    .section h2,
+    .section h3 {
+      margin: 0 0 14px;
+      font-family: Georgia, "Times New Roman", serif;
+      letter-spacing: 0;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+
+    .card,
+    .source-item {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 253, 246, 0.92);
+      box-shadow: 0 12px 32px rgba(60, 42, 20, 0.1);
+    }
+
+    .source-item {
+      cursor: pointer;
+    }
+
+    .source-item.selected {
+      border-color: var(--clay);
+      box-shadow: inset 0 0 0 2px rgba(184, 92, 56, 0.15);
+    }
+
+    .card h3 {
+      margin: 0;
+      font-size: 20px;
+    }
+
+    .summary,
+    .risk,
+    .meta {
+      color: var(--muted);
+      line-height: 1.65;
+    }
+
+    .risk {
+      padding: 10px 12px;
+      border-left: 4px solid var(--clay);
+      background: rgba(184, 92, 56, 0.08);
+      border-radius: 8px;
+    }
+
+    .skills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .filter-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .filter-field input {
+      width: 126px;
+    }
+
+    .tip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      color: var(--muted);
+      background: rgba(255, 248, 232, 0.92);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: help;
+      user-select: none;
+    }
+
+    .skill {
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(96, 114, 79, 0.14);
+      color: var(--moss);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
     table {
       width: 100%;
       border-collapse: collapse;
       overflow: hidden;
-      border-radius: 18px;
+      border-radius: 8px;
     }
 
     th,
@@ -360,36 +294,19 @@
       overflow-wrap: anywhere;
     }
 
-    .source-item {
-      padding: 14px;
-      border: 1px solid var(--line);
-      border-radius: 18px;
-      background: rgba(255, 253, 246, 0.78);
-      cursor: pointer;
-    }
-
-    .source-item.selected {
-      border-color: var(--clay);
-      box-shadow: inset 0 0 0 2px rgba(184, 92, 56, 0.15);
-    }
-
-    .log {
-      height: 240px;
-      overflow: auto;
-      padding: 14px;
-      border-radius: 18px;
-      background: #211d16;
-      color: #f7e6bf;
-      font-family: Consolas, monospace;
-      font-size: 13px;
-      line-height: 1.6;
-      white-space: pre-wrap;
+    .pagination {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      margin-top: 12px;
     }
 
     .empty {
       padding: 24px;
       border: 1px dashed var(--line);
-      border-radius: 20px;
+      border-radius: 8px;
       color: var(--muted);
       background: rgba(255, 253, 246, 0.5);
     }
@@ -398,7 +315,7 @@
       display: none;
       margin-top: 12px;
       padding: 11px 13px;
-      border-radius: 14px;
+      border-radius: 8px;
       border: 1px solid var(--line);
       background: rgba(96, 114, 79, 0.12);
       color: var(--moss);
@@ -410,21 +327,53 @@
       color: var(--clay-dark);
     }
 
+    .log {
+      height: 240px;
+      overflow: auto;
+      padding: 14px;
+      border-radius: 8px;
+      background: #211d16;
+      color: #f7e6bf;
+      font-family: Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(36, 32, 24, 0.46);
+    }
+
+    .modal-backdrop.active {
+      display: flex;
+    }
+
+    .modal {
+      width: min(560px, 100%);
+      max-height: 86vh;
+      overflow: auto;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fffdf6;
+      box-shadow: var(--shadow);
+    }
+
+    .modal.wide {
+      width: min(980px, 100%);
+    }
+
     @media (max-width: 720px) {
-      .hero {
-        grid-template-columns: 1fr;
-      }
-
-      input,
-      select,
-      button {
-        width: 100%;
-      }
-
-      table {
-        display: block;
-        overflow-x: auto;
-      }
+      .hero { grid-template-columns: 1fr; }
+      input, select, button { width: 100%; }
+      table { display: block; overflow-x: auto; }
     }
   </style>
 </head>
@@ -433,10 +382,10 @@
     <div class="hero">
       <div>
         <h1>个人创业机会情报系统</h1>
-        <p class="subtitle">从人工触发采集到 AI 研判，再到方向去重和标签沉淀。让混乱信息变成一张可行动的机会地图。</p>
+        <p class="subtitle">从网页采集到 AI 情报提炼，再到机会评分、筛选和标签沉淀。</p>
       </div>
       <div class="stat-pill">
-        <span>待查看方向</span>
+        <span>待查看机会</span>
         <strong id="heroPending">0</strong>
       </div>
     </div>
@@ -444,62 +393,80 @@
 
   <main>
     <nav class="tabs">
-      <button class="tab active" data-tab="pending">待查看</button>
-      <button class="tab" data-tab="focus">重点关注</button>
-      <button class="tab" data-tab="consider">可以考虑</button>
-      <button class="tab" data-tab="later">稍后再看</button>
-      <button class="tab" data-tab="rejected">不适合</button>
-      <button class="tab" data-tab="all">查看所有</button>
+      <button class="tab active" data-tab="opportunities">机会情报</button>
       <button class="tab" data-tab="manage">采集管理</button>
+      <button class="tab" data-tab="settings">设置</button>
       <button class="tab" data-tab="stats">统计</button>
     </nav>
 
-    <section id="panel-pending" class="panel active">
-      <div class="toolbar">待查看数量：<span class="count" id="pendingCount">0</span></div>
-      <div id="pendingList" class="grid"></div>
-    </section>
-
-    <section id="panel-focus" class="panel">
-      <div class="toolbar">重点关注方向</div>
-      <div id="focusList" class="grid"></div>
-    </section>
-
-    <section id="panel-consider" class="panel">
-      <div class="toolbar">可以考虑方向</div>
-      <div id="considerList" class="grid"></div>
-    </section>
-
-    <section id="panel-later" class="panel">
-      <div class="toolbar">稍后再看方向</div>
-      <div id="laterList" class="grid"></div>
-    </section>
-
-    <section id="panel-rejected" class="panel">
-      <div class="toolbar">不适合方向</div>
-      <div id="rejectedList" class="grid"></div>
-      <div class="pagination">
-        <button id="prevRejectedBtn" class="secondary">上一页</button>
-        <span class="meta" id="rejectedPageInfo"></span>
-        <button id="nextRejectedBtn" class="secondary">下一页</button>
+    <section id="panel-opportunities" class="panel active">
+      <div class="toolbar">
+        <form id="opportunityFilterForm">
+          <input name="minScore" type="number" min="0" max="10" step="0.1" placeholder="最低总分">
+          <select name="sourceType">
+            <option value="">全部来源</option>
+            <option value="forum">forum</option>
+            <option value="job">job</option>
+            <option value="product">product</option>
+            <option value="reddit">reddit</option>
+            <option value="trend">trend</option>
+            <option value="unknown">unknown</option>
+          </select>
+          <select name="opportunityType">
+            <option value="">全部类型</option>
+            <option value="SaaS">SaaS</option>
+            <option value="内容站">内容站</option>
+            <option value="工具">工具</option>
+            <option value="AI自动化服务">AI自动化服务</option>
+            <option value="数据服务">数据服务</option>
+            <option value="affiliate">affiliate</option>
+            <option value="电商">电商</option>
+            <option value="咨询">咨询</option>
+            <option value="其他">其他</option>
+          </select>
+          <select name="marketStage">
+            <option value="">全部阶段</option>
+            <option value="early">early</option>
+            <option value="growing">growing</option>
+            <option value="crowded">crowded</option>
+            <option value="unknown">unknown</option>
+          </select>
+          <select name="label">
+            <option value="pending">待查看</option>
+            <option value="">查看所有</option>
+            <option value="focus">重点关注</option>
+            <option value="consider">可以考虑</option>
+            <option value="later">稍后再看</option>
+            <option value="rejected">不适合</option>
+          </select>
+          <span class="filter-field">
+            <input name="maxSalesDependency" type="number" min="0" max="10" step="1" placeholder="销售依赖≤">
+            <span class="tip" title="sales_dependency：销售依赖程度，1-10分。分数越高，越依赖销售、陌生沟通或线下拓展；这里通常筛选为小于等于某个值。">?</span>
+          </span>
+          <span class="filter-field">
+            <input name="minAutomationPotential" type="number" min="0" max="10" step="1" placeholder="自动化≥">
+            <span class="tip" title="automation_potential：自动化潜力，1-10分。分数越高，越容易用程序、AI、流程或工具自动运行；这里通常筛选为大于等于某个值。">?</span>
+          </span>
+          <span class="filter-field">
+            <input name="minAssetPotential" type="number" min="0" max="10" step="1" placeholder="资产积累≥">
+            <span class="tip" title="asset_potential：资产积累潜力，1-10分。分数越高，越可能沉淀内容、数据、代码、SEO流量、模板或可复用系统；这里通常筛选为大于等于某个值。">?</span>
+          </span>
+          <button type="submit">筛选</button>
+          <button type="button" class="secondary" id="resetOpportunityFiltersBtn">重置</button>
+        </form>
       </div>
-    </section>
-
-    <section id="panel-all" class="panel">
-      <div class="toolbar">全部方向，按创建时间从近到远排列</div>
-      <div id="allList" class="grid"></div>
+      <div id="opportunityList" class="grid"></div>
       <div class="pagination">
-        <button id="prevAllBtn" class="secondary">上一页</button>
-        <span class="meta" id="allPageInfo"></span>
-        <button id="nextAllBtn" class="secondary">下一页</button>
+        <button id="prevOpportunityBtn" class="secondary">上一页</button>
+        <span class="meta" id="opportunityPageInfo"></span>
+        <button id="nextOpportunityBtn" class="secondary">下一页</button>
       </div>
     </section>
 
     <section id="panel-manage" class="panel">
       <div class="section">
         <h2>采集触发</h2>
-        <div class="actions">
-          <button id="crawlAllBtn">采集全部</button>
-        </div>
+        <button id="crawlAllBtn">采集全部</button>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
 
@@ -508,11 +475,30 @@
         <form id="sourceForm">
           <input name="name" placeholder="名称" required>
           <input name="url" placeholder="URL" required>
-          <input name="maxPages" type="number" min="0" step="1" value="3" placeholder="采集页数">
+          <select name="sourceType" title="来源类型">
+            <option value="auto" selected>auto</option>
+            <option value="forum">forum</option>
+            <option value="job">job</option>
+            <option value="product">product</option>
+            <option value="reddit">reddit</option>
+            <option value="trend">trend</option>
+            <option value="unknown">unknown</option>
+          </select>
+          <input name="maxPages" type="number" min="0" step="1" value="3" placeholder="文章页上限">
           <button type="submit" id="sourceSubmitBtn">新增采集源</button>
         </form>
         <div id="sourceNotice" class="notice"></div>
         <div id="sourceList" class="grid" style="margin-top: 14px;"></div>
+      </div>
+
+      <div class="section">
+        <h2>硬过滤关键词</h2>
+        <form id="hardRejectRuleForm">
+          <input name="keyword" placeholder="命中即拒绝的关键词" required>
+          <input name="description" placeholder="说明">
+          <button type="submit">新增关键词</button>
+        </form>
+        <div id="hardRejectRuleList" style="margin-top: 14px;"></div>
       </div>
 
       <div id="ruleArea" style="display: none;">
@@ -556,6 +542,15 @@
       </div>
     </section>
 
+    <section id="panel-settings" class="panel">
+      <div class="section">
+        <h2>数据库设置</h2>
+        <p class="meta">重置数据库会清空采集源、规则、已见 URL、帖子、机会情报、帖子机会关联、拒绝记录和硬过滤关键词；表结构会保留。</p>
+        <button id="openResetDatabaseBtn" class="danger">重置数据库</button>
+        <div id="settingsNotice" class="notice"></div>
+      </div>
+    </section>
+
     <section id="panel-stats" class="panel">
       <div class="section">
         <h2>总体统计</h2>
@@ -572,9 +567,9 @@
     <div class="modal">
       <h3 id="clearDataTitle">清空已采集数据</h3>
       <p id="clearDataMessage"></p>
-      <label class="row confirm-line">
+      <label class="row">
         <input id="clearDataConfirm" type="checkbox">
-        <span>我确认要清空该采集源已采集的帖子和已见 URL；采集源、规则配置和方向会保留。</span>
+        <span class="meta">我确认要清空该采集源已采集的帖子、机会来源关联和已见 URL；采集源、规则配置和机会情报会保留。</span>
       </label>
       <div class="actions" style="margin-top: 14px;">
         <button id="confirmClearDataBtn" class="danger" disabled>确认清空</button>
@@ -586,7 +581,7 @@
   <div id="sourceUrlsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sourceUrlsTitle">
     <div class="modal wide">
       <h3 id="sourceUrlsTitle">采集URL</h3>
-      <p id="sourceUrlsSummary"></p>
+      <p id="sourceUrlsSummary" class="meta"></p>
       <div id="sourceUrlsList"></div>
       <div class="pagination">
         <button id="prevSourceUrlsBtn" class="secondary">上一页</button>
@@ -597,23 +592,35 @@
     </div>
   </div>
 
-  <div id="directionUrlsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="directionUrlsTitle">
+  <div id="opportunityPostsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityPostsTitle">
     <div class="modal wide">
-      <h3 id="directionUrlsTitle">方向相关URL</h3>
-      <p id="directionUrlsSummary"></p>
-      <div id="directionUrlsList"></div>
+      <h3 id="opportunityPostsTitle">来源帖子</h3>
+      <p id="opportunityPostsSummary" class="meta"></p>
+      <div id="opportunityPostsList"></div>
       <div class="pagination">
-        <button id="prevDirectionUrlsBtn" class="secondary">上一页</button>
-        <span class="meta" id="directionUrlsPageInfo"></span>
-        <button id="nextDirectionUrlsBtn" class="secondary">下一页</button>
-        <button id="closeDirectionUrlsBtn">关闭</button>
+        <button id="prevOpportunityPostsBtn" class="secondary">上一页</button>
+        <span class="meta" id="opportunityPostsPageInfo"></span>
+        <button id="nextOpportunityPostsBtn" class="secondary">下一页</button>
+        <button id="closeOpportunityPostsBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="resetDatabaseModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="resetDatabaseTitle">
+    <div class="modal">
+      <h3 id="resetDatabaseTitle">重置数据库</h3>
+      <p class="meta">这个操作会清空所有业务数据，但保留数据库表结构。请输入 RESET DATABASE 进行二次确认。</p>
+      <input id="resetDatabasePhrase" placeholder="RESET DATABASE">
+      <div class="actions" style="margin-top: 14px;">
+        <button id="confirmResetDatabaseBtn" class="danger" disabled>确认重置</button>
+        <button id="cancelResetDatabaseBtn" class="secondary">取消</button>
       </div>
     </div>
   </div>
 
   <script>
     const state = {
-      activeTab: 'pending',
+      activeTab: 'opportunities',
       sources: [],
       selectedSource: null,
       crawling: false,
@@ -622,20 +629,16 @@
       urlListPage: 1,
       urlListPageSize: 20,
       urlListTotalPages: 1,
-      directionUrlListDirection: null,
-      directionUrlListPage: 1,
-      directionUrlListPageSize: 20,
-      directionUrlListTotalPages: 1,
-      directionsById: {},
-      rejectedPage: 1,
-      rejectedPageSize: 20,
-      rejectedTotalPages: 1,
-      allPage: 1,
-      allPageSize: 20,
-      allTotalPages: 1,
+      opportunityPage: 1,
+      opportunityPageSize: 20,
+      opportunityTotalPages: 1,
+      opportunityPostListOpportunity: null,
+      opportunityPostListPage: 1,
+      opportunityPostListPageSize: 20,
+      opportunityPostListTotalPages: 1,
     };
 
-    const labels = {
+    const opportunityLabelText = {
       pending: '待查看',
       focus: '重点关注',
       consider: '可以考虑',
@@ -643,16 +646,13 @@
       rejected: '不适合',
     };
 
-    const directionLabelText = {
-      pending: '待处理',
-      focus: '重点关注',
-      consider: '可考虑',
-      later: '以后再说',
-      rejected: '已排除',
-    };
-
     function $(selector) {
       return document.querySelector(selector);
+    }
+
+    function setText(selector, value) {
+      const element = $(selector);
+      if (element) element.textContent = value;
     }
 
     function escapeHtml(value) {
@@ -679,162 +679,218 @@
 
     function setActiveTab(tab) {
       state.activeTab = tab;
-      document.querySelectorAll('.tab').forEach((item) => {
-        item.classList.toggle('active', item.dataset.tab === tab);
-      });
-      document.querySelectorAll('.panel').forEach((item) => {
-        item.classList.toggle('active', item.id === `panel-${tab}`);
-      });
+      document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.dataset.tab === tab));
+      document.querySelectorAll('.panel').forEach((item) => item.classList.toggle('active', item.id === `panel-${tab}`));
 
-      if (['pending', 'focus', 'consider', 'later', 'rejected', 'all'].includes(tab)) {
-        if (tab === 'rejected') {
-          loadRejectedDirections(1);
-        } else if (tab === 'all') {
-          loadAllDirections(1);
-        } else {
-          loadDirections(tab);
-        }
-      }
+      if (tab === 'opportunities') loadOpportunities(1);
       if (tab === 'manage') {
         loadSources();
+        loadHardRejectRules();
       }
-      if (tab === 'stats') {
-        loadStats();
-      }
+      if (tab === 'settings') $('#settingsNotice').style.display = 'none';
+      if (tab === 'stats') loadStats();
     }
 
-    function renderDirectionLabelActions(direction, mode) {
-      const currentLabel = mode === 'all' ? direction.label : mode;
+    function appendLog(message) {
+      const log = $('#crawlLog');
+      if (!log) return;
+      const time = new Date().toLocaleTimeString();
+      log.textContent += `[${time}] ${message}\n`;
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function showSourceNotice(message, type = 'success') {
+      const notice = $('#sourceNotice');
+      notice.textContent = message;
+      notice.classList.toggle('error', type === 'error');
+      notice.style.display = 'block';
+    }
+
+    function showSettingsNotice(message, type = 'success') {
+      const notice = $('#settingsNotice');
+      notice.textContent = message;
+      notice.classList.toggle('error', type === 'error');
+      notice.style.display = 'block';
+    }
+
+    function renderOpportunityPosts(opportunity) {
+      const posts = Array.isArray(opportunity.posts) ? opportunity.posts : [];
+      if (!posts.length) {
+        return '<div class="meta">来源帖子：暂无关联记录</div>';
+      }
+
+      const total = Number(opportunity.post_count || posts.length);
+      return `<div>
+        <div class="meta">来源帖子：${escapeHtml(total)} 条，显示最新 ${escapeHtml(posts.length)} 条</div>
+        <table>
+          <thead>
+            <tr>
+              <th>标题</th>
+              <th>采集源</th>
+              <th>时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${posts.map((post) => `<tr>
+              <td><a href="${escapeHtml(post.url)}" target="_blank" rel="noreferrer">${escapeHtml(post.title || post.url)}</a></td>
+              <td>${escapeHtml(post.source_name || '-')}</td>
+              <td>${escapeHtml(post.crawled_at || '-')}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+        <div class="actions" style="margin-top: 10px;">
+          <button class="secondary" onclick="openOpportunityPostsModal(${opportunity.id})">查看全部来源帖子</button>
+        </div>
+      </div>`;
+    }
+
+    function renderOpportunityCard(opportunity) {
+      const skills = Array.isArray(opportunity.required_skills) ? opportunity.required_skills : [];
+      const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
+      const label = opportunity.label || 'pending';
       const labelButtons = [
         ['pending', '待查看', 'secondary'],
         ['focus', '重点关注', ''],
         ['consider', '可以考虑', 'secondary'],
         ['later', '稍后再看', 'secondary'],
         ['rejected', '不适合', 'danger'],
-      ];
+      ].filter(([itemLabel]) => itemLabel !== label);
 
-      const buttons = labelButtons
-        .filter(([label]) => label !== currentLabel)
-        .map(([label, text, className]) => (
-          `<button onclick="setLabel(${direction.id}, '${label}')" class="${className}">${escapeHtml(text)}</button>`
-        ))
-        .join('');
-
-      return `<div class="actions">${buttons}</div>`;
-    }
-
-    function renderDirectionCard(direction, mode) {
-      const skills = Array.isArray(direction.required_skills) ? direction.required_skills : [];
-      const links = direction.post_urls || [];
-      const stars = '★'.repeat(Number(direction.solo_score || 0)).slice(0, 10);
-      const actions = renderDirectionLabelActions(direction, mode);
-      const labelMeta = mode === 'all'
-        ? `<div class="meta">状态：${escapeHtml(labels[direction.label] || direction.label || '未知')}</div>`
-        : '';
-      const createdMeta = mode === 'all'
-        ? `<div class="meta">创建时间：${escapeHtml(direction.created_at || '-')}</div>`
-        : '';
-
-      return `<article class="card" id="direction-${direction.id}">
-        <h3>${escapeHtml(direction.title)}</h3>
-        <div class="summary">${escapeHtml(direction.summary)}</div>
+      return `<article class="card" id="opportunity-${opportunity.id}">
+        <div class="meta">总分：<strong>${escapeHtml(opportunity.overall_score ?? '-')}</strong> | ${escapeHtml(opportunity.opportunity_type || '其他')} | ${escapeHtml(opportunity.market_stage || 'unknown')} | ${escapeHtml(opportunity.source_type || 'unknown')}</div>
+        <h3>${escapeHtml(opportunity.title || '未命名机会')}</h3>
+        <div class="meta">标签：${escapeHtml(opportunityLabelText[label] || label)} | 独立 ${escapeHtml(opportunity.solo_score ?? '-')} | 销售依赖 ${escapeHtml(opportunity.sales_dependency ?? '-')} | 自动化 ${escapeHtml(opportunity.automation_potential ?? '-')} | 资产 ${escapeHtml(opportunity.asset_potential ?? '-')}</div>
+        <div class="summary"><strong>痛点：</strong>${escapeHtml(opportunity.pain_point || '-')}</div>
+        <div class="summary"><strong>方案：</strong>${escapeHtml(opportunity.solution || '-')}</div>
+        <div class="summary"><strong>时机：</strong>${escapeHtml(opportunity.why_now || '-')}</div>
+        <div class="summary"><strong>证据：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
+        <div class="meta">目标用户：${escapeHtml(opportunity.target_user || '-')}</div>
+        <div class="meta">商业模式：${escapeHtml(opportunity.business_model || '-')} | 渠道：${escapeHtml(opportunity.traffic_channel || '-')}</div>
+        <div class="meta">中国优势：${escapeHtml(opportunity.china_advantage || '-')}</div>
         <div class="skills">${skills.map((skill) => `<span class="skill">${escapeHtml(skill)}</span>`).join('')}</div>
-        ${labelMeta}
-        ${createdMeta}
-        <div class="meta">资金：${escapeHtml(direction.required_capital || '未知')}</div>
-        <div class="meta">独立评分：${escapeHtml(stars || '-')} ${escapeHtml(direction.solo_score || '')}</div>
-        <div class="meta">关联帖子：${escapeHtml(direction.post_count || links.length || 0)} 条</div>
-        <div class="risk">${escapeHtml(direction.risk_points || '暂无风险描述')}</div>
-        <div>${links.map((url) => `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`).join('<br>')}</div>
+        <div class="risk">${escapeHtml(opportunity.risk_points || '暂无风险描述')}</div>
+        <div class="summary"><strong>验证动作：</strong>${steps.length ? steps.map(escapeHtml).join('；') : '-'}</div>
+        ${renderOpportunityPosts(opportunity)}
         <div class="actions">
-          <button class="secondary" onclick="openDirectionUrlsModal(${direction.id})">查看相关URL</button>
+          ${labelButtons.map(([itemLabel, text, className]) => (
+            itemLabel === 'rejected'
+              ? `<button class="${className}" onclick="rejectOpportunity(${opportunity.id})">${escapeHtml(text)}</button>`
+              : `<button class="${className}" onclick="setOpportunityLabel(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
+          )).join('')}
         </div>
-        ${actions}
       </article>`;
     }
 
-    async function loadDirections(label) {
-      const list = await api(`/api/directions/${label}`);
-      list.forEach((direction) => {
-        state.directionsById[direction.id] = direction;
+    function opportunityFilterQuery(page) {
+      const form = $('#opportunityFilterForm');
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(state.opportunityPageSize),
       });
-      const target = $(`#${label}List`);
-      if (!target) return;
 
-      target.innerHTML = list.length
-        ? list.map((item) => renderDirectionCard(item, label)).join('')
-        : `<div class="empty">这里暂时没有「${labels[label]}」方向。</div>`;
+      const data = Object.fromEntries(new FormData(form));
+      Object.entries(data).forEach(([key, value]) => {
+        const text = String(value || '').trim();
+        if (text) params.set(key, text);
+      });
+      return params;
+    }
 
-      if (label === 'pending') {
-        $('#pendingCount').textContent = list.length;
-        $('#heroPending').textContent = list.length;
+    async function loadOpportunities(page = state.opportunityPage) {
+      const data = await api(`/api/opportunities?${opportunityFilterQuery(page).toString()}`);
+      const list = data.items || [];
+      $('#opportunityList').innerHTML = list.length
+        ? list.map(renderOpportunityCard).join('')
+        : '<div class="empty">暂时没有符合条件的机会。</div>';
+
+      state.opportunityPage = data.page;
+      state.opportunityTotalPages = data.totalPages;
+      $('#opportunityPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+      $('#prevOpportunityBtn').disabled = data.page <= 1;
+      $('#nextOpportunityBtn').disabled = data.page >= data.totalPages;
+
+      const labelFilter = new FormData($('#opportunityFilterForm')).get('label');
+      if (labelFilter === 'pending') {
+        setText('#heroPending', data.total);
       }
     }
 
-    async function loadRejectedDirections(page = state.rejectedPage) {
-      const data = await api(`/api/directions/rejected/page?page=${page}&pageSize=${state.rejectedPageSize}`);
-      const list = data.items || [];
-      list.forEach((direction) => {
-        state.directionsById[direction.id] = direction;
-      });
+    function renderOpportunityPostRows(items) {
+      if (!items.length) {
+        return '<div class="empty">这个机会还没有关联来源帖子。</div>';
+      }
 
-      $('#rejectedList').innerHTML = list.length
-        ? list.map((item) => renderDirectionCard(item, 'rejected')).join('')
-        : '<div class="empty">这里暂时没有「不适合」方向。</div>';
-
-      state.rejectedPage = data.page;
-      state.rejectedTotalPages = data.totalPages;
-      $('#rejectedPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
-      $('#prevRejectedBtn').disabled = data.page <= 1;
-      $('#nextRejectedBtn').disabled = data.page >= data.totalPages;
+      return `<table>
+        <thead>
+          <tr>
+            <th>采集时间</th>
+            <th>标题</th>
+            <th>URL</th>
+            <th>采集源</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((item) => `<tr>
+            <td>${escapeHtml(item.crawled_at || '-')}</td>
+            <td>${escapeHtml(item.title || '-')}</td>
+            <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
+            <td>${item.source_name ? `${escapeHtml(item.source_name)}<br><span class="meta">${escapeHtml(item.source_url || '')}</span>` : '-'}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
     }
 
-    async function loadAllDirections(page = state.allPage) {
-      const data = await api(`/api/directions/all/page?page=${page}&pageSize=${state.allPageSize}`);
-      const list = data.items || [];
-      list.forEach((direction) => {
-        state.directionsById[direction.id] = direction;
+    function openOpportunityPostsModal(id, page = 1) {
+      state.opportunityPostListOpportunity = { id };
+      state.opportunityPostListPage = page;
+      $('#opportunityPostsModal').classList.add('active');
+      loadOpportunityPosts(page).catch((err) => {
+        $('#opportunityPostsList').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
       });
-
-      $('#allList').innerHTML = list.length
-        ? list.map((item) => renderDirectionCard(item, 'all')).join('')
-        : '<div class="empty">暂时还没有方向。</div>';
-
-      state.allPage = data.page;
-      state.allTotalPages = data.totalPages;
-      $('#allPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
-      $('#prevAllBtn').disabled = data.page <= 1;
-      $('#nextAllBtn').disabled = data.page >= data.totalPages;
     }
 
-    async function setLabel(id, label) {
-      await api(`/api/directions/${id}/label`, {
+    function closeOpportunityPostsModal() {
+      $('#opportunityPostsModal').classList.remove('active');
+      state.opportunityPostListOpportunity = null;
+      state.opportunityPostListPage = 1;
+      state.opportunityPostListTotalPages = 1;
+      $('#opportunityPostsList').innerHTML = '';
+    }
+
+    async function loadOpportunityPosts(page = state.opportunityPostListPage) {
+      const opportunity = state.opportunityPostListOpportunity;
+      if (!opportunity) return;
+
+      $('#opportunityPostsSummary').textContent = `机会 #${opportunity.id} 的全部来源帖子，按采集时间从近到远排序。`;
+      $('#opportunityPostsList').innerHTML = '<div class="empty">加载中...</div>';
+
+      const data = await api(`/api/opportunities/${opportunity.id}/posts?page=${page}&pageSize=${state.opportunityPostListPageSize}`);
+      state.opportunityPostListPage = data.page;
+      state.opportunityPostListTotalPages = data.totalPages;
+
+      $('#opportunityPostsList').innerHTML = renderOpportunityPostRows(data.items || []);
+      $('#opportunityPostsPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+      $('#prevOpportunityPostsBtn').disabled = data.page <= 1;
+      $('#nextOpportunityPostsBtn').disabled = data.page >= data.totalPages;
+    }
+
+    async function setOpportunityLabel(id, label, reason = '') {
+      await api(`/api/opportunities/${id}/label`, {
         method: 'POST',
-        body: JSON.stringify({ label }),
+        body: JSON.stringify({ label, reason }),
       });
+      await loadOpportunities(state.opportunityPage);
+    }
 
-      const card = $(`#direction-${id}`);
-      if (card) card.remove();
-      if (state.activeTab === 'pending') {
-        const count = Math.max(0, Number($('#pendingCount').textContent) - 1);
-        $('#pendingCount').textContent = count;
-        $('#heroPending').textContent = count;
-      }
-
-      if (state.activeTab === 'rejected') {
-        await loadRejectedDirections(state.rejectedPage);
-      } else if (state.activeTab === 'all') {
-        await loadAllDirections(state.allPage);
-      } else if (['focus', 'consider', 'later'].includes(state.activeTab)) {
-        await loadDirections(state.activeTab);
-      }
+    async function rejectOpportunity(id) {
+      const reason = window.prompt('请填写不适合原因：') || '';
+      await setOpportunityLabel(id, 'rejected', reason);
     }
 
     async function loadSources() {
       state.sources = await api('/api/sources');
       if (state.selectedSource) {
-        const fresh = state.sources.find((item) => item.id === state.selectedSource.id);
-        state.selectedSource = fresh || null;
+        state.selectedSource = state.sources.find((item) => item.id === state.selectedSource.id) || null;
       }
       renderSources();
     }
@@ -844,24 +900,33 @@
         ? state.sources.map((source) => `<div class="source-item ${state.selectedSource?.id === source.id ? 'selected' : ''}" onclick="selectSource(${source.id})">
             <strong>${escapeHtml(source.name)}</strong>
             <div><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></div>
-            <div class="meta">已采集URL：${escapeHtml(source.seen_url_count || 0)} ｜ 入库帖子：${escapeHtml(source.post_count || 0)} ｜ 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
-            <div class="meta">采集页数上限：${escapeHtml(source.max_pages ?? 3)} 页（0 表示不采集）</div>
-            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% ｜ 最后采集：${escapeHtml(source.last_crawled_at || '-')}</div>
+            <div class="meta">已采集URL：${escapeHtml(source.seen_url_count || 0)} | 入库帖子：${escapeHtml(source.post_count || 0)} | 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
+            <div class="meta">来源类型：${escapeHtml(source.source_type || 'auto')} | 文章页上限：${escapeHtml(source.max_pages ?? 3)}</div>
+            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% | 最后采集：${escapeHtml(source.last_crawled_at || '-')}</div>
             <label class="row" onclick="event.stopPropagation()">
-              <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)"> 启用
+              <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)">
+              <span>启用</span>
             </label>
-            <div class="row" onclick="event.stopPropagation()">
-              <input id="maxPages-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.max_pages ?? 3)}" style="width: 120px;">
-              <button class="secondary" onclick="updateSourceMaxPages(${source.id})">保存页数</button>
-            </div>
-            <div class="actions danger-zone" onclick="event.stopPropagation()">
+            <div class="actions" onclick="event.stopPropagation()">
+              <button onclick="crawlSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>立即采集</button>
               <button class="secondary" onclick="openSourceUrlsModal(${source.id})">查看采集URL</button>
-              <button onclick="crawlSource(${source.id}, event.currentTarget)" ${state.crawling ? 'disabled' : ''}>立即采集</button>
-              <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空已采集数据</button>
+              <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空数据</button>
               <button class="danger" onclick="deleteSource(${source.id})" ${state.crawling ? 'disabled' : ''}>删除采集源</button>
             </div>
+            <div class="row" onclick="event.stopPropagation()">
+              <input id="maxPages-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.max_pages ?? 3)}" style="width: 120px;">
+              <button class="secondary" onclick="updateSourceMaxPages(${source.id})">保存上限</button>
+            </div>
           </div>`).join('')
-        : '<div class="empty">还没有采集源，先添加一个列表页 URL。</div>';
+        : '<div class="empty">暂无采集源。</div>';
+    }
+
+    async function selectSource(id) {
+      state.selectedSource = state.sources.find((source) => source.id === id);
+      $('#ruleArea').style.display = state.selectedSource ? 'block' : 'none';
+      $('#selectedSourceName').textContent = state.selectedSource?.name || '';
+      renderSources();
+      await Promise.all([loadUrlRules(), loadCleanRules()]);
     }
 
     async function toggleSource(id, isActive) {
@@ -879,37 +944,23 @@
         method: 'POST',
         body: JSON.stringify({ maxPages }),
       });
-      showSourceNotice(`采集页数已更新为 ${maxPages}`);
+      showSourceNotice(`文章页上限已更新为 ${maxPages}`);
       await loadSources();
     }
 
     async function deleteSource(id) {
       const source = state.sources.find((item) => item.id === id);
-      if (!source) return;
-
-      const confirmed = window.confirm(`确定隐藏采集源「${source.name}」吗？不会删除任何数据；以后再次添加同 URL 会恢复它。`);
-      if (!confirmed) return;
-
-      const result = await api(`/api/sources/${id}`, { method: 'DELETE' });
-      const detail = result.result || {};
+      if (!source || !window.confirm(`确认删除采集源「${source.name}」？`)) return;
+      await api(`/api/sources/${id}`, { method: 'DELETE' });
       showSourceNotice(`已隐藏采集源：${source.name}`);
-      appendLog(`已隐藏采集源 ${source.name}：未删除规则、帖子、已见URL或方向`);
-
-      if (state.selectedSource?.id === id) {
-        state.selectedSource = null;
-        $('#ruleArea').style.display = 'none';
-        $('#selectedSourceName').textContent = '';
-      }
-
       await loadSources();
     }
 
     function openClearSourceDataModal(id) {
       const source = state.sources.find((item) => item.id === id);
       if (!source || state.crawling) return;
-
       state.clearTargetSource = source;
-        $('#clearDataMessage').textContent = `将清空「${source.name}」已采集的帖子和已见 URL。采集源、规则配置和方向会保留，之后可以重新采集。`;
+      $('#clearDataMessage').textContent = `将清空「${source.name}」已采集的帖子、机会来源关联和已见 URL。采集源、规则配置和机会情报会保留。`;
       $('#clearDataConfirm').checked = false;
       $('#confirmClearDataBtn').disabled = true;
       $('#confirmClearDataBtn').textContent = '确认清空';
@@ -926,7 +977,6 @@
       const checkbox = $('#clearDataConfirm');
       const button = $('#confirmClearDataBtn');
       if (!source || !checkbox.checked || !button) return;
-
       button.disabled = true;
       button.textContent = '清空中...';
 
@@ -935,20 +985,10 @@
           method: 'DELETE',
           body: JSON.stringify({ confirm: true }),
         });
-
         const detail = result.result || {};
-        appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条，已更新方向计数 ${detail.updatedDirections || 0} 个`);
+        appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条`);
         closeClearSourceDataModal();
         await loadSources();
-        if (['pending', 'focus', 'consider', 'later', 'rejected', 'all'].includes(state.activeTab)) {
-          if (state.activeTab === 'rejected') {
-            await loadRejectedDirections(state.rejectedPage);
-          } else if (state.activeTab === 'all') {
-            await loadAllDirections(state.allPage);
-          } else {
-            await loadDirections(state.activeTab);
-          }
-        }
       } catch (err) {
         appendLog(`清空失败：${err.message}`);
         button.disabled = false;
@@ -956,156 +996,8 @@
       }
     }
 
-    function openSourceUrlsModal(id, page = 1) {
-      const source = state.sources.find((item) => item.id === id);
-      if (!source) return;
-
-      state.urlListSource = source;
-      state.urlListPage = page;
-      $('#sourceUrlsModal').classList.add('active');
-      loadSourceUrls(page).catch((err) => {
-        $('#sourceUrlsList').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
-      });
-    }
-
-    function closeSourceUrlsModal() {
-      $('#sourceUrlsModal').classList.remove('active');
-      state.urlListSource = null;
-      state.urlListPage = 1;
-      state.urlListTotalPages = 1;
-      $('#sourceUrlsList').innerHTML = '';
-    }
-
-    function renderSourceUrlRows(items) {
-      if (!items.length) {
-        return '<div class="empty">这个采集源还没有采集到 URL。</div>';
-      }
-
-      const renderDirections = (item) => {
-        const titles = String(item.direction_titles || item.direction_title || '').split('||').filter(Boolean);
-        const labels = String(item.direction_labels || item.direction_label || '').split('||').filter(Boolean);
-        if (!titles.length) return '-';
-
-        return titles.map((title, index) => {
-          const label = labels[index] || '';
-          return `${escapeHtml(title)}${label ? `<br><span class="meta">${escapeHtml(directionLabelText[label] || label)}</span>` : ''}`;
-        }).join('<hr>');
-      };
-
-      return `<table>
-        <thead>
-          <tr>
-            <th>采集时间</th>
-            <th>URL</th>
-            <th>标题</th>
-            <th>价值</th>
-            <th>关联方向</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${items.map((item) => `<tr>
-            <td>${escapeHtml(item.collected_at || item.crawled_at || '-')}</td>
-            <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
-            <td>${escapeHtml(item.title || '-')}</td>
-            <td>${item.is_valuable === null || item.is_valuable === undefined ? '未入库' : item.is_valuable ? '有价值' : '无价值'}</td>
-            <td>${renderDirections(item)}</td>
-          </tr>`).join('')}
-        </tbody>
-      </table>`;
-    }
-
-    async function loadSourceUrls(page = state.urlListPage) {
-      const source = state.urlListSource;
-      if (!source) return;
-
-      $('#sourceUrlsSummary').textContent = `采集源：${source.name}，按采集时间从近到远排序。`;
-      $('#sourceUrlsList').innerHTML = '<div class="empty">加载中...</div>';
-
-      const data = await api(`/api/sources/${source.id}/collected-urls?page=${page}&pageSize=${state.urlListPageSize}`);
-      state.urlListPage = data.page;
-      state.urlListTotalPages = data.totalPages;
-
-      $('#sourceUrlsList').innerHTML = renderSourceUrlRows(data.items || []);
-      $('#sourceUrlsPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
-      $('#prevSourceUrlsBtn').disabled = data.page <= 1;
-      $('#nextSourceUrlsBtn').disabled = data.page >= data.totalPages;
-    }
-
-    function openDirectionUrlsModal(directionId, page = 1) {
-      const direction = state.directionsById[directionId];
-      if (!direction) return;
-
-      state.directionUrlListDirection = direction;
-      state.directionUrlListPage = page;
-      $('#directionUrlsModal').classList.add('active');
-      loadDirectionUrls(page).catch((err) => {
-        $('#directionUrlsList').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
-      });
-    }
-
-    function closeDirectionUrlsModal() {
-      $('#directionUrlsModal').classList.remove('active');
-      state.directionUrlListDirection = null;
-      state.directionUrlListPage = 1;
-      state.directionUrlListTotalPages = 1;
-      $('#directionUrlsList').innerHTML = '';
-    }
-
-    function renderDirectionUrlRows(items) {
-      if (!items.length) {
-        return '<div class="empty">这个方向还没有关联 URL。</div>';
-      }
-
-      return `<table>
-        <thead>
-          <tr>
-            <th>采集时间</th>
-            <th>URL</th>
-            <th>标题</th>
-            <th>采集源</th>
-            <th>价值</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${items.map((item) => `<tr>
-            <td>${escapeHtml(item.crawled_at || '-')}</td>
-            <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
-            <td>${escapeHtml(item.title || '-')}</td>
-            <td>${item.source_name ? `${escapeHtml(item.source_name)}<br><span class="meta">${escapeHtml(item.source_url || '')}</span>` : '-'}</td>
-            <td>${item.is_valuable ? '有价值' : '无价值'}</td>
-          </tr>`).join('')}
-        </tbody>
-      </table>`;
-    }
-
-    async function loadDirectionUrls(page = state.directionUrlListPage) {
-      const direction = state.directionUrlListDirection;
-      if (!direction) return;
-
-      $('#directionUrlsSummary').textContent = `方向：${direction.title}，按采集时间从近到远排序。`;
-      $('#directionUrlsList').innerHTML = '<div class="empty">加载中...</div>';
-
-      const data = await api(`/api/directions/${direction.id}/posts?page=${page}&pageSize=${state.directionUrlListPageSize}`);
-      state.directionUrlListPage = data.page;
-      state.directionUrlListTotalPages = data.totalPages;
-
-      $('#directionUrlsList').innerHTML = renderDirectionUrlRows(data.items || []);
-      $('#directionUrlsPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
-      $('#prevDirectionUrlsBtn').disabled = data.page <= 1;
-      $('#nextDirectionUrlsBtn').disabled = data.page >= data.totalPages;
-    }
-
-    async function selectSource(id) {
-      state.selectedSource = state.sources.find((source) => source.id === id);
-      $('#ruleArea').style.display = state.selectedSource ? 'block' : 'none';
-      $('#selectedSourceName').textContent = state.selectedSource?.name || '';
-      renderSources();
-      await Promise.all([loadUrlRules(), loadCleanRules()]);
-    }
-
     function ruleTable(rows, type) {
       if (!rows.length) return '<div class="empty">暂无规则。</div>';
-
       const isUrl = type === 'url';
       return `<table>
         <thead>
@@ -1169,18 +1061,81 @@
       await loadCleanRules();
     }
 
-    function appendLog(message) {
-      const log = $('#crawlLog');
-      const time = new Date().toLocaleTimeString();
-      log.textContent += `[${time}] ${message}\n`;
-      log.scrollTop = log.scrollHeight;
+    function hardRejectRuleTable(rows) {
+      if (!rows.length) return '<div class="empty">暂无硬过滤关键词。未配置时，硬过滤不会按关键词拒绝机会。</div>';
+      return `<table>
+        <thead><tr><th>关键词</th><th>说明</th><th>启用</th><th>操作</th></tr></thead>
+        <tbody>${rows.map((rule) => `<tr>
+          <td>${escapeHtml(rule.keyword)}</td>
+          <td>${escapeHtml(rule.description || '')}</td>
+          <td><input type="checkbox" ${rule.is_active ? 'checked' : ''} onchange="toggleHardRejectRule(${rule.id}, this.checked)"></td>
+          <td><button class="danger" onclick="deleteHardRejectRule(${rule.id})">删除</button></td>
+        </tr>`).join('')}</tbody>
+      </table>`;
     }
 
-    function showSourceNotice(message, type = 'success') {
-      const notice = $('#sourceNotice');
-      notice.textContent = message;
-      notice.classList.toggle('error', type === 'error');
-      notice.style.display = 'block';
+    async function loadHardRejectRules() {
+      const rows = await api('/api/hard-reject-rules');
+      $('#hardRejectRuleList').innerHTML = hardRejectRuleTable(rows);
+    }
+
+    async function toggleHardRejectRule(id, isActive) {
+      await api(`/api/hard-reject-rules/${id}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ isActive }),
+      });
+      await loadHardRejectRules();
+    }
+
+    async function deleteHardRejectRule(id) {
+      await api(`/api/hard-reject-rules/${id}`, { method: 'DELETE' });
+      await loadHardRejectRules();
+    }
+
+    function renderSourceUrlRows(items) {
+      if (!items.length) return '<div class="empty">这个采集源还没有采集到 URL。</div>';
+      return `<table>
+        <thead><tr><th>采集时间</th><th>URL</th><th>标题</th><th>价值</th></tr></thead>
+        <tbody>${items.map((item) => `<tr>
+          <td>${escapeHtml(item.collected_at || item.crawled_at || '-')}</td>
+          <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
+          <td>${escapeHtml(item.title || '-')}</td>
+          <td>${item.is_valuable === null || item.is_valuable === undefined ? '未入库' : item.is_valuable ? '有价值' : '无价值'}</td>
+        </tr>`).join('')}</tbody>
+      </table>`;
+    }
+
+    function openSourceUrlsModal(id, page = 1) {
+      const source = state.sources.find((item) => item.id === id);
+      if (!source) return;
+      state.urlListSource = source;
+      state.urlListPage = page;
+      $('#sourceUrlsModal').classList.add('active');
+      loadSourceUrls(page).catch((err) => {
+        $('#sourceUrlsList').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
+      });
+    }
+
+    function closeSourceUrlsModal() {
+      $('#sourceUrlsModal').classList.remove('active');
+      state.urlListSource = null;
+      state.urlListPage = 1;
+      state.urlListTotalPages = 1;
+      $('#sourceUrlsList').innerHTML = '';
+    }
+
+    async function loadSourceUrls(page = state.urlListPage) {
+      const source = state.urlListSource;
+      if (!source) return;
+      $('#sourceUrlsSummary').textContent = `采集源：${source.name}，按采集时间从近到远排序。`;
+      $('#sourceUrlsList').innerHTML = '<div class="empty">加载中...</div>';
+      const data = await api(`/api/sources/${source.id}/collected-urls?page=${page}&pageSize=${state.urlListPageSize}`);
+      state.urlListPage = data.page;
+      state.urlListTotalPages = data.totalPages;
+      $('#sourceUrlsList').innerHTML = renderSourceUrlRows(data.items || []);
+      $('#sourceUrlsPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+      $('#prevSourceUrlsBtn').disabled = data.page <= 1;
+      $('#nextSourceUrlsBtn').disabled = data.page >= data.totalPages;
     }
 
     async function postSse(url, button) {
@@ -1199,15 +1154,12 @@
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
-
           buffer += decoder.decode(value, { stream: true });
           const chunks = buffer.split('\n\n');
           buffer = chunks.pop();
-
           for (const chunk of chunks) {
             const line = chunk.split('\n').find((item) => item.startsWith('data: '));
             if (!line) continue;
-
             const payload = JSON.parse(line.slice(6));
             if (payload.type === 'log') appendLog(payload.message);
             if (payload.type === 'done') appendLog(`完成：${JSON.stringify(payload.stats)}`);
@@ -1219,6 +1171,7 @@
         state.crawling = false;
         button.disabled = false;
         await loadSources();
+        await loadOpportunities(1);
       }
     }
 
@@ -1234,13 +1187,13 @@
 
       $('#statsCards').innerHTML = [
         ['总帖子', stats.totalPosts],
-        ['总方向', stats.totalDirections],
+        ['总机会', stats.totalOpportunities],
         ['待查看', stats.pending],
         ['重点关注', stats.focus],
         ['可以考虑', stats.consider],
         ['稍后再看', stats.later],
         ['不适合', stats.rejected],
-      ].map(([name, value]) => `<div class="card"><span class="meta">${name}</span><h3>${value}</h3></div>`).join('');
+      ].map(([name, value]) => `<div class="card"><span class="meta">${name}</span><h3>${escapeHtml(value)}</h3></div>`).join('');
 
       $('#sourceStats').innerHTML = sources.length
         ? `<table>
@@ -1258,8 +1211,59 @@
         : '<div class="empty">暂无采集源统计。</div>';
     }
 
+    function openResetDatabaseModal() {
+      $('#resetDatabasePhrase').value = '';
+      $('#confirmResetDatabaseBtn').disabled = true;
+      $('#confirmResetDatabaseBtn').textContent = '确认重置';
+      $('#resetDatabaseModal').classList.add('active');
+    }
+
+    function closeResetDatabaseModal() {
+      $('#resetDatabaseModal').classList.remove('active');
+    }
+
+    async function resetDatabase() {
+      const button = $('#confirmResetDatabaseBtn');
+      button.disabled = true;
+      button.textContent = '重置中...';
+
+      try {
+        const result = await api('/api/database/reset', {
+          method: 'DELETE',
+          body: JSON.stringify({
+            confirm: true,
+            phrase: $('#resetDatabasePhrase').value,
+          }),
+        });
+        closeResetDatabaseModal();
+        state.sources = [];
+        state.selectedSource = null;
+        setText('#heroPending', '0');
+        $('#sourceList').innerHTML = '<div class="empty">暂无采集源。</div>';
+        $('#hardRejectRuleList').innerHTML = '<div class="empty">暂无硬过滤关键词。未配置时，硬过滤不会按关键词拒绝机会。</div>';
+        $('#ruleArea').style.display = 'none';
+        $('#selectedSourceName').textContent = '';
+        showSettingsNotice('数据库已重置。');
+        appendLog(`数据库已重置：${JSON.stringify(result.result || {})}`);
+        await loadOpportunities(1);
+      } catch (err) {
+        showSettingsNotice(`重置失败：${err.message}`, 'error');
+        button.disabled = false;
+        button.textContent = '确认重置';
+      }
+    }
+
     document.querySelectorAll('.tab').forEach((tab) => {
       tab.addEventListener('click', () => setActiveTab(tab.dataset.tab));
+    });
+
+    $('#opportunityFilterForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      loadOpportunities(1);
+    });
+    $('#resetOpportunityFiltersBtn').addEventListener('click', () => {
+      $('#opportunityFilterForm').reset();
+      loadOpportunities(1);
     });
 
     $('#sourceForm').addEventListener('submit', async (event) => {
@@ -1267,32 +1271,19 @@
       const form = event.currentTarget;
       const submitBtn = $('#sourceSubmitBtn');
       const data = Object.fromEntries(new FormData(form));
-
       submitBtn.disabled = true;
       submitBtn.textContent = '保存中...';
-
       try {
         const result = await api('/api/sources', {
           method: 'POST',
           body: JSON.stringify(data),
         });
-
         form.reset();
         await loadSources();
-
-        if (result.source) {
-          await selectSource(result.source.id);
-        }
-
-        showSourceNotice(
-          result.restored
-            ? `采集源已恢复，已显示并选中：${result.source.name}`
-            : result.existed
-            ? `采集源已存在，已显示并选中：${result.source.name}`
-            : `采集源添加成功：${result.source.name}`,
-        );
+        if (result.source) await selectSource(result.source.id);
+        showSourceNotice(`采集源已保存：${result.source.name}`);
       } catch (err) {
-        showSourceNotice(`采集源添加失败：${err.message}`, 'error');
+        showSourceNotice(`采集源保存失败：${err.message}`, 'error');
       } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = '新增采集源';
@@ -1323,6 +1314,17 @@
       await loadCleanRules();
     });
 
+    $('#hardRejectRuleForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(event.currentTarget));
+      await api('/api/hard-reject-rules', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      event.currentTarget.reset();
+      await loadHardRejectRules();
+    });
+
     $('#testUrlRulesBtn').addEventListener('click', async () => {
       if (!state.selectedSource) return;
       const urls = $('#testUrls').value.split('\n').map((url) => url.trim()).filter(Boolean);
@@ -1330,12 +1332,11 @@
         method: 'POST',
         body: JSON.stringify({ urls }),
       });
-
       $('#urlTestResult').innerHTML = rows.length
         ? `<table>
             <thead><tr><th>结果</th><th>URL</th><th>命中规则</th></tr></thead>
             <tbody>${rows.map((row) => `<tr>
-              <td>${row.passed ? '✅通过' : '❌被过滤'}</td>
+              <td>${row.passed ? '通过' : '被过滤'}</td>
               <td>${escapeHtml(row.url)}</td>
               <td>${row.matchedRule ? `${escapeHtml(row.matchedRule.rule_type)} / ${escapeHtml(row.matchedRule.pattern)}` : '-'}</td>
             </tr>`).join('')}</tbody>
@@ -1343,62 +1344,44 @@
         : '<div class="empty">请输入要测试的 URL。</div>';
     });
 
-    $('#crawlAllBtn').addEventListener('click', (event) => {
-      postSse('/api/crawl/all', event.currentTarget);
-    });
-
+    $('#crawlAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all', event.currentTarget));
     $('#clearDataConfirm').addEventListener('change', (event) => {
       $('#confirmClearDataBtn').disabled = !event.currentTarget.checked;
     });
-
     $('#confirmClearDataBtn').addEventListener('click', clearSourceData);
     $('#cancelClearDataBtn').addEventListener('click', closeClearSourceDataModal);
     $('#clearDataModal').addEventListener('click', (event) => {
-      if (event.target.id === 'clearDataModal') {
-        closeClearSourceDataModal();
-      }
+      if (event.target.id === 'clearDataModal') closeClearSourceDataModal();
     });
 
-    $('#prevSourceUrlsBtn').addEventListener('click', () => {
-      loadSourceUrls(Math.max(1, state.urlListPage - 1));
+    $('#openResetDatabaseBtn').addEventListener('click', openResetDatabaseModal);
+    $('#cancelResetDatabaseBtn').addEventListener('click', closeResetDatabaseModal);
+    $('#confirmResetDatabaseBtn').addEventListener('click', resetDatabase);
+    $('#resetDatabasePhrase').addEventListener('input', (event) => {
+      $('#confirmResetDatabaseBtn').disabled = event.currentTarget.value !== 'RESET DATABASE';
     });
-    $('#nextSourceUrlsBtn').addEventListener('click', () => {
-      loadSourceUrls(Math.min(state.urlListTotalPages, state.urlListPage + 1));
+    $('#resetDatabaseModal').addEventListener('click', (event) => {
+      if (event.target.id === 'resetDatabaseModal') closeResetDatabaseModal();
     });
+
+    $('#prevSourceUrlsBtn').addEventListener('click', () => loadSourceUrls(Math.max(1, state.urlListPage - 1)));
+    $('#nextSourceUrlsBtn').addEventListener('click', () => loadSourceUrls(Math.min(state.urlListTotalPages, state.urlListPage + 1)));
     $('#closeSourceUrlsBtn').addEventListener('click', closeSourceUrlsModal);
     $('#sourceUrlsModal').addEventListener('click', (event) => {
-      if (event.target.id === 'sourceUrlsModal') {
-        closeSourceUrlsModal();
-      }
+      if (event.target.id === 'sourceUrlsModal') closeSourceUrlsModal();
     });
 
-    $('#prevRejectedBtn').addEventListener('click', () => {
-      loadRejectedDirections(Math.max(1, state.rejectedPage - 1));
-    });
-    $('#nextRejectedBtn').addEventListener('click', () => {
-      loadRejectedDirections(Math.min(state.rejectedTotalPages, state.rejectedPage + 1));
-    });
-    $('#prevAllBtn').addEventListener('click', () => {
-      loadAllDirections(Math.max(1, state.allPage - 1));
-    });
-    $('#nextAllBtn').addEventListener('click', () => {
-      loadAllDirections(Math.min(state.allTotalPages, state.allPage + 1));
+    $('#prevOpportunityPostsBtn').addEventListener('click', () => loadOpportunityPosts(Math.max(1, state.opportunityPostListPage - 1)));
+    $('#nextOpportunityPostsBtn').addEventListener('click', () => loadOpportunityPosts(Math.min(state.opportunityPostListTotalPages, state.opportunityPostListPage + 1)));
+    $('#closeOpportunityPostsBtn').addEventListener('click', closeOpportunityPostsModal);
+    $('#opportunityPostsModal').addEventListener('click', (event) => {
+      if (event.target.id === 'opportunityPostsModal') closeOpportunityPostsModal();
     });
 
-    $('#prevDirectionUrlsBtn').addEventListener('click', () => {
-      loadDirectionUrls(Math.max(1, state.directionUrlListPage - 1));
-    });
-    $('#nextDirectionUrlsBtn').addEventListener('click', () => {
-      loadDirectionUrls(Math.min(state.directionUrlListTotalPages, state.directionUrlListPage + 1));
-    });
-    $('#closeDirectionUrlsBtn').addEventListener('click', closeDirectionUrlsModal);
-    $('#directionUrlsModal').addEventListener('click', (event) => {
-      if (event.target.id === 'directionUrlsModal') {
-        closeDirectionUrlsModal();
-      }
-    });
+    $('#prevOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.max(1, state.opportunityPage - 1)));
+    $('#nextOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.min(state.opportunityTotalPages, state.opportunityPage + 1)));
 
-    loadDirections('pending').catch((err) => console.error(err));
+    loadOpportunities(1).catch((err) => console.error(err));
   </script>
 </body>
 </html>
