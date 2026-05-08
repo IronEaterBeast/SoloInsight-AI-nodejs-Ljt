@@ -830,6 +830,25 @@
       log.scrollTop = log.scrollHeight;
     }
 
+    function formatDbTime(value) {
+      if (value === null || value === undefined || value === '') return '-';
+      const number = Number(value);
+      const date = Number.isFinite(number)
+        ? new Date(number < 1000000000000 ? number * 1000 : number)
+        : new Date(String(value).replace(' ', 'T'));
+      if (Number.isNaN(date.getTime())) return String(value);
+      return new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(date);
+    }
+
     function linkifyLogText(value) {
       const text = String(value ?? '');
       const urlPattern = /https?:\/\/[^\s<>"']+/g;
@@ -887,7 +906,7 @@
             ${posts.map((post) => `<tr>
               <td><a href="${escapeHtml(post.url)}" target="_blank" rel="noreferrer">${escapeHtml(post.title || post.url)}</a></td>
               <td>${escapeHtml(post.source_name || '-')}</td>
-              <td>${escapeHtml(post.crawled_at || '-')}</td>
+              <td>${escapeHtml(formatDbTime(post.crawled_at))}</td>
             </tr>`).join('')}
           </tbody>
         </table>
@@ -984,7 +1003,7 @@
         </thead>
         <tbody>
           ${items.map((item) => `<tr>
-            <td>${escapeHtml(item.crawled_at || '-')}</td>
+            <td>${escapeHtml(formatDbTime(item.crawled_at))}</td>
             <td>${escapeHtml(item.title || '-')}</td>
             <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
             <td>${item.source_name ? `${escapeHtml(item.source_name)}<br><span class="meta">${escapeHtml(item.source_url || '')}</span>` : '-'}</td>
@@ -1056,7 +1075,7 @@
             <div class="meta">观察池：${escapeHtml(source.observed_url_count || 0)} | 到期：${escapeHtml(source.due_observed_url_count || 0)} | 已见URL：${escapeHtml(source.seen_url_count || 0)}</div>
             <div class="meta">入库帖子：${escapeHtml(source.post_count || 0)} | 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
             <div class="meta">来源类型：${escapeHtml(source.source_type || 'auto')} | 发现帖子上限：${escapeHtml(source.discover_page_limit ?? 1)} | 分析帖子上限：${escapeHtml(source.max_pages ?? 3)} | 复查小时数：${escapeHtml(source.observation_delay_hours ?? 24)}</div>
-            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% | 最后采集：${escapeHtml(source.last_crawled_at || '-')}</div>
+            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% | 最后采集：${escapeHtml(formatDbTime(source.last_crawled_at))}</div>
             <label class="row" onclick="event.stopPropagation()">
               <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)">
               <span>启用</span>
@@ -1286,7 +1305,7 @@
       return `<table>
         <thead><tr><th>采集时间</th><th>URL</th><th>入库帖子</th><th>状态</th></tr></thead>
         <tbody>${items.map((item) => `<tr class="url-row ${urlStatusClass(item)}">
-          <td>${escapeHtml(item.collected_at || item.processed_at || '-')}</td>
+          <td>${escapeHtml(formatDbTime(item.collected_at || item.processed_at))}</td>
           <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
           <td>${escapeHtml(item.post_id || '-')}</td>
           <td class="url-status">${renderUrlStatus(item)}</td>
@@ -1401,7 +1420,7 @@
               <td>${escapeHtml(source.post_count || 0)}</td>
               <td>${escapeHtml(source.valuable_post_count || 0)}</td>
               <td>${Math.round(Number(source.hit_rate || 0) * 100)}%</td>
-              <td>${escapeHtml(source.last_crawled_at || '-')}</td>
+              <td>${escapeHtml(formatDbTime(source.last_crawled_at))}</td>
             </tr>`).join('')}</tbody>
           </table>`
         : '<div class="empty">暂无采集源统计。</div>';

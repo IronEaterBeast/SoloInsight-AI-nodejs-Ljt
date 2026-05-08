@@ -9,16 +9,140 @@ fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
 db.pragma('foreign_keys = ON');
 
-function nowUtc() {
-  return new Date().toISOString();
+function nowTimestamp() {
+  return Date.now();
 }
 
-function sqliteDateTime(date) {
-  return date.toISOString().replace('T', ' ').slice(0, 19);
+function toTimestamp(value) {
+  if (value === null || value === undefined || value === '') return null;
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1000000000000 ? Math.round(value * 1000) : Math.round(value);
+  }
+
+  const text = String(value).trim();
+  if (!text) return null;
+
+  if (/^\d+(\.\d+)?$/.test(text)) {
+    const number = Number(text);
+    if (Number.isFinite(number)) {
+      return number < 1000000000000 ? Math.round(number * 1000) : Math.round(number);
+    }
+  }
+
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(text)
+    ? `${text.replace(' ', 'T')}Z`
+    : text;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function getMeta(key) {
+  const table = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_metadata'")
+    .get();
+  if (!table) return null;
+  const row = db.prepare('SELECT value FROM app_metadata WHERE key = ?').get(key);
+  return row?.value ?? null;
+}
+
+function setMeta(key, value) {
+  db.prepare(`
+    INSERT INTO app_metadata (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(key, String(value));
+}
+
+function migrateTimestampColumn(table, column) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((item) => item.name);
+  if (!columns.includes(column)) return;
+
+  const rows = db.prepare(`SELECT rowid AS __rowid, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL`).all();
+  const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+  const migrate = db.transaction((items) => {
+    for (const row of items) {
+      const timestamp = toTimestamp(row.value);
+      if (timestamp !== null && String(timestamp) !== String(row.value)) {
+        update.run(String(timestamp), row.__rowid);
+      }
+    }
+  });
+
+  migrate(rows);
+}
+
+function migrateTimestampColumns() {
+  const columnsByTable = {
+    sources: ['last_crawled_at', 'deleted_at', 'created_at'],
+    url_rules: ['created_at'],
+    content_clean_rules: ['created_at'],
+    seen_urls: ['seen_at', 'discovered_at', 'processed_at'],
+    posts: ['crawled_at'],
+    opportunities: ['created_at'],
+    post_opportunities: ['created_at'],
+    rejected_patterns: ['created_at'],
+    hard_reject_rules: ['created_at'],
+  };
+
+  for (const [table, columns] of Object.entries(columnsByTable)) {
+    for (const column of columns) {
+      migrateTimestampColumn(table, column);
+    }
+  }
+}
+
+function fixPreviouslyLocalParsedUtcTimestamps() {
+  const migrationKey = 'fix_sqlite_utc_timestamps_20260509';
+  if (getMeta(migrationKey) === 'done') return;
+
+  const columnsByTable = {
+    sources: ['created_at'],
+    url_rules: ['created_at'],
+    content_clean_rules: ['created_at'],
+    seen_urls: ['seen_at', 'discovered_at', 'processed_at'],
+    posts: ['crawled_at'],
+    opportunities: ['created_at'],
+    post_opportunities: ['created_at'],
+    rejected_patterns: ['created_at'],
+    hard_reject_rules: ['created_at'],
+  };
+
+  const updateColumn = db.transaction((table, column) => {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((item) => item.name);
+    if (!columns.includes(column)) return;
+
+    const rows = db
+      .prepare(`SELECT rowid AS __rowid, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL`)
+      .all();
+    const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+
+    for (const row of rows) {
+      const value = Number(row.value);
+      if (!Number.isFinite(value) || value < 1000000000000 || value % 1000 !== 0) continue;
+
+      const offsetMs = -new Date(value).getTimezoneOffset() * 60 * 1000;
+      if (offsetMs === 0) continue;
+      update.run(String(value + offsetMs), row.__rowid);
+    }
+  });
+
+  for (const [table, columns] of Object.entries(columnsByTable)) {
+    for (const column of columns) {
+      updateColumn(table, column);
+    }
+  }
+
+  setMeta(migrationKey, 'done');
 }
 
 function initDb() {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS app_metadata (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS sources (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -29,9 +153,9 @@ function initDb() {
       discover_page_limit INTEGER DEFAULT 1,
       observation_delay_hours REAL DEFAULT 24,
       source_type TEXT DEFAULT 'auto',
-      last_crawled_at TEXT,
-      deleted_at TEXT,
-      created_at TEXT DEFAULT (datetime('now'))
+      last_crawled_at INTEGER,
+      deleted_at INTEGER,
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
 
     CREATE TABLE IF NOT EXISTS url_rules (
@@ -42,7 +166,7 @@ function initDb() {
       pattern TEXT NOT NULL,
       description TEXT,
       is_active INTEGER DEFAULT 1,
-      created_at TEXT DEFAULT (datetime('now')),
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
       FOREIGN KEY (source_id) REFERENCES sources(id)
     );
 
@@ -53,19 +177,19 @@ function initDb() {
       pattern TEXT NOT NULL,
       description TEXT,
       is_active INTEGER DEFAULT 1,
-      created_at TEXT DEFAULT (datetime('now')),
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
       FOREIGN KEY (source_id) REFERENCES sources(id)
     );
 
     CREATE TABLE IF NOT EXISTS seen_urls (
       url TEXT PRIMARY KEY,
       source_id INTEGER,
-      seen_at TEXT DEFAULT (datetime('now')),
+      seen_at INTEGER DEFAULT (unixepoch('now') * 1000),
       status TEXT DEFAULT 'processed',
-      discovered_at TEXT DEFAULT (datetime('now')),
+      discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
       post_id INTEGER,
       last_error TEXT,
-      processed_at TEXT
+      processed_at INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS posts (
@@ -74,7 +198,7 @@ function initDb() {
       url TEXT NOT NULL UNIQUE,
       title TEXT,
       is_valuable INTEGER DEFAULT 0,
-      crawled_at TEXT DEFAULT (datetime('now')),
+      crawled_at INTEGER DEFAULT (unixepoch('now') * 1000),
       FOREIGN KEY (source_id) REFERENCES sources(id)
     );
 
@@ -104,13 +228,13 @@ function initDb() {
       risk_points TEXT,
       next_validation_steps TEXT,
       label TEXT DEFAULT 'pending',
-      created_at TEXT DEFAULT (datetime('now'))
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
 
     CREATE TABLE IF NOT EXISTS post_opportunities (
       post_id INTEGER NOT NULL,
       opportunity_id INTEGER NOT NULL,
-      created_at TEXT DEFAULT (datetime('now')),
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
       PRIMARY KEY (post_id, opportunity_id),
       FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
       FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
@@ -121,7 +245,7 @@ function initDb() {
       title TEXT,
       reason TEXT,
       embedding BLOB,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
 
     CREATE TABLE IF NOT EXISTS hard_reject_rules (
@@ -129,7 +253,7 @@ function initDb() {
       keyword TEXT NOT NULL,
       description TEXT,
       is_active INTEGER DEFAULT 1,
-      created_at TEXT DEFAULT (datetime('now'))
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
   `);
 
@@ -153,13 +277,13 @@ function initDb() {
     db.exec("ALTER TABLE sources ADD COLUMN source_type TEXT DEFAULT 'auto'");
   }
   if (!sourceColumns.includes('last_crawled_at')) {
-    db.exec('ALTER TABLE sources ADD COLUMN last_crawled_at TEXT');
+    db.exec('ALTER TABLE sources ADD COLUMN last_crawled_at INTEGER');
   }
   if (!sourceColumns.includes('deleted_at')) {
-    db.exec('ALTER TABLE sources ADD COLUMN deleted_at TEXT');
+    db.exec('ALTER TABLE sources ADD COLUMN deleted_at INTEGER');
   }
   if (!sourceColumns.includes('created_at')) {
-    db.exec('ALTER TABLE sources ADD COLUMN created_at TEXT');
+    db.exec('ALTER TABLE sources ADD COLUMN created_at INTEGER');
   }
 
   const seenUrlColumns = db.prepare('PRAGMA table_info(seen_urls)').all().map((column) => column.name);
@@ -181,10 +305,10 @@ function initDb() {
     UPDATE seen_urls
     SET
       status = COALESCE(NULLIF(status, ''), 'processed'),
-      discovered_at = COALESCE(discovered_at, seen_at, datetime('now')),
+      discovered_at = COALESCE(discovered_at, seen_at, unixepoch('now') * 1000),
       processed_at = CASE
         WHEN COALESCE(NULLIF(status, ''), 'processed') = 'processed'
-        THEN COALESCE(processed_at, seen_at, datetime('now'))
+        THEN COALESCE(processed_at, seen_at, unixepoch('now') * 1000)
         ELSE processed_at
       END
   `);
@@ -211,11 +335,11 @@ function initDb() {
     SELECT
       url,
       source_id,
-      COALESCE(crawled_at, datetime('now')),
+      COALESCE(crawled_at, unixepoch('now') * 1000),
       'processed',
-      COALESCE(crawled_at, datetime('now')),
+      COALESCE(crawled_at, unixepoch('now') * 1000),
       id,
-      COALESCE(crawled_at, datetime('now'))
+      COALESCE(crawled_at, unixepoch('now') * 1000)
     FROM posts
   `);
 
@@ -251,9 +375,9 @@ function initDb() {
         const migrated = {
           url: row.url,
           source_id: row.source_id,
-          seen_at: row.discovered_at || sqliteDateTime(new Date()),
+          seen_at: row.discovered_at || nowTimestamp(),
           status: row.status === 'done' ? 'processed' : 'observing',
-          discovered_at: row.discovered_at || sqliteDateTime(new Date()),
+          discovered_at: row.discovered_at || nowTimestamp(),
           post_id: null,
           last_error: row.last_error,
           processed_at: row.processed_at,
@@ -279,12 +403,12 @@ function initDb() {
       CREATE TABLE seen_urls_new (
         url TEXT PRIMARY KEY,
         source_id INTEGER,
-        seen_at TEXT DEFAULT (datetime('now')),
+        seen_at INTEGER DEFAULT (unixepoch('now') * 1000),
         status TEXT DEFAULT 'processed',
-        discovered_at TEXT DEFAULT (datetime('now')),
+        discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
         post_id INTEGER,
         last_error TEXT,
-        processed_at TEXT
+        processed_at INTEGER
       );
     `);
 
@@ -299,9 +423,9 @@ function initDb() {
         insertSeenUrl.run({
           url: row.url,
           source_id: row.source_id,
-          seen_at: row.seen_at || row.discovered_at || sqliteDateTime(new Date()),
+          seen_at: row.seen_at || row.discovered_at || nowTimestamp(),
           status: row.status || 'processed',
-          discovered_at: row.discovered_at || row.seen_at || sqliteDateTime(new Date()),
+          discovered_at: row.discovered_at || row.seen_at || nowTimestamp(),
           post_id: row.post_id || null,
           last_error: row.last_error,
           processed_at: row.processed_at,
@@ -332,7 +456,7 @@ function initDb() {
         url TEXT NOT NULL UNIQUE,
         title TEXT,
         is_valuable INTEGER DEFAULT 0,
-        crawled_at TEXT DEFAULT (datetime('now')),
+        crawled_at INTEGER DEFAULT (unixepoch('now') * 1000),
         FOREIGN KEY (source_id) REFERENCES sources(id)
       );
     `);
@@ -353,7 +477,7 @@ function initDb() {
           url: String(row.url),
           title: String(row.title || ''),
           is_valuable: Number(row.is_valuable || 0),
-          crawled_at: row.crawled_at || nowUtc(),
+          crawled_at: row.crawled_at || nowTimestamp(),
         });
       }
     });
@@ -401,7 +525,7 @@ function initDb() {
     ['risk_points', 'TEXT'],
     ['next_validation_steps', 'TEXT'],
     ['label', "TEXT DEFAULT 'pending'"],
-    ['created_at', 'TEXT'],
+    ['created_at', 'INTEGER'],
   ];
 
   for (const [column, definition] of opportunityMigrations) {
@@ -437,7 +561,7 @@ function initDb() {
     ['title', 'TEXT'],
     ['reason', 'TEXT'],
     ['embedding', 'BLOB'],
-    ['created_at', 'DATETIME'],
+    ['created_at', 'INTEGER'],
   ];
 
   for (const [column, definition] of rejectedPatternMigrations) {
@@ -451,7 +575,7 @@ function initDb() {
     ['keyword', 'TEXT'],
     ['description', 'TEXT'],
     ['is_active', 'INTEGER DEFAULT 1'],
-    ['created_at', 'TEXT'],
+    ['created_at', 'INTEGER'],
   ];
 
   for (const [column, definition] of hardRejectRuleMigrations) {
@@ -460,6 +584,8 @@ function initDb() {
     }
   }
 
+  migrateTimestampColumns();
+  fixPreviouslyLocalParsedUtcTimestamps();
 }
 
 function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1) {
@@ -497,7 +623,7 @@ function getSources() {
       COUNT(DISTINCT CASE WHEN su.status = 'observing' THEN su.url END) AS observed_url_count,
       COUNT(DISTINCT CASE
         WHEN su.status = 'observing'
-          AND datetime(su.discovered_at, '+' || COALESCE(s.observation_delay_hours, 24) || ' hours') <= datetime('now')
+          AND (su.discovered_at + COALESCE(s.observation_delay_hours, 24) * 3600000) <= (unixepoch('now') * 1000)
         THEN su.url
       END) AS due_observed_url_count,
       COUNT(DISTINCT p.id) AS post_count,
@@ -532,7 +658,7 @@ function updateSourceCrawlSettings(id, analyzeLimit, observationDelayHours, disc
 function updateSourceStats(id, hitRate) {
   return db
     .prepare('UPDATE sources SET hit_rate = ?, last_crawled_at = ? WHERE id = ?')
-    .run(hitRate, nowUtc(), id);
+    .run(hitRate, nowTimestamp(), id);
 }
 
 function clearSourceCollectedData(sourceId) {
@@ -564,7 +690,7 @@ function clearSourceCollectedData(sourceId) {
 
 function deleteSource(sourceId) {
   const deleteData = db.transaction((id) => {
-    const result = db.prepare('UPDATE sources SET deleted_at = ? WHERE id = ?').run(nowUtc(), id);
+    const result = db.prepare('UPDATE sources SET deleted_at = ? WHERE id = ?').run(nowTimestamp(), id);
 
     return {
       softDeletedSources: result.changes,
@@ -674,13 +800,14 @@ function addObservedUrls(sourceId, urls) {
     INSERT OR IGNORE INTO seen_urls
       (url, source_id, seen_at, status, discovered_at)
     VALUES
-      (?, ?, datetime('now'), 'observing', datetime('now'))
+      (?, ?, ?, 'observing', ?)
   `);
 
   const insertMany = db.transaction((items) => {
     let added = 0;
     for (const url of items) {
-      added += insert.run(url, sourceId).changes;
+      const now = nowTimestamp();
+      added += insert.run(url, sourceId, now, now).changes;
     }
     return added;
   });
@@ -701,17 +828,18 @@ function getDueObservedUrls(sourceId, limit, observationDelayHours = 24) {
     SELECT
       url,
       discovered_at,
-      datetime(discovered_at, '+' || @delayHours || ' hours') AS due_at
+      (discovered_at + @delayHours * 3600000) AS due_at
     FROM seen_urls
     WHERE source_id = @sourceId
       AND status = 'observing'
-      AND datetime(discovered_at, '+' || @delayHours || ' hours') <= datetime('now')
+      AND (discovered_at + @delayHours * 3600000) <= @now
       AND url NOT IN (SELECT url FROM posts)
     ORDER BY discovered_at DESC, url ASC
     LIMIT @limit
   `).all({
     sourceId,
     delayHours: safeDelayHours,
+    now: nowTimestamp(),
     limit: safeLimit,
   });
 }
@@ -721,7 +849,7 @@ function markObservedUrlDone(url) {
     UPDATE seen_urls
     SET status = 'processed', processed_at = ?, last_error = NULL
     WHERE url = ?
-  `).run(nowUtc(), url);
+  `).run(nowTimestamp(), url);
 }
 
 function markObservedUrlRetry(url, error) {
@@ -739,7 +867,7 @@ function markUrlsSeen(urls, sourceId) {
     INSERT INTO seen_urls
       (url, source_id, seen_at, status, discovered_at, processed_at)
     VALUES
-      (?, ?, datetime('now'), 'processed', datetime('now'), datetime('now'))
+      (?, ?, ?, 'processed', ?, ?)
     ON CONFLICT(url) DO UPDATE SET
       source_id = COALESCE(seen_urls.source_id, excluded.source_id),
       status = 'processed',
@@ -748,7 +876,8 @@ function markUrlsSeen(urls, sourceId) {
   `);
   const insertMany = db.transaction((items) => {
     for (const url of items) {
-      stmt.run(url, sourceId);
+      const now = nowTimestamp();
+      stmt.run(url, sourceId, now, now, now);
     }
   });
 
@@ -760,7 +889,7 @@ function markSeenUrlPost(url, postId) {
     UPDATE seen_urls
     SET post_id = ?, status = 'processed', processed_at = COALESCE(processed_at, ?), last_error = NULL
     WHERE url = ?
-  `).run(postId, nowUtc(), url);
+  `).run(postId, nowTimestamp(), url);
 }
 
 function postExists(url) {
