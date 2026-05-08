@@ -61,7 +61,7 @@ const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'tren
 const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'rejected']);
 const URL_RULE_TYPES = new Set(['include', 'exclude']);
 const URL_MATCH_TYPES = new Set(['contains', 'starts_with', 'ends_with', 'regex']);
-const CLEAN_RULE_TYPES = new Set(['css_selector', 'keyword']);
+const CLEAN_RULE_TYPES = new Set(['content_root', 'css_selector', 'keyword']);
 
 function badRequest(res, message) {
   return res.status(400).json({ error: message });
@@ -536,8 +536,8 @@ app.post('/api/sources/:sid/clean-rules', (req, res) => {
   }
 
   const description = String(req.body.description || '').trim().slice(0, 500);
-  const result = db.addCleanRule(req.params.sid, ruleType, pattern, description);
-  res.json({ ok: true, id: result.lastInsertRowid });
+  const rule = db.addCleanRule(req.params.sid, ruleType, pattern, description);
+  res.json({ ok: true, id: rule.id, rule });
 });
 
 app.post('/api/clean-rules/:id/toggle', (req, res) => {

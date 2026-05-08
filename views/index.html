@@ -362,6 +362,23 @@
       line-height: 1.7;
     }
 
+    .help-box {
+      margin-top: 12px;
+      padding: 12px;
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      background: rgba(255, 248, 232, 0.64);
+      color: var(--muted);
+      line-height: 1.65;
+      font-size: 13px;
+    }
+
+    .help-box code {
+      color: var(--ink);
+      font-family: Consolas, monospace;
+      font-size: 12px;
+    }
+
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -552,13 +569,20 @@
           <h2>内容清洗规则</h2>
           <form id="cleanRuleForm">
             <select name="ruleType">
+              <option value="content_root">content_root</option>
               <option value="css_selector">css_selector</option>
               <option value="keyword">keyword</option>
             </select>
-            <input name="pattern" placeholder="选择器或关键词" required>
+            <input name="pattern" placeholder="正文区域选择器、删除选择器或关键词" required>
             <input name="description" placeholder="说明">
             <button type="submit">新增规则</button>
           </form>
+          <div class="help-box">
+            <div><strong>选择器提示：</strong><code>content_root</code> 和 <code>css_selector</code> 使用 CSS 选择器，不是 XPath。</div>
+            <div>标签：<code>article</code>；class 需要加点：<code>.message-content</code>；id 需要加井号：<code>#main-content</code>。</div>
+            <div>组合示例：<code>.thread .message-body</code>、<code>div.post</code>、<code>[data-testid="post"]</code>。不要填写 <code>//div[@class="post"]</code> 这种 XPath。</div>
+            <div>建议先用 <code>content_root</code> 锁定正文，再用 <code>css_selector</code> 删除广告/签名/引用，最后用 <code>keyword</code> 清理固定文案。</div>
+          </div>
           <div id="cleanRuleList" style="margin-top: 14px;"></div>
           <h3 style="margin-top: 18px;">规则测试</h3>
           <form id="cleanRuleTestForm">
@@ -651,6 +675,7 @@
       activeTab: 'opportunities',
       sources: [],
       selectedSource: null,
+      cleanRules: [],
       crawling: false,
       clearTargetSource: null,
       urlListSource: null,
@@ -695,6 +720,7 @@
     async function api(url, options = {}) {
       const response = await fetch(url, {
         headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
         ...options,
       });
 
@@ -976,6 +1002,7 @@
 
     async function selectSource(id) {
       state.selectedSource = state.sources.find((source) => source.id === id);
+      state.cleanRules = [];
       $('#ruleArea').style.display = state.selectedSource ? 'block' : 'none';
       $('#selectedSourceName').textContent = state.selectedSource?.name || '';
       renderSources();
@@ -1078,14 +1105,19 @@
 
     async function loadUrlRules() {
       if (!state.selectedSource) return;
-      const rows = await api(`/api/sources/${state.selectedSource.id}/url-rules`);
+      const rows = await api(`/api/sources/${state.selectedSource.id}/url-rules?_=${Date.now()}`);
       $('#urlRuleList').innerHTML = ruleTable(rows, 'url');
     }
 
     async function loadCleanRules() {
       if (!state.selectedSource) return;
-      const rows = await api(`/api/sources/${state.selectedSource.id}/clean-rules`);
-      $('#cleanRuleList').innerHTML = ruleTable(rows, 'clean');
+      const rows = await api(`/api/sources/${state.selectedSource.id}/clean-rules?_=${Date.now()}`);
+      state.cleanRules = rows;
+      renderCleanRules();
+    }
+
+    function renderCleanRules() {
+      $('#cleanRuleList').innerHTML = ruleTable(state.cleanRules, 'clean');
     }
 
     function renderCleanTestResult(result) {
@@ -1368,13 +1400,25 @@
     $('#cleanRuleForm').addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!state.selectedSource) return;
-      const data = Object.fromEntries(new FormData(event.currentTarget));
-      await api(`/api/sources/${state.selectedSource.id}/clean-rules`, {
+      const form = event.currentTarget;
+      const data = Object.fromEntries(new FormData(form));
+      const result = await api(`/api/sources/${state.selectedSource.id}/clean-rules`, {
         method: 'POST',
         body: JSON.stringify(data),
       });
-      event.currentTarget.reset();
-      await loadCleanRules();
+      form.reset();
+
+      if (result.rule) {
+        state.cleanRules = [
+          result.rule,
+          ...state.cleanRules.filter((rule) => rule.id !== result.rule.id),
+        ];
+        renderCleanRules();
+      }
+
+      loadCleanRules().catch((err) => {
+        appendLog(`刷新内容清洗规则失败：${err.message}`);
+      });
     });
 
     $('#cleanRuleTestForm').addEventListener('submit', async (event) => {

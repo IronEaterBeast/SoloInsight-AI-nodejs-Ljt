@@ -892,7 +892,8 @@ function addCleanRule(sourceId, ruleType, pattern, description) {
     VALUES
       (?, ?, ?, ?)
   `);
-  return stmt.run(sourceId, ruleType, pattern, description);
+  const result = stmt.run(sourceId, ruleType, pattern, description);
+  return db.prepare('SELECT * FROM content_clean_rules WHERE id = ?').get(result.lastInsertRowid);
 }
 
 function getCleanRules(sourceId) {
