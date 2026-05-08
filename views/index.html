@@ -350,6 +350,38 @@
       min-height: 1.6em;
     }
 
+    .ai-content-log {
+      margin: 8px 0;
+      padding: 10px;
+      border: 1px solid rgba(247, 230, 191, 0.24);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .ai-content-log-title {
+      margin-bottom: 6px;
+      color: #ffe5a4;
+      font-weight: 700;
+    }
+
+    .ai-content-log-meta {
+      margin-bottom: 8px;
+      color: #d8c49d;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .ai-content-log-body {
+      max-height: 320px;
+      overflow: auto;
+      padding: 10px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.2);
+      color: #fff7df;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
     .clean-preview {
       max-height: 360px;
       overflow: auto;
@@ -569,15 +601,16 @@
           <h2>内容清洗规则</h2>
           <form id="cleanRuleForm">
             <select name="ruleType">
-              <option value="content_root">content_root</option>
-              <option value="css_selector">css_selector</option>
-              <option value="keyword">keyword</option>
+              <option value="content_root">content_root（包含/保留正文区域）</option>
+              <option value="css_selector">css_selector（排除/删除匹配元素）</option>
+              <option value="keyword">keyword（排除/删除含关键词元素）</option>
             </select>
-            <input name="pattern" placeholder="正文区域选择器、删除选择器或关键词" required>
+            <input name="pattern" placeholder="保留正文区域选择器、删除选择器或删除关键词" required>
             <input name="description" placeholder="说明">
             <button type="submit">新增规则</button>
           </form>
           <div class="help-box">
+            <div><strong>包含/排除说明：</strong><code>content_root</code> 是包含规则，只保留匹配到的正文区域；<code>css_selector</code> 和 <code>keyword</code> 是排除规则，会删除匹配元素。</div>
             <div><strong>选择器提示：</strong><code>content_root</code> 和 <code>css_selector</code> 使用 CSS 选择器，不是 XPath。</div>
             <div>标签：<code>article</code>；class 需要加点：<code>.message-content</code>；id 需要加井号：<code>#main-content</code>。</div>
             <div>组合示例：<code>.thread .message-body</code>、<code>div.post</code>、<code>[data-testid="post"]</code>。不要填写 <code>//div[@class="post"]</code> 这种 XPath。</div>
@@ -753,6 +786,25 @@
       line.className = 'log-line';
       line.innerHTML = linkifyLogText(`[${time}] ${message}`);
       log.appendChild(line);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function appendAiContentLog(payload) {
+      const log = $('#crawlLog');
+      if (!log) return;
+      const time = new Date().toLocaleTimeString();
+      const item = document.createElement('div');
+      item.className = 'ai-content-log';
+      item.innerHTML = `
+        <div class="ai-content-log-title">[${escapeHtml(time)}] 发送给 AI 的清洗后内容</div>
+        <div class="ai-content-log-meta">
+          标题：${escapeHtml(payload.title || '无标题')}<br>
+          URL：${linkifyLogText(payload.url || '-')}<br>
+          长度：${escapeHtml(payload.length || 0)}
+        </div>
+        <div class="ai-content-log-body">${escapeHtml(payload.content || '')}</div>
+      `;
+      log.appendChild(item);
       log.scrollTop = log.scrollHeight;
     }
 
@@ -1257,6 +1309,7 @@
             if (!line) continue;
             const payload = JSON.parse(line.slice(6));
             if (payload.type === 'log') appendLog(payload.message);
+            if (payload.type === 'ai_content') appendAiContentLog(payload);
             if (payload.type === 'done') appendLog(`完成：${JSON.stringify(payload.stats)}`);
           }
         }

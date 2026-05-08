@@ -44,6 +44,18 @@ function sendLog(res, message) {
   sendSse(res, { type: 'log', message });
 }
 
+function sendAiContentLog(res, payload) {
+  const content = String(payload.content || '');
+  appendRuntimeLog(`发送给AI的清洗内容：${payload.title || '无标题'} ${payload.url || ''}\n${content}`);
+  sendSse(res, {
+    type: 'ai_content',
+    title: payload.title || '',
+    url: payload.url || '',
+    length: content.length,
+    content,
+  });
+}
+
 function setupSse(res) {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -312,6 +324,11 @@ async function processSource(source, page, res) {
     }
 
     sendLog(res, `正文清洗完成，长度${content.length}，正在AI分析...`);
+    sendAiContentLog(res, {
+      title: post.title,
+      url,
+      content,
+    });
     let analysis;
     try {
       analysis = await withTimeout(
