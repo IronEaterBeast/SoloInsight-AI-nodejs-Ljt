@@ -470,7 +470,7 @@ async function analyzeDueSourcePosts(source, page, res) {
       continue;
     }
 
-    const postRecord = db.addPost(source.id, url, post.title, content, post.rawContent, 1);
+    const postRecord = db.addPost(source.id, url, post.title, 1);
 
     for (const opportunity of opportunities) {
       const opportunityId = db.addOpportunity(opportunity);

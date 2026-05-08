@@ -345,7 +345,7 @@ speed * 0.13 +
 | `url_rules` | URL 过滤规则 |
 | `content_clean_rules` | 内容清洗规则 |
 | `seen_urls` | 已见 URL 记录，用于去重；通过 `status` 区分观察中和已处理 |
-| `posts` | 采集并入库的帖子 |
+| `posts` | 采集并入库的帖子元数据；不保存清洗正文和原始 HTML |
 | `opportunities` | 创业机会情报表 |
 | `post_opportunities` | 帖子和机会的关联表，用于追溯每个机会来自哪些帖子 |
 | `rejected_patterns` | 拒绝记录，保存拒绝标题和原因 |

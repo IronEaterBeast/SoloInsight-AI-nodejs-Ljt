@@ -72,8 +72,6 @@ function initDb() {
       source_id INTEGER,
       url TEXT NOT NULL UNIQUE,
       title TEXT,
-      content TEXT,
-      raw_content TEXT,
       is_valuable INTEGER DEFAULT 0,
       crawled_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (source_id) REFERENCES sources(id)
@@ -285,7 +283,7 @@ function initDb() {
   }
 
   const postColumns = db.prepare('PRAGMA table_info(posts)').all().map((column) => column.name);
-  if (postColumns.includes('direction_id')) {
+  if (postColumns.includes('direction_id') || postColumns.includes('content') || postColumns.includes('raw_content')) {
     const oldPosts = db.prepare('SELECT * FROM posts').all();
 
     db.pragma('foreign_keys = OFF');
@@ -297,8 +295,6 @@ function initDb() {
         source_id INTEGER,
         url TEXT NOT NULL UNIQUE,
         title TEXT,
-        content TEXT,
-        raw_content TEXT,
         is_valuable INTEGER DEFAULT 0,
         crawled_at TEXT DEFAULT (datetime('now')),
         FOREIGN KEY (source_id) REFERENCES sources(id)
@@ -307,9 +303,9 @@ function initDb() {
 
     const insertPost = db.prepare(`
       INSERT OR IGNORE INTO posts_new
-        (id, source_id, url, title, content, raw_content, is_valuable, crawled_at)
+        (id, source_id, url, title, is_valuable, crawled_at)
       VALUES
-        (@id, @source_id, @url, @title, @content, @raw_content, @is_valuable, @crawled_at)
+        (@id, @source_id, @url, @title, @is_valuable, @crawled_at)
     `);
 
     const migratePosts = db.transaction((rows) => {
@@ -320,8 +316,6 @@ function initDb() {
           source_id: row.source_id ?? null,
           url: String(row.url),
           title: String(row.title || ''),
-          content: String(row.content || ''),
-          raw_content: String(row.raw_content || ''),
           is_valuable: Number(row.is_valuable || 0),
           crawled_at: row.crawled_at || nowUtc(),
         });
@@ -737,20 +731,18 @@ function postExists(url) {
   return Boolean(row);
 }
 
-function addPost(sourceId, url, title, content, rawContent, isValuable) {
+function addPost(sourceId, url, title, isValuable) {
   const stmt = db.prepare(`
     INSERT OR IGNORE INTO posts
-      (source_id, url, title, content, raw_content, is_valuable)
+      (source_id, url, title, is_valuable)
     VALUES
-      (?, ?, ?, ?, ?, ?)
+      (?, ?, ?, ?)
   `);
 
   stmt.run(
     sourceId,
     url,
     title,
-    content,
-    rawContent,
     isValuable ? 1 : 0,
   );
 
