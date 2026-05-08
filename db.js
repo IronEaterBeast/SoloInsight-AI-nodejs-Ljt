@@ -63,6 +63,7 @@ function initDb() {
       seen_at TEXT DEFAULT (datetime('now')),
       status TEXT DEFAULT 'processed',
       discovered_at TEXT DEFAULT (datetime('now')),
+      post_id INTEGER,
       last_error TEXT,
       processed_at TEXT
     );
@@ -165,6 +166,7 @@ function initDb() {
   const seenUrlMigrations = [
     ['status', "TEXT DEFAULT 'processed'"],
     ['discovered_at', 'TEXT'],
+    ['post_id', 'INTEGER'],
     ['last_error', 'TEXT'],
     ['processed_at', 'TEXT'],
   ];
@@ -187,6 +189,36 @@ function initDb() {
       END
   `);
 
+  db.exec(`
+    UPDATE seen_urls
+    SET post_id = (
+      SELECT p.id
+      FROM posts p
+      WHERE p.url = seen_urls.url
+      LIMIT 1
+    )
+    WHERE post_id IS NULL
+      AND EXISTS (
+        SELECT 1
+        FROM posts p
+        WHERE p.url = seen_urls.url
+      )
+  `);
+
+  db.exec(`
+    INSERT OR IGNORE INTO seen_urls
+      (url, source_id, seen_at, status, discovered_at, post_id, processed_at)
+    SELECT
+      url,
+      source_id,
+      COALESCE(crawled_at, datetime('now')),
+      'processed',
+      COALESCE(crawled_at, datetime('now')),
+      id,
+      COALESCE(crawled_at, datetime('now'))
+    FROM posts
+  `);
+
   const hasObservedUrls = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'observed_urls'")
     .get();
@@ -195,9 +227,9 @@ function initDb() {
     const observedRows = db.prepare('SELECT * FROM observed_urls').all();
     const insertSeenUrl = db.prepare(`
       INSERT OR IGNORE INTO seen_urls
-        (url, source_id, seen_at, status, discovered_at, last_error, processed_at)
+        (url, source_id, seen_at, status, discovered_at, post_id, last_error, processed_at)
       VALUES
-        (@url, @source_id, @seen_at, @status, @discovered_at, @last_error, @processed_at)
+        (@url, @source_id, @seen_at, @status, @discovered_at, @post_id, @last_error, @processed_at)
     `);
     const updateSeenUrl = db.prepare(`
       UPDATE seen_urls
@@ -208,6 +240,7 @@ function initDb() {
           ELSE @status
         END,
         discovered_at = COALESCE(discovered_at, @discovered_at),
+        post_id = COALESCE(post_id, @post_id),
         last_error = COALESCE(last_error, @last_error),
         processed_at = COALESCE(processed_at, @processed_at)
       WHERE url = @url
@@ -221,6 +254,7 @@ function initDb() {
           seen_at: row.discovered_at || sqliteDateTime(new Date()),
           status: row.status === 'done' ? 'processed' : 'observing',
           discovered_at: row.discovered_at || sqliteDateTime(new Date()),
+          post_id: null,
           last_error: row.last_error,
           processed_at: row.processed_at,
         };
@@ -248,6 +282,7 @@ function initDb() {
         seen_at TEXT DEFAULT (datetime('now')),
         status TEXT DEFAULT 'processed',
         discovered_at TEXT DEFAULT (datetime('now')),
+        post_id INTEGER,
         last_error TEXT,
         processed_at TEXT
       );
@@ -255,9 +290,9 @@ function initDb() {
 
     const insertSeenUrl = db.prepare(`
       INSERT OR IGNORE INTO seen_urls_new
-        (url, source_id, seen_at, status, discovered_at, last_error, processed_at)
+        (url, source_id, seen_at, status, discovered_at, post_id, last_error, processed_at)
       VALUES
-        (@url, @source_id, @seen_at, @status, @discovered_at, @last_error, @processed_at)
+        (@url, @source_id, @seen_at, @status, @discovered_at, @post_id, @last_error, @processed_at)
     `);
     const migrateSeenUrls = db.transaction((items) => {
       for (const row of items) {
@@ -267,6 +302,7 @@ function initDb() {
           seen_at: row.seen_at || row.discovered_at || sqliteDateTime(new Date()),
           status: row.status || 'processed',
           discovered_at: row.discovered_at || row.seen_at || sqliteDateTime(new Date()),
+          post_id: row.post_id || null,
           last_error: row.last_error,
           processed_at: row.processed_at,
         });
@@ -574,19 +610,12 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
   const offset = (safePage - 1) * safePageSize;
 
   const baseCte = `
-    WITH collected AS (
-      SELECT url, seen_at AS collected_at
+    WITH grouped AS (
+      SELECT
+        url,
+        COALESCE(processed_at, seen_at, discovered_at) AS collected_at
       FROM seen_urls
       WHERE source_id = @sourceId
-      UNION ALL
-      SELECT url, crawled_at AS collected_at
-      FROM posts
-      WHERE source_id = @sourceId
-    ),
-    grouped AS (
-      SELECT url, MAX(collected_at) AS collected_at
-      FROM collected
-      GROUP BY url
     )
   `;
 
@@ -600,11 +629,11 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
       SELECT
         g.url,
         g.collected_at,
-        p.title,
-        p.is_valuable,
-        p.crawled_at
+        su.status AS url_status,
+        su.post_id,
+        su.processed_at
       FROM grouped g
-      LEFT JOIN posts p ON p.source_id = @sourceId AND p.url = g.url
+      JOIN seen_urls su ON su.source_id = @sourceId AND su.url = g.url
       ORDER BY g.collected_at DESC, g.url DESC
       LIMIT @limit OFFSET @offset
     `)
@@ -726,6 +755,14 @@ function markUrlsSeen(urls, sourceId) {
   insertMany(urls);
 }
 
+function markSeenUrlPost(url, postId) {
+  return db.prepare(`
+    UPDATE seen_urls
+    SET post_id = ?, status = 'processed', processed_at = COALESCE(processed_at, ?), last_error = NULL
+    WHERE url = ?
+  `).run(postId, nowUtc(), url);
+}
+
 function postExists(url) {
   const row = db.prepare('SELECT 1 FROM posts WHERE url = ?').get(url);
   return Boolean(row);
@@ -747,6 +784,9 @@ function addPost(sourceId, url, title, isValuable) {
   );
 
   const post = db.prepare('SELECT id FROM posts WHERE url = ?').get(url);
+  if (post?.id) {
+    markSeenUrlPost(url, post.id);
+  }
   return post;
 }
 
@@ -1160,6 +1200,7 @@ module.exports = {
   markObservedUrlDone,
   markObservedUrlRetry,
   markUrlsSeen,
+  markSeenUrlPost,
   postExists,
   addPost,
   addOpportunity,

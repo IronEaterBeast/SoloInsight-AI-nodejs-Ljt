@@ -350,6 +350,25 @@
       min-height: 1.6em;
     }
 
+    .url-row.observing {
+      background: rgba(169, 132, 62, 0.14);
+      color: #6f5522;
+    }
+
+    .url-row.posted {
+      background: rgba(73, 128, 98, 0.12);
+      color: #365f48;
+    }
+
+    .url-row.processed {
+      background: rgba(78, 102, 130, 0.1);
+      color: #46576a;
+    }
+
+    .url-row .url-status {
+      font-weight: 600;
+    }
+
     .ai-content-log {
       margin: 8px 0;
       padding: 10px;
@@ -1252,13 +1271,25 @@
 
     function renderSourceUrlRows(items) {
       if (!items.length) return '<div class="empty">这个采集源还没有采集到 URL。</div>';
+      const renderUrlStatus = (item) => {
+        if (item.url_status === 'observing') return '观察中';
+        if (item.post_id) return '已入库';
+        if (item.url_status === 'processed') return '已处理未入库';
+        return '未入库';
+      };
+      const urlStatusClass = (item) => {
+        if (item.url_status === 'observing') return 'observing';
+        if (item.post_id) return 'posted';
+        if (item.url_status === 'processed') return 'processed';
+        return '';
+      };
       return `<table>
-        <thead><tr><th>采集时间</th><th>URL</th><th>标题</th><th>价值</th></tr></thead>
-        <tbody>${items.map((item) => `<tr>
-          <td>${escapeHtml(item.collected_at || item.crawled_at || '-')}</td>
+        <thead><tr><th>采集时间</th><th>URL</th><th>入库帖子</th><th>状态</th></tr></thead>
+        <tbody>${items.map((item) => `<tr class="url-row ${urlStatusClass(item)}">
+          <td>${escapeHtml(item.collected_at || item.processed_at || '-')}</td>
           <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
-          <td>${escapeHtml(item.title || '-')}</td>
-          <td>${item.is_valuable === null || item.is_valuable === undefined ? '未入库' : item.is_valuable ? '有价值' : '无价值'}</td>
+          <td>${escapeHtml(item.post_id || '-')}</td>
+          <td class="url-status">${renderUrlStatus(item)}</td>
         </tr>`).join('')}</tbody>
       </table>`;
     }
