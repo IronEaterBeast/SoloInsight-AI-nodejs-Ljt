@@ -350,6 +350,18 @@
       min-height: 1.6em;
     }
 
+    .clean-preview {
+      max-height: 360px;
+      overflow: auto;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 253, 246, 0.9);
+      color: var(--ink);
+      white-space: pre-wrap;
+      line-height: 1.7;
+    }
+
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -548,6 +560,12 @@
             <button type="submit">新增规则</button>
           </form>
           <div id="cleanRuleList" style="margin-top: 14px;"></div>
+          <h3 style="margin-top: 18px;">规则测试</h3>
+          <form id="cleanRuleTestForm">
+            <input name="url" placeholder="输入要测试清洗效果的文章URL" required style="min-width: min(520px, 100%);">
+            <button type="submit" class="secondary" id="testCleanRulesBtn">测试清洗</button>
+          </form>
+          <div id="cleanTestResult" style="margin-top: 12px;"></div>
         </div>
       </div>
     </section>
@@ -1070,6 +1088,16 @@
       $('#cleanRuleList').innerHTML = ruleTable(rows, 'clean');
     }
 
+    function renderCleanTestResult(result) {
+      return `<div class="card">
+        <div class="meta">标题：${escapeHtml(result.title || '-')}</div>
+        <div class="meta">URL：<a href="${escapeHtml(result.url)}" target="_blank" rel="noreferrer">${escapeHtml(result.url)}</a></div>
+        <div class="meta">原始 HTML 长度：${escapeHtml(result.rawLength || 0)} | 清洗后长度：${escapeHtml(result.cleanedLength || 0)} | 最大字符数：${escapeHtml(result.maxChars || '-')}</div>
+        <h3>清洗结果</h3>
+        <div class="clean-preview">${escapeHtml(result.cleanedContent || '')}</div>
+      </div>`;
+    }
+
     async function toggleUrlRule(id, isActive) {
       await api(`/api/url-rules/${id}/toggle`, {
         method: 'POST',
@@ -1347,6 +1375,31 @@
       });
       event.currentTarget.reset();
       await loadCleanRules();
+    });
+
+    $('#cleanRuleTestForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!state.selectedSource) return;
+      const form = event.currentTarget;
+      const button = $('#testCleanRulesBtn');
+      const data = Object.fromEntries(new FormData(form));
+
+      button.disabled = true;
+      button.textContent = '测试中...';
+      $('#cleanTestResult').innerHTML = '<div class="empty">正在打开页面并清洗正文...</div>';
+
+      try {
+        const result = await api(`/api/sources/${state.selectedSource.id}/clean-rules/test`, {
+          method: 'POST',
+          body: JSON.stringify(data),
+        });
+        $('#cleanTestResult').innerHTML = renderCleanTestResult(result);
+      } catch (err) {
+        $('#cleanTestResult').innerHTML = `<div class="empty">测试失败：${escapeHtml(err.message)}</div>`;
+      } finally {
+        button.disabled = false;
+        button.textContent = '测试清洗';
+      }
     });
 
     $('#hardRejectRuleForm').addEventListener('submit', async (event) => {

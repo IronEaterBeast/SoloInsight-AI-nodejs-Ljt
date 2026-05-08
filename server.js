@@ -550,6 +550,41 @@ app.delete('/api/clean-rules/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/sources/:sid/clean-rules/test', asyncHandler(async (req, res) => {
+  const source = db.getSourceById(req.params.sid);
+  if (!source) {
+    return res.status(404).json({ error: 'source_not_found' });
+  }
+
+  let url;
+  try {
+    url = normalizeHttpUrl(req.body.url);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  let session = null;
+  try {
+    session = await launchBrowserSession();
+    const post = await withTimeout(crawlPostPage(session.page, url), 30000, '打开测试页面超时');
+    const cleanedContent = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
+
+    res.json({
+      ok: true,
+      url,
+      title: post.title || '',
+      rawLength: String(post.rawContent || '').length,
+      cleanedLength: cleanedContent.length,
+      maxChars: config.MAX_CONTENT_CHARS,
+      cleanedContent,
+    });
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
 app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
   setupSse(res);
 
