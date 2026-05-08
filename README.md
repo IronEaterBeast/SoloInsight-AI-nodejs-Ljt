@@ -223,6 +223,8 @@ id DESC
 
 每个采集源都可以在 Web 的“采集源管理”里单独设置复查小时数，默认 24 小时。`seen_urls.status = 'observing'` 表示 URL 已进入观察池、等待到期分析；`seen_urls.status = 'processed'` 表示已经分析或确认处理。到期时间不单独存储，而是用 `seen_urls.discovered_at + 当前采集源复查小时数` 实时计算，所以修改复查小时数会立即影响观察池里的 URL。
 
+分析到期帖子时，只会从已经到期的 URL 中取数，并优先分析 `discovered_at` 最新的帖子，避免先处理过老内容。
+
 内容清洗规则类型：
 
 | 类型 | 作用 |

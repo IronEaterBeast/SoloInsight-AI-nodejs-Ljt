@@ -684,7 +684,7 @@ function getDueObservedUrls(sourceId, limit, observationDelayHours = 24) {
       AND status = 'observing'
       AND datetime(discovered_at, '+' || @delayHours || ' hours') <= datetime('now')
       AND url NOT IN (SELECT url FROM posts)
-    ORDER BY due_at ASC, discovered_at ASC, url ASC
+    ORDER BY discovered_at DESC, url ASC
     LIMIT @limit
   `).all({
     sourceId,
