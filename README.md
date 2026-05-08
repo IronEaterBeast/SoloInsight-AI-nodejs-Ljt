@@ -22,7 +22,7 @@
 
 1. 在 Web 界面添加采集源，可选择 `source_type`，默认 `auto`。
 2. 手动触发单个采集源或全部采集源。
-3. Playwright 从真实 Chrome 中采集入口列表页，并按采集源的文章页上限处理文章页。
+3. Playwright 从真实 Chrome 中采集入口列表页，并按采集源的发现帖子上限加入观察池；到期后再按分析帖子上限处理文章页。
 4. URL 规则过滤链接，cheerio 清洗正文。
 5. AI 根据用户画像提炼最多 3 个创业机会。
 6. 程序根据 Web 界面配置的硬过滤关键词执行过滤；未配置关键词时不做关键词硬拒绝。
@@ -71,13 +71,15 @@ http://localhost:3000
 | 名称 | 自己能识别的采集源名称 |
 | URL | 入口列表页 URL |
 | source_type | 默认 `auto`，也可以手动选 `forum` / `job` / `product` 等 |
-| 文章页上限 | 本次最多处理多少个文章页；设置为 `1` 时，只分析 1 篇文章 |
+| 发现帖子上限 | 发现阶段每次最多把多少个帖子 URL 加入观察池 |
+| 分析帖子上限 | 分析阶段每次最多从观察池取出多少个到期帖子进行实际采集和 AI 分析 |
+| 复查小时数 | 帖子进入观察池后等待多久再进入分析阶段，默认 `24` |
 
 8. 给采集源配置 URL 过滤规则。
 
 建议至少添加 include 规则，避免把登录页、分类页、用户页、广告页都当文章采集。
 
-9. 点击“立即采集”或“采集全部”。
+9. 点击“发现帖子”把 URL 加入观察池；达到复查时间后，点击“分析到期帖子”进行正文采集、清洗和 AI 分析。
 
 采集过程中可以切换到其他 tab；只要不刷新或关闭页面，采集任务会继续执行，回到“采集管理”后能看到日志继续更新。
 
@@ -131,7 +133,9 @@ npm start
 | 名称 | 假网站 |
 | URL | `http://localhost:3100` |
 | source_type | `auto` 或 `unknown` |
-| 文章页上限 | `1` / `2` / `3` 均可测试 |
+| 发现帖子上限 | `1` |
+| 分析帖子上限 | `1` / `2` / `3` 均可测试 |
+| 复查小时数 | 测试时可设为 `0`，正式使用建议设为 `24` |
 
 6. 建议添加 URL include 规则：
 
@@ -203,7 +207,7 @@ id DESC
 
 - 添加 / 恢复采集源
 - 启用 / 禁用采集源
-- 设置文章页上限
+- 设置发现帖子上限、分析帖子上限和复查小时数
 - 查看采集 URL
 - 清空某个采集源已采集的数据
 - 软删除采集源
@@ -212,7 +216,12 @@ id DESC
 - 输入 URL 测试当前内容清洗规则，查看清洗后的正文结果
 - 配置硬过滤关键词
 
-`seen_urls` 只在帖子已入库或确认已处理后写入；如果页面抓取或 AI 分析失败，下次采集仍会重试。
+采集分两步执行：
+
+1. 发现帖子：从种子页提取帖子 URL，经过 URL 规则过滤后，按“发现帖子上限”加入观察池。
+2. 分析到期帖子：按“分析帖子上限”从观察池取出达到复查时间的帖子，再执行打开文章页、内容清洗、发送给 AI、机会入库等原有流程。
+
+每个采集源都可以在 Web 的“采集源管理”里单独设置复查小时数，默认 24 小时。`seen_urls.status = 'observing'` 表示 URL 已进入观察池、等待到期分析；`seen_urls.status = 'processed'` 表示已经分析或确认处理。到期时间不单独存储，而是用 `seen_urls.discovered_at + 当前采集源复查小时数` 实时计算，所以修改复查小时数会立即影响观察池里的 URL。
 
 内容清洗规则类型：
 
@@ -330,10 +339,10 @@ speed * 0.13 +
 
 | 表名 | 说明 |
 | --- | --- |
-| `sources` | 采集源配置，包含 `source_type` |
+| `sources` | 采集源配置，包含 `source_type` 和复查小时数 |
 | `url_rules` | URL 过滤规则 |
 | `content_clean_rules` | 内容清洗规则 |
-| `seen_urls` | 已见 URL 记录，用于去重 |
+| `seen_urls` | 已见 URL 记录，用于去重；通过 `status` 区分观察中和已处理 |
 | `posts` | 采集并入库的帖子 |
 | `opportunities` | 创业机会情报表 |
 | `post_opportunities` | 帖子和机会的关联表，用于追溯每个机会来自哪些帖子 |
@@ -376,10 +385,11 @@ speed * 0.13 +
 | --- | --- | --- |
 | GET | `/` | Web 界面 |
 | GET | `/api/sources` | 获取所有采集源 |
-| POST | `/api/sources` | 新增采集源，支持 `sourceType` |
+| POST | `/api/sources` | 新增采集源，支持 `sourceType`、`discoverPageLimit`、`analyzeLimit` 和 `observationDelayHours` |
 | DELETE | `/api/sources/:id` | 软删除采集源，隐藏配置但保留全部数据 |
 | POST | `/api/sources/:id/toggle` | 启用/禁用采集源 |
-| POST | `/api/sources/:id/max-pages` | 更新采集源文章页采集上限 |
+| POST | `/api/sources/:id/max-pages` | 更新采集源分析帖子上限（兼容旧接口） |
+| POST | `/api/sources/:id/crawl-settings` | 更新采集源发现帖子上限、分析帖子上限和复查小时数 |
 | DELETE | `/api/sources/:id/collected-data` | 清空某个采集源已采集的数据 |
 | DELETE | `/api/database/reset` | 重置数据库，需传 `confirm: true` 和 `phrase: "RESET DATABASE"` |
 | GET | `/api/sources/:id/collected-urls` | 分页查看某个采集源采集到的 URL |
@@ -396,8 +406,12 @@ speed * 0.13 +
 | POST | `/api/hard-reject-rules` | 新增硬过滤关键词 |
 | POST | `/api/hard-reject-rules/:id/toggle` | 启用/禁用硬过滤关键词 |
 | DELETE | `/api/hard-reject-rules/:id` | 删除硬过滤关键词 |
-| POST | `/api/crawl/source/:sourceId` | 采集指定源，SSE 实时日志 |
-| POST | `/api/crawl/all` | 采集所有源，SSE 实时日志 |
+| POST | `/api/crawl/source/:sourceId` | 对指定源连续执行发现帖子和分析到期帖子，SSE 实时日志 |
+| POST | `/api/crawl/source/:sourceId/discover` | 对指定源执行发现帖子，写入观察池 |
+| POST | `/api/crawl/source/:sourceId/analyze` | 对指定源执行分析到期帖子 |
+| POST | `/api/crawl/all` | 对所有启用源连续执行发现帖子和分析到期帖子，SSE 实时日志 |
+| POST | `/api/crawl/all/discover` | 对所有启用源执行发现帖子 |
+| POST | `/api/crawl/all/analyze` | 对所有启用源执行分析到期帖子 |
 | GET | `/api/opportunities` | 分页获取机会情报，支持筛选 |
 | GET | `/api/opportunities/:id/posts` | 分页获取某个机会关联的来源帖子 |
 | POST | `/api/opportunities/:id/label` | 更新机会标签；标记为 `rejected` 时可传 `reason` |

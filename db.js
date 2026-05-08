@@ -13,6 +13,10 @@ function nowUtc() {
   return new Date().toISOString();
 }
 
+function sqliteDateTime(date) {
+  return date.toISOString().replace('T', ' ').slice(0, 19);
+}
+
 function initDb() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS sources (
@@ -22,6 +26,8 @@ function initDb() {
       is_active INTEGER DEFAULT 1,
       hit_rate REAL DEFAULT 0.0,
       max_pages INTEGER DEFAULT 3,
+      discover_page_limit INTEGER DEFAULT 1,
+      observation_delay_hours REAL DEFAULT 24,
       source_type TEXT DEFAULT 'auto',
       last_crawled_at TEXT,
       deleted_at TEXT,
@@ -54,7 +60,11 @@ function initDb() {
     CREATE TABLE IF NOT EXISTS seen_urls (
       url TEXT PRIMARY KEY,
       source_id INTEGER,
-      seen_at TEXT DEFAULT (datetime('now'))
+      seen_at TEXT DEFAULT (datetime('now')),
+      status TEXT DEFAULT 'processed',
+      discovered_at TEXT DEFAULT (datetime('now')),
+      last_error TEXT,
+      processed_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS posts (
@@ -134,6 +144,12 @@ function initDb() {
   if (!sourceColumns.includes('max_pages')) {
     db.exec('ALTER TABLE sources ADD COLUMN max_pages INTEGER DEFAULT 3');
   }
+  if (!sourceColumns.includes('discover_page_limit')) {
+    db.exec('ALTER TABLE sources ADD COLUMN discover_page_limit INTEGER DEFAULT 1');
+  }
+  if (!sourceColumns.includes('observation_delay_hours')) {
+    db.exec('ALTER TABLE sources ADD COLUMN observation_delay_hours REAL DEFAULT 24');
+  }
   if (!sourceColumns.includes('source_type')) {
     db.exec("ALTER TABLE sources ADD COLUMN source_type TEXT DEFAULT 'auto'");
   }
@@ -145,6 +161,127 @@ function initDb() {
   }
   if (!sourceColumns.includes('created_at')) {
     db.exec('ALTER TABLE sources ADD COLUMN created_at TEXT');
+  }
+
+  const seenUrlColumns = db.prepare('PRAGMA table_info(seen_urls)').all().map((column) => column.name);
+  const seenUrlMigrations = [
+    ['status', "TEXT DEFAULT 'processed'"],
+    ['discovered_at', 'TEXT'],
+    ['last_error', 'TEXT'],
+    ['processed_at', 'TEXT'],
+  ];
+
+  for (const [column, definition] of seenUrlMigrations) {
+    if (!seenUrlColumns.includes(column)) {
+      db.exec(`ALTER TABLE seen_urls ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  db.exec(`
+    UPDATE seen_urls
+    SET
+      status = COALESCE(NULLIF(status, ''), 'processed'),
+      discovered_at = COALESCE(discovered_at, seen_at, datetime('now')),
+      processed_at = CASE
+        WHEN COALESCE(NULLIF(status, ''), 'processed') = 'processed'
+        THEN COALESCE(processed_at, seen_at, datetime('now'))
+        ELSE processed_at
+      END
+  `);
+
+  const hasObservedUrls = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'observed_urls'")
+    .get();
+
+  if (hasObservedUrls) {
+    const observedRows = db.prepare('SELECT * FROM observed_urls').all();
+    const insertSeenUrl = db.prepare(`
+      INSERT OR IGNORE INTO seen_urls
+        (url, source_id, seen_at, status, discovered_at, last_error, processed_at)
+      VALUES
+        (@url, @source_id, @seen_at, @status, @discovered_at, @last_error, @processed_at)
+    `);
+    const updateSeenUrl = db.prepare(`
+      UPDATE seen_urls
+      SET
+        source_id = COALESCE(source_id, @source_id),
+        status = CASE
+          WHEN status = 'processed' THEN status
+          ELSE @status
+        END,
+        discovered_at = COALESCE(discovered_at, @discovered_at),
+        last_error = COALESCE(last_error, @last_error),
+        processed_at = COALESCE(processed_at, @processed_at)
+      WHERE url = @url
+    `);
+
+    const migrateObservedUrls = db.transaction((rows) => {
+      for (const row of rows) {
+        const migrated = {
+          url: row.url,
+          source_id: row.source_id,
+          seen_at: row.discovered_at || sqliteDateTime(new Date()),
+          status: row.status === 'done' ? 'processed' : 'observing',
+          discovered_at: row.discovered_at || sqliteDateTime(new Date()),
+          last_error: row.last_error,
+          processed_at: row.processed_at,
+        };
+        insertSeenUrl.run(migrated);
+        updateSeenUrl.run(migrated);
+      }
+    });
+
+    migrateObservedUrls(observedRows);
+
+    db.exec('DROP TABLE observed_urls');
+  }
+
+  const migratedSeenUrlColumns = db.prepare('PRAGMA table_info(seen_urls)').all().map((column) => column.name);
+  if (migratedSeenUrlColumns.includes('review_after')) {
+    const rows = db.prepare('SELECT * FROM seen_urls').all();
+
+    db.pragma('foreign_keys = OFF');
+    db.exec(`
+      DROP TABLE IF EXISTS seen_urls_new;
+
+      CREATE TABLE seen_urls_new (
+        url TEXT PRIMARY KEY,
+        source_id INTEGER,
+        seen_at TEXT DEFAULT (datetime('now')),
+        status TEXT DEFAULT 'processed',
+        discovered_at TEXT DEFAULT (datetime('now')),
+        last_error TEXT,
+        processed_at TEXT
+      );
+    `);
+
+    const insertSeenUrl = db.prepare(`
+      INSERT OR IGNORE INTO seen_urls_new
+        (url, source_id, seen_at, status, discovered_at, last_error, processed_at)
+      VALUES
+        (@url, @source_id, @seen_at, @status, @discovered_at, @last_error, @processed_at)
+    `);
+    const migrateSeenUrls = db.transaction((items) => {
+      for (const row of items) {
+        insertSeenUrl.run({
+          url: row.url,
+          source_id: row.source_id,
+          seen_at: row.seen_at || row.discovered_at || sqliteDateTime(new Date()),
+          status: row.status || 'processed',
+          discovered_at: row.discovered_at || row.seen_at || sqliteDateTime(new Date()),
+          last_error: row.last_error,
+          processed_at: row.processed_at,
+        });
+      }
+    });
+
+    migrateSeenUrls(rows);
+
+    db.exec(`
+      DROP TABLE seen_urls;
+      ALTER TABLE seen_urls_new RENAME TO seen_urls;
+    `);
+    db.pragma('foreign_keys = ON');
   }
 
   const postColumns = db.prepare('PRAGMA table_info(posts)').all().map((column) => column.name);
@@ -295,13 +432,13 @@ function initDb() {
 
 }
 
-function addSource(name, url, maxPages = 3, sourceType = 'auto') {
+function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1) {
   const existing = db.prepare('SELECT * FROM sources WHERE url = ?').get(url);
   if (existing) {
     if (existing.deleted_at) {
       db
-        .prepare('UPDATE sources SET name = ?, max_pages = ?, source_type = ?, is_active = 1, deleted_at = NULL WHERE id = ?')
-        .run(name, maxPages, sourceType, existing.id);
+        .prepare('UPDATE sources SET name = ?, max_pages = ?, source_type = ?, observation_delay_hours = ?, discover_page_limit = ?, is_active = 1, deleted_at = NULL WHERE id = ?')
+        .run(name, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit, existing.id);
       return {
         ...db.prepare('SELECT * FROM sources WHERE id = ?').get(existing.id),
         restored: true,
@@ -314,8 +451,8 @@ function addSource(name, url, maxPages = 3, sourceType = 'auto') {
     };
   }
 
-  const stmt = db.prepare('INSERT INTO sources (name, url, max_pages, source_type) VALUES (?, ?, ?, ?)');
-  const info = stmt.run(name, url, maxPages, sourceType);
+  const stmt = db.prepare('INSERT INTO sources (name, url, max_pages, source_type, observation_delay_hours, discover_page_limit) VALUES (?, ?, ?, ?, ?, ?)');
+  const info = stmt.run(name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
   return {
     ...db.prepare('SELECT * FROM sources WHERE id = ?').get(info.lastInsertRowid),
     restored: false,
@@ -327,6 +464,12 @@ function getSources() {
     SELECT
       s.*,
       COUNT(DISTINCT su.url) AS seen_url_count,
+      COUNT(DISTINCT CASE WHEN su.status = 'observing' THEN su.url END) AS observed_url_count,
+      COUNT(DISTINCT CASE
+        WHEN su.status = 'observing'
+          AND datetime(su.discovered_at, '+' || COALESCE(s.observation_delay_hours, 24) || ' hours') <= datetime('now')
+        THEN su.url
+      END) AS due_observed_url_count,
       COUNT(DISTINCT p.id) AS post_count,
       COUNT(DISTINCT CASE WHEN p.is_valuable = 1 THEN p.id END) AS valuable_post_count
     FROM sources s
@@ -350,6 +493,12 @@ function updateSourceMaxPages(id, maxPages) {
   return db.prepare('UPDATE sources SET max_pages = ? WHERE id = ?').run(maxPages, id);
 }
 
+function updateSourceCrawlSettings(id, analyzeLimit, observationDelayHours, discoverPageLimit) {
+  return db
+    .prepare('UPDATE sources SET max_pages = ?, observation_delay_hours = ?, discover_page_limit = ? WHERE id = ?')
+    .run(analyzeLimit, observationDelayHours, discoverPageLimit, id);
+}
+
 function updateSourceStats(id, hitRate) {
   return db
     .prepare('UPDATE sources SET hit_rate = ?, last_crawled_at = ? WHERE id = ?')
@@ -365,6 +514,9 @@ function clearSourceCollectedData(sourceId) {
       )
     `).run(id);
 
+    const deletedObservedUrls = db
+      .prepare("SELECT COUNT(*) AS count FROM seen_urls WHERE source_id = ? AND status = 'observing'")
+      .get(id).count;
     const deletedPosts = db.prepare('DELETE FROM posts WHERE source_id = ?').run(id).changes;
     const deletedSeenUrls = db.prepare('DELETE FROM seen_urls WHERE source_id = ?').run(id).changes;
 
@@ -373,6 +525,7 @@ function clearSourceCollectedData(sourceId) {
     return {
       deletedPosts,
       deletedSeenUrls,
+      deletedObservedUrls,
     };
   });
 
@@ -481,10 +634,95 @@ function urlSeen(url) {
   return Boolean(row);
 }
 
+function urlObserved(url) {
+  const row = db.prepare("SELECT 1 FROM seen_urls WHERE url = ? AND status = 'observing'").get(url);
+  return Boolean(row);
+}
+
+function addObservedUrls(sourceId, urls) {
+  if (!Array.isArray(urls) || urls.length === 0) {
+    return {
+      added: 0,
+      existing: 0,
+    };
+  }
+
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO seen_urls
+      (url, source_id, seen_at, status, discovered_at)
+    VALUES
+      (?, ?, datetime('now'), 'observing', datetime('now'))
+  `);
+
+  const insertMany = db.transaction((items) => {
+    let added = 0;
+    for (const url of items) {
+      added += insert.run(url, sourceId).changes;
+    }
+    return added;
+  });
+
+  const added = insertMany(urls);
+  return {
+    added,
+    existing: urls.length - added,
+  };
+}
+
+function getDueObservedUrls(sourceId, limit, observationDelayHours = 24) {
+  const safeLimit = Math.max(0, Number(limit) || 0);
+  if (safeLimit === 0) return [];
+  const safeDelayHours = Math.max(0, Number(observationDelayHours) || 0);
+
+  return db.prepare(`
+    SELECT
+      url,
+      discovered_at,
+      datetime(discovered_at, '+' || @delayHours || ' hours') AS due_at
+    FROM seen_urls
+    WHERE source_id = @sourceId
+      AND status = 'observing'
+      AND datetime(discovered_at, '+' || @delayHours || ' hours') <= datetime('now')
+      AND url NOT IN (SELECT url FROM posts)
+    ORDER BY due_at ASC, discovered_at ASC, url ASC
+    LIMIT @limit
+  `).all({
+    sourceId,
+    delayHours: safeDelayHours,
+    limit: safeLimit,
+  });
+}
+
+function markObservedUrlDone(url) {
+  return db.prepare(`
+    UPDATE seen_urls
+    SET status = 'processed', processed_at = ?, last_error = NULL
+    WHERE url = ?
+  `).run(nowUtc(), url);
+}
+
+function markObservedUrlRetry(url, error) {
+  return db.prepare(`
+    UPDATE seen_urls
+    SET last_error = ?
+    WHERE url = ? AND status = 'observing'
+  `).run(String(error || '').slice(0, 500), url);
+}
+
 function markUrlsSeen(urls, sourceId) {
   if (!Array.isArray(urls) || urls.length === 0) return;
 
-  const stmt = db.prepare('INSERT OR IGNORE INTO seen_urls (url, source_id) VALUES (?, ?)');
+  const stmt = db.prepare(`
+    INSERT INTO seen_urls
+      (url, source_id, seen_at, status, discovered_at, processed_at)
+    VALUES
+      (?, ?, datetime('now'), 'processed', datetime('now'), datetime('now'))
+    ON CONFLICT(url) DO UPDATE SET
+      source_id = COALESCE(seen_urls.source_id, excluded.source_id),
+      status = 'processed',
+      processed_at = COALESCE(seen_urls.processed_at, excluded.processed_at),
+      last_error = NULL
+  `);
   const insertMany = db.transaction((items) => {
     for (const url of items) {
       stmt.run(url, sourceId);
@@ -917,12 +1155,18 @@ module.exports = {
   getSourceById,
   toggleSource,
   updateSourceMaxPages,
+  updateSourceCrawlSettings,
   updateSourceStats,
   clearSourceCollectedData,
   deleteSource,
   resetDatabase,
   getSourceCollectedUrls,
   urlSeen,
+  urlObserved,
+  addObservedUrls,
+  getDueObservedUrls,
+  markObservedUrlDone,
+  markObservedUrlRetry,
   markUrlsSeen,
   postExists,
   addPost,

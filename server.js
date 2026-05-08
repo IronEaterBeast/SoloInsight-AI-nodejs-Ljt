@@ -110,6 +110,33 @@ function normalizeMaxPages(value, fallback = 3) {
   return maxPages;
 }
 
+function normalizeDiscoverPageLimit(value, fallback = 1) {
+  const number = value === undefined || value === null || value === '' ? fallback : Number(value);
+  if (!Number.isFinite(number)) {
+    throw new Error('discoverPageLimit must be a non-negative integer');
+  }
+
+  const pageLimit = Math.floor(number);
+  if (pageLimit < 0) {
+    throw new Error('discoverPageLimit must be a non-negative integer');
+  }
+
+  return pageLimit;
+}
+
+function normalizeObservationDelayHours(value, fallback = 24) {
+  const number = value === undefined || value === null || value === '' ? fallback : Number(value);
+  if (!Number.isFinite(number)) {
+    throw new Error('observationDelayHours must be a non-negative number');
+  }
+
+  if (number < 0) {
+    throw new Error('observationDelayHours must be a non-negative number');
+  }
+
+  return number;
+}
+
 function normalizeSourceType(value) {
   const sourceType = String(value || 'auto').trim().toLowerCase();
   if (!SOURCE_TYPES.has(sourceType)) {
@@ -238,19 +265,82 @@ function getActiveSources() {
   return db.getSources().filter((source) => source.is_active !== 0);
 }
 
-async function processSource(source, page, res) {
-  const sourceType = resolveSourceType(source);
-  const hardRejectRules = db.getActiveHardRejectRules();
+async function discoverSourcePosts(source, page, res) {
   const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
+  const observationDelayHours = normalizeObservationDelayHours(source.observation_delay_hours, 24);
+  const discoverLimit = normalizeDiscoverPageLimit(source.discover_page_limit, 1);
   const listPageLimit = 1;
   const stats = {
     sourceId: source.id,
-    sourceType,
+    mode: 'discover',
     articleLimit,
+    analyzeLimit: articleLimit,
+    discoverLimit,
+    discoverPageLimit: discoverLimit,
     maxPages: articleLimit,
     crawledPages: 0,
     links: 0,
     filtered: 0,
+    candidateUrls: 0,
+    discovered: 0,
+    observedAdded: 0,
+    observedExisting: 0,
+    dueUrls: 0,
+    newUrls: 0,
+    queuedUrls: 0,
+    processed: 0,
+    valuable: 0,
+    merged: 0,
+    created: 0,
+    opportunities: 0,
+    hardRejected: 0,
+    skipped: 0,
+  };
+
+  if (discoverLimit === 0) {
+    sendLog(res, `采集源"${source.name}"发现帖子上限为0，跳过发现帖子`);
+    db.updateSourceStats(source.id, 0);
+    return stats;
+  }
+
+  sendLog(res, `第一步：发现帖子，从种子页提取帖子URL并加入观察池（复查时间：${observationDelayHours}小时后）`);
+  const listResult = await crawlListPages(page, source.url, listPageLimit, res);
+  const urls = listResult.urls;
+  stats.crawledPages = listResult.crawledPages;
+  const listUrls = Array.isArray(urls) ? urls : [];
+  stats.links = listUrls.length;
+  sendLog(res, `已采集入口列表页${stats.crawledPages}个，获取到${stats.links}个链接`);
+
+  const filteredUrls = filterUrls(listUrls, source.id);
+  stats.filtered = filteredUrls.length;
+  sendLog(res, `规则过滤后${stats.filtered}个`);
+
+  const existingObservedCount = filteredUrls.filter((url) => db.urlObserved(url)).length;
+  const candidateUrls = filteredUrls.filter((url) => !db.urlSeen(url) && !db.postExists(url));
+  const discoveredUrls = candidateUrls.slice(0, discoverLimit);
+  const observedResult = db.addObservedUrls(source.id, discoveredUrls);
+  stats.candidateUrls = candidateUrls.length;
+  stats.discovered = discoveredUrls.length;
+  stats.observedAdded = observedResult.added;
+  stats.observedExisting = existingObservedCount + observedResult.existing;
+  sendLog(res, `发现可新增观察帖子${stats.candidateUrls}个，本次按发现帖子上限取${stats.discovered}个，新增观察${stats.observedAdded}个，已在观察池${stats.observedExisting}个`);
+
+  return stats;
+}
+
+async function analyzeDueSourcePosts(source, page, res) {
+  const sourceType = resolveSourceType(source);
+  const hardRejectRules = db.getActiveHardRejectRules();
+  const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
+  const observationDelayHours = normalizeObservationDelayHours(source.observation_delay_hours, 24);
+  const stats = {
+    sourceId: source.id,
+    mode: 'analyze',
+    sourceType,
+    articleLimit,
+    analyzeLimit: articleLimit,
+    maxPages: articleLimit,
+    dueUrls: 0,
     newUrls: 0,
     queuedUrls: 0,
     processed: 0,
@@ -263,27 +353,18 @@ async function processSource(source, page, res) {
   };
 
   if (articleLimit === 0) {
-    sendLog(res, `采集源"${source.name}"文章页上限为0，跳过`);
+    sendLog(res, `采集源"${source.name}"分析帖子上限为0，跳过分析到期帖子`);
     db.updateSourceStats(source.id, 0);
     return stats;
   }
 
-  const listResult = await crawlListPages(page, source.url, listPageLimit, res);
-  const urls = listResult.urls;
-  stats.crawledPages = listResult.crawledPages;
-  const listUrls = Array.isArray(urls) ? urls : [];
-  stats.links = listUrls.length;
-  sendLog(res, `已采集入口列表页${stats.crawledPages}个，获取到${stats.links}个链接`);
-
-  const filteredUrls = filterUrls(listUrls, source.id);
-  stats.filtered = filteredUrls.length;
-  sendLog(res, `规则过滤后${stats.filtered}个`);
-
-  const discoveredNewUrls = filteredUrls.filter((url) => !db.urlSeen(url));
-  const newUrls = discoveredNewUrls.slice(0, articleLimit);
-  stats.newUrls = discoveredNewUrls.length;
+  sendLog(res, `第二步：分析到期帖子，从观察池取出已达到复查时间的帖子`);
+  const dueItems = db.getDueObservedUrls(source.id, articleLimit, observationDelayHours);
+  const newUrls = dueItems.map((item) => item.url);
+  stats.dueUrls = newUrls.length;
+  stats.newUrls = newUrls.length;
   stats.queuedUrls = newUrls.length;
-  sendLog(res, `新链接${stats.newUrls}个，本次按文章页上限处理${stats.queuedUrls}个`);
+  sendLog(res, `到期帖子${stats.dueUrls}个，本次按分析帖子上限处理${stats.queuedUrls}个`);
 
   const rejectedSummary = db.getRejectedSummary();
 
@@ -293,6 +374,7 @@ async function processSource(source, page, res) {
 
     if (db.postExists(url)) {
       db.markUrlsSeen([url], source.id);
+      db.markObservedUrlDone(url);
       stats.skipped += 1;
       sendLog(res, '已入库，跳过');
       continue;
@@ -304,12 +386,14 @@ async function processSource(source, page, res) {
       post = await withTimeout(crawlPostPage(page, url), 30000, '打开文章页超时');
     } catch (err) {
       stats.skipped += 1;
+      db.markObservedUrlRetry(url, err.message);
       sendLog(res, `文章页采集失败：${err.message}`);
       continue;
     }
 
     if (!post.rawContent) {
       stats.skipped += 1;
+      db.markObservedUrlRetry(url, '内容为空');
       sendLog(res, '内容为空，跳过');
       continue;
     }
@@ -319,6 +403,7 @@ async function processSource(source, page, res) {
     const content = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
     if (!content) {
       stats.skipped += 1;
+      db.markObservedUrlRetry(url, '清洗后内容为空');
       sendLog(res, '清洗后内容为空，跳过');
       continue;
     }
@@ -338,12 +423,14 @@ async function processSource(source, page, res) {
       );
     } catch (err) {
       stats.skipped += 1;
+      db.markObservedUrlRetry(url, err.message);
       sendLog(res, `AI分析失败：${err.message}`);
       continue;
     }
 
     if (!analysis) {
       stats.skipped += 1;
+      db.markObservedUrlRetry(url, 'AI分析失败');
       sendLog(res, 'AI分析失败');
       continue;
     }
@@ -352,6 +439,7 @@ async function processSource(source, page, res) {
 
     if (!analysis.is_valuable) {
       db.markUrlsSeen([url], source.id);
+      db.markObservedUrlDone(url);
       stats.processed += 1;
       sendLog(res, '无价值跳过');
       continue;
@@ -376,6 +464,7 @@ async function processSource(source, page, res) {
 
     if (opportunities.length === 0) {
       db.markUrlsSeen([url], source.id);
+      db.markObservedUrlDone(url);
       stats.processed += 1;
       sendLog(res, 'AI返回机会均被硬过滤，跳过入库');
       continue;
@@ -393,6 +482,7 @@ async function processSource(source, page, res) {
     }
 
     db.markUrlsSeen([url], source.id);
+    db.markObservedUrlDone(url);
     stats.processed += 1;
     stats.valuable += 1;
   }
@@ -401,6 +491,18 @@ async function processSource(source, page, res) {
   db.updateSourceStats(source.id, hitRate);
 
   return stats;
+}
+
+async function processSource(source, page, res) {
+  const discoverStats = await discoverSourcePosts(source, page, res);
+  const analyzeStats = await analyzeDueSourcePosts(source, page, res);
+
+  return {
+    sourceId: source.id,
+    mode: 'combined',
+    discover: discoverStats,
+    analyze: analyzeStats,
+  };
 }
 
 app.get('/', (req, res) => {
@@ -415,10 +517,12 @@ app.post('/api/sources', (req, res) => {
   try {
     const name = requireString(req.body.name, 'name', 120);
     const url = normalizeHttpUrl(req.body.url);
-    const maxPages = normalizeMaxPages(req.body.maxPages, 3);
+    const analyzeLimit = normalizeMaxPages(req.body.analyzeLimit ?? req.body.maxPages, 3);
+    const discoverPageLimit = normalizeDiscoverPageLimit(req.body.discoverPageLimit, 1);
     const sourceType = normalizeSourceType(req.body.sourceType || req.body.source_type || 'auto');
+    const observationDelayHours = normalizeObservationDelayHours(req.body.observationDelayHours, 24);
     const existing = db.getSources().find((source) => source.url === url);
-    const source = db.addSource(name, url, maxPages, sourceType);
+    const source = db.addSource(name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
     res.json({
       ok: true,
       source,
@@ -444,6 +548,22 @@ app.post('/api/sources/:id/max-pages', (req, res) => {
   }
 
   db.updateSourceMaxPages(req.params.id, maxPages);
+  res.json({ ok: true });
+});
+
+app.post('/api/sources/:id/crawl-settings', (req, res) => {
+  let analyzeLimit;
+  let observationDelayHours;
+  let discoverPageLimit;
+  try {
+    analyzeLimit = normalizeMaxPages(req.body.analyzeLimit ?? req.body.maxPages, 3);
+    observationDelayHours = normalizeObservationDelayHours(req.body.observationDelayHours, 24);
+    discoverPageLimit = normalizeDiscoverPageLimit(req.body.discoverPageLimit, 1);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  db.updateSourceCrawlSettings(req.params.id, analyzeLimit, observationDelayHours, discoverPageLimit);
   res.json({ ok: true });
 });
 
@@ -637,6 +757,76 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
   }
 }));
 
+app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) => {
+  setupSse(res);
+
+  let session = null;
+  try {
+    const source = db.getSourceById(req.params.sourceId);
+    if (!source) {
+      sendSse(res, { type: 'done', stats: { error: 'source_not_found' } });
+      res.end();
+      return;
+    }
+
+    session = await launchBrowserSession();
+    sendLog(res, '已连接Chrome');
+
+    const stats = await discoverSourcePosts(source, session.page, res);
+    await closeBrowserSession(session);
+    session = null;
+
+    appendRuntimeLog(`发现帖子完成：${JSON.stringify(stats)}`);
+    sendSse(res, { type: 'done', stats });
+    res.end();
+  } catch (err) {
+    console.error('[发现帖子] 失败:', err);
+    sendLog(res, `发现帖子失败：${err.message}`);
+    appendRuntimeLog(`发现帖子完成：${JSON.stringify({ error: err.message })}`);
+    sendSse(res, { type: 'done', stats: { error: err.message } });
+    res.end();
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
+app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) => {
+  setupSse(res);
+
+  let session = null;
+  try {
+    const source = db.getSourceById(req.params.sourceId);
+    if (!source) {
+      sendSse(res, { type: 'done', stats: { error: 'source_not_found' } });
+      res.end();
+      return;
+    }
+
+    session = await launchBrowserSession();
+    sendLog(res, '已连接Chrome');
+
+    const stats = await analyzeDueSourcePosts(source, session.page, res);
+    await closeBrowserSession(session);
+    session = null;
+
+    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify(stats)}`);
+    sendSse(res, { type: 'done', stats });
+    res.end();
+  } catch (err) {
+    console.error('[分析到期帖子] 失败:', err);
+    sendLog(res, `分析到期帖子失败：${err.message}`);
+    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ error: err.message })}`);
+    sendSse(res, { type: 'done', stats: { error: err.message } });
+    res.end();
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
 app.post('/api/crawl/all', asyncHandler(async (req, res) => {
   setupSse(res);
 
@@ -664,6 +854,78 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
     console.error('[采集] 失败:', err);
     sendLog(res, `采集失败：${err.message}`);
     appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
+    res.end();
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
+app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
+  setupSse(res);
+
+  let session = null;
+  const allStats = [];
+
+  try {
+    session = await launchBrowserSession();
+    sendLog(res, '已连接Chrome');
+
+    const sources = getActiveSources();
+    for (const source of sources) {
+      sendLog(res, `开始发现帖子：${source.name}`);
+      const stats = await discoverSourcePosts(source, session.page, res);
+      allStats.push(stats);
+    }
+
+    await closeBrowserSession(session);
+    session = null;
+
+    appendRuntimeLog(`发现帖子完成：${JSON.stringify({ sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { sources: allStats } });
+    res.end();
+  } catch (err) {
+    console.error('[发现帖子] 失败:', err);
+    sendLog(res, `发现帖子失败：${err.message}`);
+    appendRuntimeLog(`发现帖子完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
+    res.end();
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
+app.post('/api/crawl/all/analyze', asyncHandler(async (req, res) => {
+  setupSse(res);
+
+  let session = null;
+  const allStats = [];
+
+  try {
+    session = await launchBrowserSession();
+    sendLog(res, '已连接Chrome');
+
+    const sources = getActiveSources();
+    for (const source of sources) {
+      sendLog(res, `开始分析到期帖子：${source.name}`);
+      const stats = await analyzeDueSourcePosts(source, session.page, res);
+      allStats.push(stats);
+    }
+
+    await closeBrowserSession(session);
+    session = null;
+
+    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { sources: allStats } });
+    res.end();
+  } catch (err) {
+    console.error('[分析到期帖子] 失败:', err);
+    sendLog(res, `分析到期帖子失败：${err.message}`);
+    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
     sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
     res.end();
   } finally {

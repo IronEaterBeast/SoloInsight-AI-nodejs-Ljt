@@ -537,7 +537,8 @@
     <section id="panel-manage" class="panel">
       <div class="section">
         <h2>采集触发</h2>
-        <button id="crawlAllBtn">采集全部</button>
+        <button id="discoverAllBtn">发现全部</button>
+        <button id="analyzeAllBtn" class="secondary">分析全部到期帖子</button>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
 
@@ -555,7 +556,9 @@
             <option value="trend">trend</option>
             <option value="unknown">unknown</option>
           </select>
-          <input name="maxPages" type="number" min="0" step="1" value="3" placeholder="文章页上限">
+          <span class="filter-field"><span class="meta">发现帖子上限</span><input name="discoverPageLimit" type="number" min="0" step="1" value="1" title="每次最多把多少个帖子 URL 加入观察池"></span>
+          <span class="filter-field"><span class="meta">分析帖子上限</span><input name="analyzeLimit" type="number" min="0" step="1" value="3" title="每次从观察池取出多少个到期帖子进行实际采集和 AI 分析"></span>
+          <span class="filter-field"><span class="meta">复查小时数</span><input name="observationDelayHours" type="number" min="0" step="0.5" value="24" title="发现帖子后等待多少小时再分析"></span>
           <button type="submit" id="sourceSubmitBtn">新增采集源</button>
         </form>
         <div id="sourceNotice" class="notice"></div>
@@ -630,7 +633,7 @@
     <section id="panel-settings" class="panel">
       <div class="section">
         <h2>数据库设置</h2>
-        <p class="meta">重置数据库会清空采集源、规则、已见 URL、帖子、机会情报、帖子机会关联、拒绝记录和硬过滤关键词；表结构会保留。</p>
+        <p class="meta">重置数据库会清空采集源、规则、观察池、已见 URL、帖子、机会情报、帖子机会关联、拒绝记录和硬过滤关键词；表结构会保留。</p>
         <button id="openResetDatabaseBtn" class="danger">重置数据库</button>
         <div id="settingsNotice" class="notice"></div>
       </div>
@@ -654,7 +657,7 @@
       <p id="clearDataMessage"></p>
       <label class="row">
         <input id="clearDataConfirm" type="checkbox">
-        <span class="meta">我确认要清空该采集源已采集的帖子、机会来源关联和已见 URL；采集源、规则配置和机会情报会保留。</span>
+        <span class="meta">我确认要清空该采集源的观察池、已采集帖子、机会来源关联和已见 URL；采集源、规则配置和机会情报会保留。</span>
       </label>
       <div class="actions" style="margin-top: 14px;">
         <button id="confirmClearDataBtn" class="danger" disabled>确认清空</button>
@@ -1031,22 +1034,26 @@
         ? state.sources.map((source) => `<div class="source-item ${state.selectedSource?.id === source.id ? 'selected' : ''}" onclick="selectSource(${source.id})">
             <strong>${escapeHtml(source.name)}</strong>
             <div><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></div>
-            <div class="meta">已采集URL：${escapeHtml(source.seen_url_count || 0)} | 入库帖子：${escapeHtml(source.post_count || 0)} | 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
-            <div class="meta">来源类型：${escapeHtml(source.source_type || 'auto')} | 文章页上限：${escapeHtml(source.max_pages ?? 3)}</div>
+            <div class="meta">观察池：${escapeHtml(source.observed_url_count || 0)} | 到期：${escapeHtml(source.due_observed_url_count || 0)} | 已见URL：${escapeHtml(source.seen_url_count || 0)}</div>
+            <div class="meta">入库帖子：${escapeHtml(source.post_count || 0)} | 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
+            <div class="meta">来源类型：${escapeHtml(source.source_type || 'auto')} | 发现帖子上限：${escapeHtml(source.discover_page_limit ?? 1)} | 分析帖子上限：${escapeHtml(source.max_pages ?? 3)} | 复查小时数：${escapeHtml(source.observation_delay_hours ?? 24)}</div>
             <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% | 最后采集：${escapeHtml(source.last_crawled_at || '-')}</div>
             <label class="row" onclick="event.stopPropagation()">
               <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)">
               <span>启用</span>
             </label>
             <div class="actions" onclick="event.stopPropagation()">
-              <button onclick="crawlSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>立即采集</button>
+              <button onclick="discoverSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>发现帖子</button>
+              <button class="secondary" onclick="analyzeSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>分析到期帖子</button>
               <button class="secondary" onclick="openSourceUrlsModal(${source.id})">查看采集URL</button>
               <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空数据</button>
               <button class="danger" onclick="deleteSource(${source.id})" ${state.crawling ? 'disabled' : ''}>删除采集源</button>
             </div>
             <div class="row" onclick="event.stopPropagation()">
-              <input id="maxPages-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.max_pages ?? 3)}" style="width: 120px;">
-              <button class="secondary" onclick="updateSourceMaxPages(${source.id})">保存上限</button>
+              <span class="filter-field"><span class="meta">发现帖</span><input id="discoverPageLimit-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.discover_page_limit ?? 1)}" title="每次最多把多少个帖子 URL 加入观察池" style="width: 90px;"></span>
+              <span class="filter-field"><span class="meta">分析帖</span><input id="maxPages-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.max_pages ?? 3)}" title="分析帖子上限" style="width: 90px;"></span>
+              <span class="filter-field"><span class="meta">复查小时</span><input id="observationDelayHours-${source.id}" type="number" min="0" step="0.5" value="${escapeHtml(source.observation_delay_hours ?? 24)}" title="发现帖子后等待多少小时再分析" style="width: 90px;"></span>
+              <button class="secondary" onclick="updateSourceCrawlSettings(${source.id})">保存采集设置</button>
             </div>
           </div>`).join('')
         : '<div class="empty">暂无采集源。</div>';
@@ -1069,14 +1076,18 @@
       await loadSources();
     }
 
-    async function updateSourceMaxPages(id) {
-      const input = $(`#maxPages-${id}`);
-      const maxPages = Math.max(0, Math.floor(Number(input?.value || 0)));
-      await api(`/api/sources/${id}/max-pages`, {
+    async function updateSourceCrawlSettings(id) {
+      const maxPagesInput = $(`#maxPages-${id}`);
+      const discoverPageLimitInput = $(`#discoverPageLimit-${id}`);
+      const delayInput = $(`#observationDelayHours-${id}`);
+      const maxPages = Math.max(0, Math.floor(Number(maxPagesInput?.value || 0)));
+      const discoverPageLimit = Math.max(0, Math.floor(Number(discoverPageLimitInput?.value || 0)));
+      const observationDelayHours = Math.max(0, Number(delayInput?.value || 0));
+      await api(`/api/sources/${id}/crawl-settings`, {
         method: 'POST',
-        body: JSON.stringify({ maxPages }),
+        body: JSON.stringify({ analyzeLimit: maxPages, discoverPageLimit, observationDelayHours }),
       });
-      showSourceNotice(`文章页上限已更新为 ${maxPages}`);
+      showSourceNotice(`采集设置已更新：发现帖子上限 ${discoverPageLimit}，分析帖子上限 ${maxPages}，复查 ${observationDelayHours} 小时`);
       await loadSources();
     }
 
@@ -1092,7 +1103,7 @@
       const source = state.sources.find((item) => item.id === id);
       if (!source || state.crawling) return;
       state.clearTargetSource = source;
-      $('#clearDataMessage').textContent = `将清空「${source.name}」已采集的帖子、机会来源关联和已见 URL。采集源、规则配置和机会情报会保留。`;
+      $('#clearDataMessage').textContent = `将清空「${source.name}」的观察池、已采集帖子、机会来源关联和已见 URL。采集源、规则配置和机会情报会保留。`;
       $('#clearDataConfirm').checked = false;
       $('#confirmClearDataBtn').disabled = true;
       $('#confirmClearDataBtn').textContent = '确认清空';
@@ -1118,7 +1129,7 @@
           body: JSON.stringify({ confirm: true }),
         });
         const detail = result.result || {};
-        appendLog(`已清空采集源 ${source.name}：帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条`);
+        appendLog(`已清空采集源 ${source.name}：观察URL ${detail.deletedObservedUrls || 0} 条，帖子 ${detail.deletedPosts || 0} 条，已见URL ${detail.deletedSeenUrls || 0} 条`);
         closeClearSourceDataModal();
         await loadSources();
       } catch (err) {
@@ -1323,8 +1334,12 @@
       }
     }
 
-    function crawlSource(id, button) {
-      postSse(`/api/crawl/source/${id}`, button);
+    function discoverSource(id, button) {
+      postSse(`/api/crawl/source/${id}/discover`, button);
+    }
+
+    function analyzeSource(id, button) {
+      postSse(`/api/crawl/source/${id}/analyze`, button);
     }
 
     async function loadStats() {
@@ -1345,10 +1360,12 @@
 
       $('#sourceStats').innerHTML = sources.length
         ? `<table>
-            <thead><tr><th>名称</th><th>URL</th><th>已采集URL</th><th>入库帖子</th><th>有价值</th><th>命中率</th><th>最后采集</th></tr></thead>
+            <thead><tr><th>名称</th><th>URL</th><th>观察池</th><th>到期</th><th>已见URL</th><th>入库帖子</th><th>有价值</th><th>命中率</th><th>最后采集</th></tr></thead>
             <tbody>${sources.map((source) => `<tr>
               <td>${escapeHtml(source.name)}</td>
               <td><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></td>
+              <td>${escapeHtml(source.observed_url_count || 0)}</td>
+              <td>${escapeHtml(source.due_observed_url_count || 0)}</td>
               <td>${escapeHtml(source.seen_url_count || 0)}</td>
               <td>${escapeHtml(source.post_count || 0)}</td>
               <td>${escapeHtml(source.valuable_post_count || 0)}</td>
@@ -1529,7 +1546,8 @@
         : '<div class="empty">请输入要测试的 URL。</div>';
     });
 
-    $('#crawlAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all', event.currentTarget));
+    $('#discoverAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/discover', event.currentTarget));
+    $('#analyzeAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/analyze', event.currentTarget));
     $('#clearDataConfirm').addEventListener('change', (event) => {
       $('#confirmClearDataBtn').disabled = !event.currentTarget.checked;
     });
