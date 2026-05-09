@@ -1130,7 +1130,21 @@
       if (state.selectedSource) {
         state.selectedSource = state.sources.find((item) => item.id === state.selectedSource.id) || null;
       }
+      renderCrawlTriggerButtons();
       renderSources();
+    }
+
+    function renderCrawlTriggerButtons() {
+      const activeSources = state.sources.filter((source) => source.is_active !== 0);
+      const activeSourceCount = activeSources.length;
+      const dueAnalyzeCount = activeSources.reduce((sum, source) => {
+        const dueCount = Math.max(0, Number(source.due_observed_url_count || 0));
+        const analyzeLimit = Math.max(0, Math.floor(Number(source.max_pages ?? 3) || 0));
+        return sum + Math.min(dueCount, analyzeLimit);
+      }, 0);
+
+      $('#discoverAllBtn').textContent = `发现全部（${activeSourceCount}个采集源）`;
+      $('#analyzeAllBtn').textContent = `分析全部到期帖子（${dueAnalyzeCount}个）`;
     }
 
     function renderSources() {
@@ -1654,6 +1668,7 @@
         closeResetDatabaseModal();
         state.sources = [];
         state.selectedSource = null;
+        renderCrawlTriggerButtons();
         setText('#heroPending', '0');
         $('#sourceList').innerHTML = '<div class="empty">暂无采集源。</div>';
         $('#hardRejectRuleList').innerHTML = '<div class="empty">暂无硬过滤关键词。未配置时，硬过滤不会按关键词拒绝机会。</div>';
