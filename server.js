@@ -765,6 +765,56 @@ app.post('/api/sources/:sid/url-rules/test', (req, res) => {
   res.json(testUrlRules(urls, rules));
 });
 
+app.post('/api/sources/:sid/url-pipeline-test', asyncHandler(async (req, res) => {
+  const source = db.getSourceById(req.params.sid);
+  if (!source) {
+    return res.status(404).json({ error: 'source_not_found' });
+  }
+
+  let url;
+  try {
+    url = normalizeHttpUrl(req.body.url);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  let session = null;
+  try {
+    session = await launchBrowserSession();
+    const listResult = crawler.crawlListPages
+      ? await crawler.crawlListPages(session.page, url, 1)
+      : { urls: await crawler.crawlListPage(session.page, url), crawledPages: 1 };
+    const extractedUrls = Array.isArray(listResult.urls) ? listResult.urls : [];
+    const filterRows = testUrlRules(extractedUrls, db.getUrlRules(source.id));
+    const filteredUrls = filterRows.filter((row) => row.passed).map((row) => row.url);
+    const replaceRows = testUrlReplaceRules(filteredUrls, db.getUrlReplaceRules(source.id));
+    const replacedUrls = replaceRows.filter((row) => row.valid).map((row) => row.url);
+
+    res.json({
+      ok: true,
+      url,
+      crawledPages: listResult.crawledPages || 1,
+      extractedCount: extractedUrls.length,
+      filter: {
+        total: filterRows.length,
+        passedCount: filteredUrls.length,
+        filteredCount: filterRows.length - filteredUrls.length,
+        urls: filteredUrls,
+      },
+      replace: {
+        total: replaceRows.length,
+        validCount: replacedUrls.length,
+        invalidCount: replaceRows.length - replacedUrls.length,
+        urls: replacedUrls,
+      },
+    });
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
 app.get('/api/sources/:sid/url-replace-rules', (req, res) => {
   res.json(db.getUrlReplaceRules(req.params.sid));
 });

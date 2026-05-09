@@ -630,7 +630,16 @@
         </div>
 
         <div class="section">
-          <h2>3.帖子内容页清洗规则：<span id="selectedSourceName"></span></h2>
+          <h2>3.URL采集流程测试：<span id="selectedSourceName"></span></h2>
+          <form id="urlPipelineTestForm">
+            <input name="url" placeholder="输入列表页URL，采集该页面所有链接后依次测试过滤和替换规则" required style="min-width: min(720px, 100%);">
+            <button type="submit" class="secondary" id="testUrlPipelineBtn">采集页面链接并测试</button>
+          </form>
+          <div id="urlPipelineTestResult" style="margin-top: 12px;"></div>
+        </div>
+
+        <div class="section">
+          <h2>4.帖子内容页清洗规则：<span id="selectedSourceName"></span></h2>
           <form id="cleanRuleForm">
             <select name="ruleType">
               <option value="content_root">content_root（包含/保留正文区域）</option>
@@ -1501,6 +1510,61 @@
       </div>`;
     }
 
+    function renderUrlRuleTestTable(rows, summary = '') {
+      if (!rows.length) return '<div class="empty">没有 URL 可测试。</div>';
+      return `<div class="card">
+        ${summary ? `<div class="meta">${escapeHtml(summary)}</div>` : ''}
+        <table>
+          <thead><tr><th>结果</th><th>URL</th><th>命中规则</th></tr></thead>
+          <tbody>${rows.map((row) => `<tr>
+            <td>${row.passed ? '通过' : '被过滤'}</td>
+            <td>${escapeHtml(row.url)}</td>
+            <td>${row.matchedRule ? `${escapeHtml(row.matchedRule.rule_type)} / ${escapeHtml(row.matchedRule.pattern)}` : '-'}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>`;
+    }
+
+    function renderUrlReplaceTestTable(rows, summary = '') {
+      if (!rows.length) return '<div class="empty">没有 URL 进入替换规则测试。</div>';
+      return `<div class="card">
+        ${summary ? `<div class="meta">${escapeHtml(summary)}</div>` : ''}
+        <table>
+          <thead><tr><th>有效</th><th>原始URL</th><th>替换后URL</th><th>命中规则数</th></tr></thead>
+          <tbody>${rows.map((row) => `<tr>
+            <td>${row.valid ? '有效' : '无效'}</td>
+            <td>${escapeHtml(row.originalUrl)}</td>
+            <td>${escapeHtml(row.url)}</td>
+            <td>${escapeHtml(row.matchedRuleCount || 0)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>`;
+    }
+
+    function renderUrlPipelineTestResult(result) {
+      const filter = result.filter || {};
+      const replace = result.replace || {};
+      const filterSummary = `采集列表页 ${result.crawledPages || 0} 个，提取 URL ${result.extractedCount || 0} 个；过滤测试：通过 ${filter.passedCount || 0} 个，被过滤 ${filter.filteredCount || 0} 个`;
+      const replaceSummary = `替换测试输入 ${replace.total || 0} 个；有效 ${replace.validCount || 0} 个，无效 ${replace.invalidCount || 0} 个`;
+      const filteredUrls = filter.urls || [];
+      const replacedUrls = replace.urls || [];
+      return `
+        <div class="card">
+          <div class="meta">测试页面：<a href="${escapeHtml(result.url || '')}" target="_blank" rel="noreferrer">${escapeHtml(result.url || '')}</a></div>
+        </div>
+        <h3>第一步：URL过滤规则测试结果</h3>
+        <div class="card">
+          <div class="meta">${escapeHtml(filterSummary)}</div>
+          <div class="clean-preview">${filteredUrls.length ? escapeHtml(filteredUrls.join('\n')) : '没有 URL 通过过滤。'}</div>
+        </div>
+        <h3>第二步：URL替换规则测试结果</h3>
+        <div class="card">
+          <div class="meta">${escapeHtml(replaceSummary)}</div>
+          <div class="clean-preview">${replacedUrls.length ? escapeHtml(replacedUrls.join('\n')) : '没有有效的替换后 URL。'}</div>
+        </div>
+      `;
+    }
+
     function openDiscoverTestModal(id) {
       const source = state.sources.find((item) => item.id === id);
       if (!source || state.crawling) return;
@@ -1821,15 +1885,33 @@
         body: JSON.stringify({ urls }),
       });
       $('#urlTestResult').innerHTML = rows.length
-        ? `<table>
-            <thead><tr><th>结果</th><th>URL</th><th>命中规则</th></tr></thead>
-            <tbody>${rows.map((row) => `<tr>
-              <td>${row.passed ? '通过' : '被过滤'}</td>
-              <td>${escapeHtml(row.url)}</td>
-              <td>${row.matchedRule ? `${escapeHtml(row.matchedRule.rule_type)} / ${escapeHtml(row.matchedRule.pattern)}` : '-'}</td>
-            </tr>`).join('')}</tbody>
-          </table>`
+        ? renderUrlRuleTestTable(rows, `输入 URL：${rows.length} 个，通过 ${rows.filter((row) => row.passed).length} 个，被过滤 ${rows.filter((row) => !row.passed).length} 个`)
         : '<div class="empty">请输入要测试的 URL。</div>';
+    });
+
+    $('#urlPipelineTestForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!state.selectedSource) return;
+      const form = event.currentTarget;
+      const button = $('#testUrlPipelineBtn');
+      const data = Object.fromEntries(new FormData(form));
+
+      button.disabled = true;
+      button.textContent = '采集中...';
+      $('#urlPipelineTestResult').innerHTML = '<div class="empty">正在采集页面链接并测试 URL 过滤、替换规则...</div>';
+
+      try {
+        const result = await api(`/api/sources/${state.selectedSource.id}/url-pipeline-test`, {
+          method: 'POST',
+          body: JSON.stringify(data),
+        });
+        $('#urlPipelineTestResult').innerHTML = renderUrlPipelineTestResult(result);
+      } catch (err) {
+        $('#urlPipelineTestResult').innerHTML = `<div class="empty">测试失败：${escapeHtml(err.message)}</div>`;
+      } finally {
+        button.disabled = false;
+        button.textContent = '采集页面链接并测试';
+      }
     });
 
     $('#testUrlReplaceRulesBtn').addEventListener('click', async () => {
@@ -1840,15 +1922,7 @@
         body: JSON.stringify({ urls }),
       });
       $('#urlReplaceTestResult').innerHTML = rows.length
-        ? `<table>
-            <thead><tr><th>有效</th><th>原始URL</th><th>替换后URL</th><th>命中规则数</th></tr></thead>
-            <tbody>${rows.map((row) => `<tr>
-              <td>${row.valid ? '有效' : '无效'}</td>
-              <td>${escapeHtml(row.originalUrl)}</td>
-              <td>${escapeHtml(row.url)}</td>
-              <td>${escapeHtml(row.matchedRuleCount || 0)}</td>
-            </tr>`).join('')}</tbody>
-          </table>`
+        ? renderUrlReplaceTestTable(rows, `输入 URL：${rows.length} 个，有效 ${rows.filter((row) => row.valid).length} 个，无效 ${rows.filter((row) => !row.valid).length} 个`)
         : '<div class="empty">请输入要测试的 URL。</div>';
     });
 
