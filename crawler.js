@@ -6,6 +6,33 @@ async function randomDelay(min = 2000, max = 5000) {
   return new Promise((resolve) => setTimeout(resolve, delay));
 }
 
+async function waitForStableLinkCount(page, {
+  timeoutMs = 12000,
+  intervalMs = 500,
+  stableIntervals = 3,
+} = {}) {
+  const startedAt = Date.now();
+  let lastCount = -1;
+  let stableCount = 0;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const count = await page.locator('a[href]').count().catch(() => 0);
+    if (count > 0 && count === lastCount) {
+      stableCount += 1;
+      if (stableCount >= stableIntervals) {
+        return count;
+      }
+    } else {
+      stableCount = 0;
+      lastCount = count;
+    }
+
+    await page.waitForTimeout(intervalMs);
+  }
+
+  return lastCount;
+}
+
 async function launchBrowser(chromeDebugUrl = config.CHROME_DEBUG_URL) {
   try {
     const browser = await chromium.connectOverCDP(chromeDebugUrl);
@@ -40,9 +67,12 @@ async function closeBrowser(browser) {
 
 async function crawlListPage(page, url) {
   await page.goto(url, {
-    waitUntil: 'networkidle',
+    waitUntil: 'domcontentloaded',
     timeout: 30000,
   });
+
+  await page.waitForSelector('a[href]', { timeout: 10000 }).catch(() => null);
+  await waitForStableLinkCount(page);
 
   const hrefs = await page.$$eval('a[href]', (links) => links.map((link) => link.getAttribute('href')));
   const uniqueUrls = new Set();
@@ -152,4 +182,5 @@ module.exports = {
   crawlListPages,
   crawlPostPage,
   randomDelay,
+  waitForStableLinkCount,
 };

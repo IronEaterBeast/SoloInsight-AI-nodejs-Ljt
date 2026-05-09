@@ -1422,6 +1422,7 @@
 
     function renderDiscoverTestResult(result) {
       const urls = result.wouldAddUrls || [];
+      const extractedUrls = result.extractedUrls || [];
       const summary = [
         `采集列表页 ${result.crawledPages || 0} 个`,
         `提取链接 ${result.links || 0} 个`,
@@ -1433,8 +1434,13 @@
       const rows = urls.length
         ? `<div class="clean-preview">${escapeHtml(urls.join('\n'))}</div>`
         : '<div class="empty">没有 URL 会加入观察池。</div>';
+      const extractedRows = extractedUrls.length
+        ? `<div class="clean-preview">${escapeHtml(extractedUrls.join('\n'))}</div>`
+        : '<div class="empty">没有提取到链接。</div>';
       return `<div class="card">
         <div class="meta">${escapeHtml(summary)}</div>
+        <h3>提取链接</h3>
+        ${extractedRows}
         <h3>将加入观察池的URL</h3>
         ${rows}
       </div>`;

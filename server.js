@@ -802,6 +802,7 @@ app.post('/api/sources/:sid/discover-test', asyncHandler(async (req, res) => {
       discoverLimit,
       crawledPages: listResult.crawledPages || 1,
       links: listUrls.length,
+      extractedUrls: listUrls,
       rewritten: rewrittenUrls.length,
       filtered: filteredUrls.length,
       candidateCount: candidateUrls.length,
