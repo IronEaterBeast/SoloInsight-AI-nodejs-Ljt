@@ -5,6 +5,7 @@ const express = require('express');
 const config = require('./config');
 const db = require('./db');
 const { filterUrls, testUrlRules } = require('./urlFilter');
+const { rewriteUrls, testUrlReplaceRules } = require('./urlRewriter');
 const { preprocess } = require('./cleaner');
 const { analyzePost } = require('./ai');
 const {
@@ -280,6 +281,7 @@ async function discoverSourcePosts(source, page, res) {
     maxPages: articleLimit,
     crawledPages: 0,
     links: 0,
+    rewritten: 0,
     filtered: 0,
     candidateUrls: 0,
     discovered: 0,
@@ -311,7 +313,11 @@ async function discoverSourcePosts(source, page, res) {
   stats.links = listUrls.length;
   sendLog(res, `已采集入口列表页${stats.crawledPages}个，获取到${stats.links}个链接`);
 
-  const filteredUrls = filterUrls(listUrls, source.id);
+  const rewrittenUrls = rewriteUrls(listUrls, source.id);
+  stats.rewritten = rewrittenUrls.length;
+  sendLog(res, `URL正则替换和去重后${stats.rewritten}个`);
+
+  const filteredUrls = filterUrls(rewrittenUrls, source.id);
   stats.filtered = filteredUrls.length;
   sendLog(res, `规则过滤后${stats.filtered}个`);
 
@@ -653,6 +659,42 @@ app.post('/api/sources/:sid/url-rules/test', (req, res) => {
   const rules = db.getUrlRules(req.params.sid);
   const urls = Array.isArray(req.body.urls) ? req.body.urls.map((url) => String(url).trim()).filter(Boolean) : [];
   res.json(testUrlRules(urls, rules));
+});
+
+app.get('/api/sources/:sid/url-replace-rules', (req, res) => {
+  res.json(db.getUrlReplaceRules(req.params.sid));
+});
+
+app.post('/api/sources/:sid/url-replace-rules', (req, res) => {
+  let pattern;
+  try {
+    pattern = requireString(req.body.pattern, 'pattern', 2000);
+    new RegExp(pattern, 'g');
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  const replacement = String(req.body.replacement ?? '').slice(0, 2000);
+  const description = String(req.body.description || '').trim().slice(0, 500);
+  const result = db.addUrlReplaceRule(req.params.sid, pattern, replacement, description);
+  const rule = db.getUrlReplaceRuleById(result.lastInsertRowid);
+  res.json({ ok: true, id: result.lastInsertRowid, rule });
+});
+
+app.post('/api/url-replace-rules/:id/toggle', (req, res) => {
+  db.toggleUrlReplaceRule(req.params.id, req.body.isActive);
+  res.json({ ok: true });
+});
+
+app.delete('/api/url-replace-rules/:id', (req, res) => {
+  db.deleteUrlReplaceRule(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/sources/:sid/url-replace-rules/test', (req, res) => {
+  const rules = db.getUrlReplaceRules(req.params.sid);
+  const urls = Array.isArray(req.body.urls) ? req.body.urls.map((url) => String(url).trim()).filter(Boolean) : [];
+  res.json(testUrlReplaceRules(urls, rules));
 });
 
 app.get('/api/sources/:sid/clean-rules', (req, res) => {

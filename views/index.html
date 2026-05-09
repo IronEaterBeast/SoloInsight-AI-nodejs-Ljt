@@ -620,6 +620,21 @@
         </div>
 
         <div class="section">
+          <h2>URL正则替换规则</h2>
+          <form id="urlReplaceRuleForm">
+            <input name="pattern" placeholder="正则表达式" required>
+            <input name="replacement" placeholder="替换为（可留空）">
+            <input name="description" placeholder="说明">
+            <button type="submit">新增替换规则</button>
+          </form>
+          <div id="urlReplaceRuleList" style="margin-top: 14px;"></div>
+          <h3 style="margin-top: 18px;">替换测试</h3>
+          <textarea id="testReplaceUrls" placeholder="每行一个URL"></textarea>
+          <button id="testUrlReplaceRulesBtn" class="secondary">测试URL替换</button>
+          <div id="urlReplaceTestResult" style="margin-top: 12px;"></div>
+        </div>
+
+        <div class="section">
           <h2>内容清洗规则</h2>
           <form id="cleanRuleForm">
             <select name="ruleType">
@@ -730,6 +745,7 @@
       activeTab: 'opportunities',
       sources: [],
       selectedSource: null,
+      urlReplaceRules: [],
       cleanRules: [],
       crawling: false,
       clearTargetSource: null,
@@ -1099,11 +1115,12 @@
 
     async function selectSource(id) {
       state.selectedSource = state.sources.find((source) => source.id === id);
+      state.urlReplaceRules = [];
       state.cleanRules = [];
       $('#ruleArea').style.display = state.selectedSource ? 'block' : 'none';
       $('#selectedSourceName').textContent = state.selectedSource?.name || '';
       renderSources();
-      await Promise.all([loadUrlRules(), loadCleanRules()]);
+      await Promise.all([loadUrlRules(), loadUrlReplaceRules(), loadCleanRules()]);
     }
 
     async function toggleSource(id, isActive) {
@@ -1204,10 +1221,45 @@
       </table>`;
     }
 
+    function urlReplaceRuleTable(rows) {
+      if (!rows.length) return '<div class="empty">暂无URL正则替换规则。</div>';
+      return `<table>
+        <thead>
+          <tr>
+            <th>正则表达式</th>
+            <th>替换为</th>
+            <th>说明</th>
+            <th>启用</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((rule) => `<tr>
+            <td>${escapeHtml(rule.pattern)}</td>
+            <td>${escapeHtml(rule.replacement || '')}</td>
+            <td>${escapeHtml(rule.description || '')}</td>
+            <td><input type="checkbox" ${rule.is_active ? 'checked' : ''} onchange="toggleUrlReplaceRule(${rule.id}, this.checked)"></td>
+            <td><button class="danger" onclick="deleteUrlReplaceRule(${rule.id})">删除</button></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    }
+
     async function loadUrlRules() {
       if (!state.selectedSource) return;
       const rows = await api(`/api/sources/${state.selectedSource.id}/url-rules?_=${Date.now()}`);
       $('#urlRuleList').innerHTML = ruleTable(rows, 'url');
+    }
+
+    async function loadUrlReplaceRules() {
+      if (!state.selectedSource) return;
+      const rows = await api(`/api/sources/${state.selectedSource.id}/url-replace-rules?_=${Date.now()}`);
+      state.urlReplaceRules = rows;
+      renderUrlReplaceRules();
+    }
+
+    function renderUrlReplaceRules() {
+      $('#urlReplaceRuleList').innerHTML = urlReplaceRuleTable(state.urlReplaceRules);
     }
 
     async function loadCleanRules() {
@@ -1242,6 +1294,25 @@
     async function deleteUrlRule(id) {
       await api(`/api/url-rules/${id}`, { method: 'DELETE' });
       await loadUrlRules();
+    }
+
+    async function toggleUrlReplaceRule(id, isActive) {
+      await api(`/api/url-replace-rules/${id}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ isActive }),
+      });
+      state.urlReplaceRules = state.urlReplaceRules.map((rule) => (
+        rule.id === id ? { ...rule, is_active: isActive ? 1 : 0 } : rule
+      ));
+      renderUrlReplaceRules();
+      loadUrlReplaceRules().catch((err) => appendLog(`刷新URL替换规则失败：${err.message}`));
+    }
+
+    async function deleteUrlReplaceRule(id) {
+      await api(`/api/url-replace-rules/${id}`, { method: 'DELETE' });
+      state.urlReplaceRules = state.urlReplaceRules.filter((rule) => rule.id !== id);
+      renderUrlReplaceRules();
+      loadUrlReplaceRules().catch((err) => appendLog(`刷新URL替换规则失败：${err.message}`));
     }
 
     async function toggleCleanRule(id, isActive) {
@@ -1517,6 +1588,26 @@
       await loadUrlRules();
     });
 
+    $('#urlReplaceRuleForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!state.selectedSource) return;
+      const form = event.currentTarget;
+      const data = Object.fromEntries(new FormData(form));
+      const result = await api(`/api/sources/${state.selectedSource.id}/url-replace-rules`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      form.reset();
+      if (result.rule) {
+        state.urlReplaceRules = [
+          ...state.urlReplaceRules.filter((rule) => rule.id !== result.rule.id),
+          result.rule,
+        ];
+        renderUrlReplaceRules();
+      }
+      loadUrlReplaceRules().catch((err) => appendLog(`刷新URL替换规则失败：${err.message}`));
+    });
+
     $('#cleanRuleForm').addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!state.selectedSource) return;
@@ -1591,6 +1682,26 @@
               <td>${row.passed ? '通过' : '被过滤'}</td>
               <td>${escapeHtml(row.url)}</td>
               <td>${row.matchedRule ? `${escapeHtml(row.matchedRule.rule_type)} / ${escapeHtml(row.matchedRule.pattern)}` : '-'}</td>
+            </tr>`).join('')}</tbody>
+          </table>`
+        : '<div class="empty">请输入要测试的 URL。</div>';
+    });
+
+    $('#testUrlReplaceRulesBtn').addEventListener('click', async () => {
+      if (!state.selectedSource) return;
+      const urls = $('#testReplaceUrls').value.split('\n').map((url) => url.trim()).filter(Boolean);
+      const rows = await api(`/api/sources/${state.selectedSource.id}/url-replace-rules/test`, {
+        method: 'POST',
+        body: JSON.stringify({ urls }),
+      });
+      $('#urlReplaceTestResult').innerHTML = rows.length
+        ? `<table>
+            <thead><tr><th>有效</th><th>原始URL</th><th>替换后URL</th><th>命中规则数</th></tr></thead>
+            <tbody>${rows.map((row) => `<tr>
+              <td>${row.valid ? '有效' : '无效'}</td>
+              <td>${escapeHtml(row.originalUrl)}</td>
+              <td>${escapeHtml(row.url)}</td>
+              <td>${escapeHtml(row.matchedRuleCount || 0)}</td>
             </tr>`).join('')}</tbody>
           </table>`
         : '<div class="empty">请输入要测试的 URL。</div>';

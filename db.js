@@ -170,6 +170,17 @@ function initDb() {
       FOREIGN KEY (source_id) REFERENCES sources(id)
     );
 
+    CREATE TABLE IF NOT EXISTS url_replace_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      pattern TEXT NOT NULL,
+      replacement TEXT DEFAULT '',
+      description TEXT,
+      is_active INTEGER DEFAULT 1,
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+      FOREIGN KEY (source_id) REFERENCES sources(id)
+    );
+
     CREATE TABLE IF NOT EXISTS content_clean_rules (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       source_id INTEGER NOT NULL,
@@ -710,6 +721,7 @@ function resetDatabase() {
       'hard_reject_rules',
       'seen_urls',
       'url_rules',
+      'url_replace_rules',
       'content_clean_rules',
       'sources',
     ];
@@ -1284,6 +1296,34 @@ function deleteUrlRule(id) {
   return db.prepare('DELETE FROM url_rules WHERE id = ?').run(id);
 }
 
+function addUrlReplaceRule(sourceId, pattern, replacement, description) {
+  const stmt = db.prepare(`
+    INSERT INTO url_replace_rules
+      (source_id, pattern, replacement, description)
+    VALUES
+      (?, ?, ?, ?)
+  `);
+  return stmt.run(sourceId, pattern, replacement, description);
+}
+
+function getUrlReplaceRules(sourceId) {
+  return db
+    .prepare('SELECT * FROM url_replace_rules WHERE source_id = ? ORDER BY created_at ASC, id ASC')
+    .all(sourceId);
+}
+
+function getUrlReplaceRuleById(id) {
+  return db.prepare('SELECT * FROM url_replace_rules WHERE id = ?').get(id);
+}
+
+function toggleUrlReplaceRule(id, isActive) {
+  return db.prepare('UPDATE url_replace_rules SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id);
+}
+
+function deleteUrlReplaceRule(id) {
+  return db.prepare('DELETE FROM url_replace_rules WHERE id = ?').run(id);
+}
+
 function addCleanRule(sourceId, ruleType, pattern, description) {
   const stmt = db.prepare(`
     INSERT INTO content_clean_rules
@@ -1350,6 +1390,11 @@ module.exports = {
   getUrlRules,
   toggleUrlRule,
   deleteUrlRule,
+  addUrlReplaceRule,
+  getUrlReplaceRules,
+  getUrlReplaceRuleById,
+  toggleUrlReplaceRule,
+  deleteUrlReplaceRule,
   addCleanRule,
   getCleanRules,
   toggleCleanRule,

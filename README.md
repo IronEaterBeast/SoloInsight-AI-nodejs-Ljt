@@ -23,7 +23,7 @@
 1. 在 Web 界面添加采集源，可选择 `source_type`，默认 `auto`。
 2. 手动触发单个采集源或全部采集源。
 3. Playwright 从真实 Chrome 中采集入口列表页，并按采集源的发现帖子上限加入观察池；到期后再按分析帖子上限处理文章页。
-4. URL 规则过滤链接，cheerio 清洗正文。
+4. 先按采集源配置执行 URL 正则替换，再用 URL 规则过滤链接，cheerio 清洗正文。
 5. AI 根据用户画像提炼最多 3 个创业机会。
 6. 程序根据 Web 界面配置的硬过滤关键词执行过滤；未配置关键词时不做关键词硬拒绝。
 7. 程序重新计算 `overall_score`，不完全相信 AI 返回的分数。
@@ -75,11 +75,15 @@ http://localhost:3000
 | 分析帖子上限 | 分析阶段每次最多从观察池取出多少个到期帖子进行实际采集和 AI 分析 |
 | 复查小时数 | 帖子进入观察池后等待多久再进入分析阶段，默认 `24` |
 
-8. 给采集源配置 URL 过滤规则。
+8. 可选：给采集源配置 URL 正则替换规则。
+
+正则替换会在 URL 过滤、去重和写入 `seen_urls` 前执行，适合把同一篇帖子不同形式的 URL 统一起来，例如删除 `utm` 参数、`#fragment` 或站点附加的跟踪参数。
+
+9. 给采集源配置 URL 过滤规则。
 
 建议至少添加 include 规则，避免把登录页、分类页、用户页、广告页都当文章采集。
 
-9. 点击“发现帖子”把 URL 加入观察池；达到复查时间后，点击“分析到期帖子”进行正文采集、清洗和 AI 分析。
+10. 点击“发现帖子”把 URL 加入观察池；达到复查时间后，点击“分析到期帖子”进行正文采集、清洗和 AI 分析。
 
 采集过程中可以切换到其他 tab；只要不刷新或关闭页面，采集任务会继续执行，回到“采集管理”后能看到日志继续更新。
 
@@ -211,6 +215,7 @@ id DESC
 - 查看采集 URL
 - 清空某个采集源已采集的数据
 - 软删除采集源
+- 配置 URL 正则替换规则
 - 配置 URL 过滤规则
 - 配置内容清洗规则
 - 输入 URL 测试当前内容清洗规则，查看清洗后的正文结果
@@ -218,8 +223,10 @@ id DESC
 
 采集分两步执行：
 
-1. 发现帖子：从种子页提取帖子 URL，经过 URL 规则过滤后，按“发现帖子上限”加入观察池。
+1. 发现帖子：从种子页提取帖子 URL，先经过 URL 正则替换和去重，再经过 URL 规则过滤，最后按“发现帖子上限”加入观察池。
 2. 分析到期帖子：按“分析帖子上限”从观察池取出达到复查时间的帖子，再执行打开文章页、内容清洗、发送给 AI、机会入库等原有流程。
+
+URL 正则替换规则按采集源单独配置，可设置多条，按创建顺序依次执行。替换使用 JavaScript 正则表达式并默认全局替换，`replacement` 可以留空，用来删除匹配内容。替换后的 URL 必须仍是有效的 `http://` 或 `https://` 地址，否则会被丢弃；如果多个原始 URL 被替换成同一个 URL，只保留一个。后续的 URL 过滤、`seen_urls` 去重、`posts` 比较和入库都使用替换后的 URL。已有历史 URL 不会被追溯修改。
 
 每个采集源都可以在 Web 的“采集源管理”里单独设置复查小时数，默认 24 小时。`seen_urls.status = 'observing'` 表示 URL 已进入观察池、等待到期分析；`seen_urls.status = 'processed'` 表示已经分析或确认处理。到期时间不单独存储，而是用 `seen_urls.discovered_at + 当前采集源复查小时数` 实时计算，所以修改复查小时数会立即影响观察池里的 URL。
 
@@ -345,6 +352,7 @@ speed * 0.13 +
 | --- | --- |
 | `sources` | 采集源配置，包含 `source_type` 和复查小时数 |
 | `url_rules` | URL 过滤规则 |
+| `url_replace_rules` | URL 正则替换规则，用于在过滤和去重前规范化采集到的 URL |
 | `content_clean_rules` | 内容清洗规则 |
 | `seen_urls` | 已见 URL 记录，用于去重；通过 `status` 区分观察中和已处理，通过 `post_id` 表示是否已入库到 `posts` |
 | `posts` | 采集并入库的帖子元数据；不保存清洗正文和原始 HTML |
@@ -402,6 +410,11 @@ speed * 0.13 +
 | POST | `/api/url-rules/:id/toggle` | 启用/禁用 URL 规则 |
 | DELETE | `/api/url-rules/:id` | 删除 URL 规则 |
 | POST | `/api/sources/:sid/url-rules/test` | 测试 URL 规则 |
+| GET | `/api/sources/:sid/url-replace-rules` | 获取 URL 正则替换规则 |
+| POST | `/api/sources/:sid/url-replace-rules` | 新增 URL 正则替换规则 |
+| POST | `/api/url-replace-rules/:id/toggle` | 启用/禁用 URL 正则替换规则 |
+| DELETE | `/api/url-replace-rules/:id` | 删除 URL 正则替换规则 |
+| POST | `/api/sources/:sid/url-replace-rules/test` | 测试 URL 正则替换规则 |
 | GET | `/api/sources/:sid/clean-rules` | 获取内容清洗规则 |
 | POST | `/api/sources/:sid/clean-rules` | 新增内容清洗规则 |
 | POST | `/api/clean-rules/:id/toggle` | 启用/禁用清洗规则 |
@@ -445,6 +458,7 @@ speed * 0.13 +
 | `db.js` | SQLite 数据库模块 |
 | `cleaner.js` | HTML 正文清洗模块 |
 | `urlFilter.js` | URL 过滤规则模块 |
+| `urlRewriter.js` | URL 正则替换规则模块 |
 | `config.js` | 项目配置文件 |
 | `views/index.html` | Web 单页界面 |
 | `start_chrome.bat` | 启动带调试端口的独立 Chrome |
