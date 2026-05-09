@@ -6,6 +6,7 @@ const config = require('./config');
 const db = require('./db');
 const { filterUrls, testUrlRules } = require('./urlFilter');
 const { rewriteUrls, testUrlReplaceRules } = require('./urlRewriter');
+const { parseRegexPattern } = require('./regexPattern');
 const { preprocess } = require('./cleaner');
 const { analyzePost } = require('./ai');
 const {
@@ -73,7 +74,6 @@ function asyncHandler(fn) {
 const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'trend', 'unknown']);
 const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'rejected']);
 const URL_RULE_TYPES = new Set(['include', 'exclude']);
-const URL_MATCH_TYPES = new Set(['contains', 'starts_with', 'ends_with', 'regex']);
 const CLEAN_RULE_TYPES = new Set(['content_root', 'css_selector', 'keyword']);
 
 function badRequest(res, message) {
@@ -626,26 +626,21 @@ app.get('/api/sources/:sid/url-rules', (req, res) => {
 });
 
 app.post('/api/sources/:sid/url-rules', (req, res) => {
-  const { ruleType, matchType } = req.body;
+  const { ruleType } = req.body;
   if (!URL_RULE_TYPES.has(ruleType)) {
     return badRequest(res, 'invalid ruleType');
-  }
-  if (!URL_MATCH_TYPES.has(matchType)) {
-    return badRequest(res, 'invalid matchType');
   }
 
   let pattern;
   try {
     pattern = requireString(req.body.pattern, 'pattern', 2000);
-    if (matchType === 'regex') {
-      new RegExp(pattern);
-    }
+    parseRegexPattern(pattern);
   } catch (err) {
     return badRequest(res, err.message);
   }
 
   const description = String(req.body.description || '').trim().slice(0, 500);
-  const result = db.addUrlRule(req.params.sid, ruleType, matchType, pattern, description);
+  const result = db.addUrlRule(req.params.sid, ruleType, 'regex', pattern, description);
   res.json({ ok: true, id: result.lastInsertRowid });
 });
 
@@ -673,7 +668,7 @@ app.post('/api/sources/:sid/url-replace-rules', (req, res) => {
   let pattern;
   try {
     pattern = requireString(req.body.pattern, 'pattern', 2000);
-    new RegExp(pattern, 'g');
+    parseRegexPattern(pattern, 'g');
   } catch (err) {
     return badRequest(res, err.message);
   }

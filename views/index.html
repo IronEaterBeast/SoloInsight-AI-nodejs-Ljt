@@ -602,13 +602,7 @@
               <option value="include">include</option>
               <option value="exclude">exclude</option>
             </select>
-            <select name="matchType">
-              <option value="contains">contains</option>
-              <option value="starts_with">starts_with</option>
-              <option value="ends_with">ends_with</option>
-              <option value="regex">regex</option>
-            </select>
-            <input name="pattern" placeholder="匹配内容" required>
+            <input name="pattern" placeholder="URL正则表达式" required>
             <input name="description" placeholder="说明">
             <button type="submit">新增规则</button>
           </form>
@@ -1218,7 +1212,6 @@
         <thead>
           <tr>
             <th>类型</th>
-            ${isUrl ? '<th>匹配方式</th>' : ''}
             <th>内容</th>
             <th>说明</th>
             <th>启用</th>
@@ -1228,7 +1221,6 @@
         <tbody>
           ${rows.map((rule) => `<tr>
             <td>${escapeHtml(rule.rule_type)}</td>
-            ${isUrl ? `<td>${escapeHtml(rule.match_type)}</td>` : ''}
             <td>${escapeHtml(rule.pattern)}</td>
             <td>${escapeHtml(rule.description || '')}</td>
             <td><input type="checkbox" ${rule.is_active ? 'checked' : ''} onchange="${isUrl ? 'toggleUrlRule' : 'toggleCleanRule'}(${rule.id}, this.checked)"></td>

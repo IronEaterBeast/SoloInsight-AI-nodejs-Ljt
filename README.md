@@ -146,8 +146,7 @@ npm start
 | 字段 | 值 |
 | --- | --- |
 | 类型 | `include` |
-| 匹配方式 | `contains` |
-| 内容 | `article-` |
+| 内容 | `article-`（URL 正则表达式） |
 | 说明 | 只采集假网站文章页 |
 
 假网站页面：
@@ -227,6 +226,8 @@ id DESC
 2. 分析到期帖子：按“分析帖子上限”从观察池取出达到复查时间的帖子，再执行打开文章页、内容清洗、发送给 AI、机会入库等原有流程。
 
 URL 正则替换规则按采集源单独配置，可设置多条，按创建顺序依次执行。替换使用 JavaScript 正则表达式并默认全局替换，`replacement` 可以留空，用来删除匹配内容。替换后的 URL 必须仍是有效的 `http://` 或 `https://` 地址，否则会被丢弃；如果多个原始 URL 被替换成同一个 URL，只保留一个。后续的 URL 过滤、`seen_urls` 去重、`posts` 比较和入库都使用替换后的 URL。已有历史 URL 不会被追溯修改。
+
+URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以只填写 `blackhatworld\.com/seo/`，也可以填写 JavaScript 字面量格式 `/blackhatworld\.com\/seo\//` 或带 flags 的 `/pattern/i`。
 
 每个采集源都可以在 Web 的“采集源管理”里单独设置复查小时数，默认 24 小时。`seen_urls.status = 'observing'` 表示 URL 已进入观察池、等待到期分析；`seen_urls.status = 'processed'` 表示已经分析或确认处理。到期时间不单独存储，而是用 `seen_urls.discovered_at + 当前采集源复查小时数` 实时计算，所以修改复查小时数会立即影响观察池里的 URL。
 
@@ -351,7 +352,7 @@ speed * 0.13 +
 | 表名 | 说明 |
 | --- | --- |
 | `sources` | 采集源配置，包含 `source_type` 和复查小时数 |
-| `url_rules` | URL 过滤规则 |
+| `url_rules` | URL 过滤规则；`pattern` 按 JavaScript 正则表达式匹配 |
 | `url_replace_rules` | URL 正则替换规则，用于在过滤和去重前规范化采集到的 URL |
 | `content_clean_rules` | 内容清洗规则 |
 | `seen_urls` | 已见 URL 记录，用于去重；通过 `status` 区分观察中和已处理，通过 `post_id` 表示是否已入库到 `posts` |
@@ -406,7 +407,7 @@ speed * 0.13 +
 | DELETE | `/api/database/reset` | 重置数据库，需传 `confirm: true` 和 `phrase: "RESET DATABASE"` |
 | GET | `/api/sources/:id/collected-urls` | 分页查看某个采集源采集到的 URL |
 | GET | `/api/sources/:sid/url-rules` | 获取 URL 过滤规则 |
-| POST | `/api/sources/:sid/url-rules` | 新增 URL 过滤规则 |
+| POST | `/api/sources/:sid/url-rules` | 新增 URL 过滤规则，`pattern` 使用 JavaScript 正则表达式 |
 | POST | `/api/url-rules/:id/toggle` | 启用/禁用 URL 规则 |
 | DELETE | `/api/url-rules/:id` | 删除 URL 规则 |
 | POST | `/api/sources/:sid/url-rules/test` | 测试 URL 规则 |

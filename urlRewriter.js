@@ -1,7 +1,8 @@
 const db = require('./db');
+const { parseRegexPattern } = require('./regexPattern');
 
 function buildGlobalRegex(pattern) {
-  return new RegExp(pattern, 'g');
+  return parseRegexPattern(pattern, 'g');
 }
 
 function isValidAbsoluteUrl(url) {

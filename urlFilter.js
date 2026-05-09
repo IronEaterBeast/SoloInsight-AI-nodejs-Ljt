@@ -1,21 +1,11 @@
 const db = require('./db');
+const { parseRegexPattern } = require('./regexPattern');
 
 function matchRule(url, rule) {
   const pattern = rule.pattern || '';
 
   try {
-    switch (rule.match_type) {
-      case 'contains':
-        return url.includes(pattern);
-      case 'starts_with':
-        return url.startsWith(pattern);
-      case 'ends_with':
-        return url.endsWith(pattern);
-      case 'regex':
-        return new RegExp(pattern).test(url);
-      default:
-        return false;
-    }
+    return parseRegexPattern(pattern).test(url);
   } catch (err) {
     console.error('[URL规则] 匹配失败:', err);
     return false;
