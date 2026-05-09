@@ -1283,13 +1283,22 @@
     }
 
     function renderCleanTestResult(result) {
+      const steps = Array.isArray(result.cleanSteps) ? result.cleanSteps : [];
+      const stepHtml = steps.length
+        ? steps.map((step) => `<div class="card">
+            <h3>${escapeHtml(step.name || '-')}</h3>
+            <div class="meta">${escapeHtml(step.description || '')} | 字符数：${escapeHtml(String((step.text || '').length))}</div>
+            <div class="clean-preview">${escapeHtml(step.text || '')}</div>
+          </div>`).join('')
+        : `<div class="card">
+            <h3>清洗结果</h3>
+            <div class="clean-preview">${escapeHtml(result.cleanedContent || '')}</div>
+          </div>`;
       return `<div class="card">
         <div class="meta">标题：${escapeHtml(result.title || '-')}</div>
         <div class="meta">URL：<a href="${escapeHtml(result.url)}" target="_blank" rel="noreferrer">${escapeHtml(result.url)}</a></div>
         <div class="meta">原始 HTML 长度：${escapeHtml(result.rawLength || 0)} | 清洗后长度：${escapeHtml(result.cleanedLength || 0)} | 最大字符数：${escapeHtml(result.maxChars || '-')}</div>
-        <h3>清洗结果</h3>
-        <div class="clean-preview">${escapeHtml(result.cleanedContent || '')}</div>
-      </div>`;
+      </div>${stepHtml}`;
     }
 
     async function toggleUrlRule(id, isActive) {

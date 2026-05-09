@@ -7,7 +7,7 @@ const db = require('./db');
 const { filterUrls, testUrlRules } = require('./urlFilter');
 const { rewriteUrls, testUrlReplaceRules } = require('./urlRewriter');
 const { parseRegexPattern } = require('./regexPattern');
-const { preprocess } = require('./cleaner');
+const { debugCleanHtml, preprocess } = require('./cleaner');
 const { analyzePost } = require('./ai');
 const {
   calculateOpportunityScore,
@@ -746,6 +746,7 @@ app.post('/api/sources/:sid/clean-rules/test', asyncHandler(async (req, res) => 
     session = await launchBrowserSession();
     const post = await withTimeout(crawlPostPage(session.page, url), 45000, '打开测试页面超时');
     const cleanedContent = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
+    const cleanSteps = debugCleanHtml(post.rawContent, db.getCleanRules(source.id), config.MAX_CONTENT_CHARS);
 
     res.json({
       ok: true,
@@ -755,6 +756,7 @@ app.post('/api/sources/:sid/clean-rules/test', asyncHandler(async (req, res) => 
       cleanedLength: cleanedContent.length,
       maxChars: config.MAX_CONTENT_CHARS,
       cleanedContent,
+      cleanSteps,
     });
   } finally {
     if (session) {
