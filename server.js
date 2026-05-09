@@ -768,6 +768,54 @@ app.post('/api/sources/:sid/clean-rules/test', asyncHandler(async (req, res) => 
   }
 }));
 
+app.post('/api/sources/:sid/discover-test', asyncHandler(async (req, res) => {
+  const source = db.getSourceById(req.params.sid);
+  if (!source) {
+    return res.status(404).json({ error: 'source_not_found' });
+  }
+
+  let url;
+  try {
+    url = normalizeHttpUrl(req.body.url);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  const discoverLimit = normalizeDiscoverPageLimit(source.discover_page_limit, 1);
+  let session = null;
+  try {
+    session = await launchBrowserSession();
+    const listResult = crawler.crawlListPages
+      ? await crawler.crawlListPages(session.page, url, 1)
+      : { urls: await crawler.crawlListPage(session.page, url), crawledPages: 1 };
+    const listUrls = Array.isArray(listResult.urls) ? listResult.urls : [];
+    const rewrittenUrls = rewriteUrls(listUrls, source.id);
+    const filteredUrls = filterUrls(rewrittenUrls, source.id);
+    const existingObservedUrls = filteredUrls.filter((item) => db.urlObserved(item));
+    const candidateUrls = filteredUrls.filter((item) => !db.urlSeen(item) && !db.postExists(item));
+    const wouldAddUrls = candidateUrls.slice(0, discoverLimit);
+
+    res.json({
+      ok: true,
+      sourceId: source.id,
+      url,
+      discoverLimit,
+      crawledPages: listResult.crawledPages || 1,
+      links: listUrls.length,
+      rewritten: rewrittenUrls.length,
+      filtered: filteredUrls.length,
+      candidateCount: candidateUrls.length,
+      existingObservedCount: existingObservedUrls.length,
+      wouldAddCount: wouldAddUrls.length,
+      wouldAddUrls,
+    });
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
 app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
   setupSse(res);
 

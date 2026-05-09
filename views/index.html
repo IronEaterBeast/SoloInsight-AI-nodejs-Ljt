@@ -557,7 +557,7 @@
       <div class="section">
         <h2>采集触发</h2>
         <button id="discoverAllBtn">发现全部</button>
-        <button id="analyzeAllBtn" class="secondary">分析全部到期帖子</button>
+        <button id="analyzeAllBtn">分析全部到期帖子</button>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
 
@@ -714,6 +714,21 @@
     </div>
   </div>
 
+  <div id="discoverTestModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="discoverTestTitle">
+    <div class="modal wide">
+      <h3 id="discoverTestTitle">测试发现帖子</h3>
+      <p id="discoverTestSummary" class="meta"></p>
+      <form id="discoverTestForm">
+        <input name="url" placeholder="输入要测试的列表页URL" required style="min-width: min(680px, 100%);">
+        <button type="submit" class="secondary" id="runDiscoverTestBtn">测试发现</button>
+      </form>
+      <div id="discoverTestResult" style="margin-top: 12px;"></div>
+      <div class="pagination">
+        <button id="closeDiscoverTestBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div id="opportunityPostsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityPostsTitle">
     <div class="modal wide">
       <h3 id="opportunityPostsTitle">来源帖子</h3>
@@ -749,6 +764,7 @@
       cleanRules: [],
       crawling: false,
       clearTargetSource: null,
+      discoverTestSource: null,
       urlListSource: null,
       urlListPage: 1,
       urlListPageSize: 20,
@@ -1098,7 +1114,8 @@
             </label>
             <div class="actions" onclick="event.stopPropagation()">
               <button onclick="discoverSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>发现帖子</button>
-              <button class="secondary" onclick="analyzeSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>分析到期帖子</button>
+              <button class="secondary" onclick="openDiscoverTestModal(${source.id})" ${state.crawling ? 'disabled' : ''}>测试发现</button>
+              <button onclick="analyzeSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>分析到期帖子</button>
               <button class="secondary" onclick="openSourceUrlsModal(${source.id})">查看采集URL</button>
               <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空数据</button>
               <button class="danger" onclick="deleteSource(${source.id})" ${state.crawling ? 'disabled' : ''}>删除采集源</button>
@@ -1401,6 +1418,67 @@
       state.urlListPage = 1;
       state.urlListTotalPages = 1;
       $('#sourceUrlsList').innerHTML = '';
+    }
+
+    function renderDiscoverTestResult(result) {
+      const urls = result.wouldAddUrls || [];
+      const summary = [
+        `采集列表页 ${result.crawledPages || 0} 个`,
+        `提取链接 ${result.links || 0} 个`,
+        `正则替换去重后 ${result.rewritten || 0} 个`,
+        `规则过滤后 ${result.filtered || 0} 个`,
+        `可新增 ${result.candidateCount || 0} 个`,
+        `按发现上限将加入 ${result.wouldAddCount || 0} 个`,
+      ].join(' | ');
+      const rows = urls.length
+        ? `<div class="clean-preview">${escapeHtml(urls.join('\n'))}</div>`
+        : '<div class="empty">没有 URL 会加入观察池。</div>';
+      return `<div class="card">
+        <div class="meta">${escapeHtml(summary)}</div>
+        <h3>将加入观察池的URL</h3>
+        ${rows}
+      </div>`;
+    }
+
+    function openDiscoverTestModal(id) {
+      const source = state.sources.find((item) => item.id === id);
+      if (!source || state.crawling) return;
+      state.discoverTestSource = source;
+      $('#discoverTestSummary').textContent = `采集源：${source.name}`;
+      $('#discoverTestForm').url.value = source.url || '';
+      $('#discoverTestResult').innerHTML = '';
+      $('#discoverTestModal').classList.add('active');
+    }
+
+    function closeDiscoverTestModal() {
+      $('#discoverTestModal').classList.remove('active');
+      state.discoverTestSource = null;
+      $('#discoverTestResult').innerHTML = '';
+    }
+
+    async function runDiscoverTest(event) {
+      event.preventDefault();
+      const source = state.discoverTestSource;
+      if (!source) return;
+      const form = event.currentTarget;
+      const button = $('#runDiscoverTestBtn');
+      const data = Object.fromEntries(new FormData(form));
+      button.disabled = true;
+      button.textContent = '测试中...';
+      $('#discoverTestResult').innerHTML = '<div class="empty">正在打开列表页并计算候选URL...</div>';
+
+      try {
+        const result = await api(`/api/sources/${source.id}/discover-test`, {
+          method: 'POST',
+          body: JSON.stringify(data),
+        });
+        $('#discoverTestResult').innerHTML = renderDiscoverTestResult(result);
+      } catch (err) {
+        $('#discoverTestResult').innerHTML = `<div class="empty">测试失败：${escapeHtml(err.message)}</div>`;
+      } finally {
+        button.disabled = false;
+        button.textContent = '测试发现';
+      }
     }
 
     async function loadSourceUrls(page = state.urlListPage) {
@@ -1733,6 +1811,12 @@
     $('#closeSourceUrlsBtn').addEventListener('click', closeSourceUrlsModal);
     $('#sourceUrlsModal').addEventListener('click', (event) => {
       if (event.target.id === 'sourceUrlsModal') closeSourceUrlsModal();
+    });
+
+    $('#discoverTestForm').addEventListener('submit', runDiscoverTest);
+    $('#closeDiscoverTestBtn').addEventListener('click', closeDiscoverTestModal);
+    $('#discoverTestModal').addEventListener('click', (event) => {
+      if (event.target.id === 'discoverTestModal') closeDiscoverTestModal();
     });
 
     $('#prevOpportunityPostsBtn').addEventListener('click', () => loadOpportunityPosts(Math.max(1, state.opportunityPostListPage - 1)));
