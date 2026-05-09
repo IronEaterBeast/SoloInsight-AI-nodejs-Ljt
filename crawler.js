@@ -33,6 +33,33 @@ async function waitForStableLinkCount(page, {
   return lastCount;
 }
 
+async function waitForStableBodyText(page, {
+  timeoutMs = 10000,
+  intervalMs = 500,
+  stableIntervals = 3,
+} = {}) {
+  const startedAt = Date.now();
+  let lastLength = -1;
+  let stableCount = 0;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const length = await page.evaluate(() => document.body?.innerText?.length || 0).catch(() => 0);
+    if (length > 0 && length === lastLength) {
+      stableCount += 1;
+      if (stableCount >= stableIntervals) {
+        return length;
+      }
+    } else {
+      stableCount = 0;
+      lastLength = length;
+    }
+
+    await page.waitForTimeout(intervalMs);
+  }
+
+  return lastLength;
+}
+
 async function launchBrowser(chromeDebugUrl = config.CHROME_DEBUG_URL) {
   try {
     const browser = await chromium.connectOverCDP(chromeDebugUrl);
@@ -155,6 +182,9 @@ async function crawlPostPage(page, url) {
       timeout: 20000,
     });
 
+    await page.waitForSelector('body', { timeout: 10000 }).catch(() => null);
+    await waitForStableBodyText(page);
+
     const title = await page.title();
     const rawHtml = await page.$eval('body', (el) => el.innerHTML);
     await randomDelay();
@@ -183,4 +213,5 @@ module.exports = {
   crawlPostPage,
   randomDelay,
   waitForStableLinkCount,
+  waitForStableBodyText,
 };

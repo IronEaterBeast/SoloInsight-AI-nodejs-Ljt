@@ -393,7 +393,7 @@ async function analyzeDueSourcePosts(source, page, res) {
     sendLog(res, '正在打开文章页...');
     let post;
     try {
-      post = await withTimeout(crawlPostPage(page, url), 30000, '打开文章页超时');
+      post = await withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时');
     } catch (err) {
       stats.skipped += 1;
       db.markObservedUrlRetry(url, err.message);
@@ -744,7 +744,7 @@ app.post('/api/sources/:sid/clean-rules/test', asyncHandler(async (req, res) => 
   let session = null;
   try {
     session = await launchBrowserSession();
-    const post = await withTimeout(crawlPostPage(session.page, url), 30000, '打开测试页面超时');
+    const post = await withTimeout(crawlPostPage(session.page, url), 45000, '打开测试页面超时');
     const cleanedContent = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
 
     res.json({
