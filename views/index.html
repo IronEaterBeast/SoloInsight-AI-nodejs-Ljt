@@ -558,6 +558,7 @@
         <h2>采集触发</h2>
         <button id="discoverAllBtn">发现全部</button>
         <button id="analyzeAllBtn">分析全部到期帖子</button>
+        <div id="preflightPanel" class="notice" style="display: none; margin-top: 14px;"></div>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
 
@@ -757,6 +758,7 @@
       urlReplaceRules: [],
       cleanRules: [],
       crawling: false,
+      preflightTaskId: null,
       clearTargetSource: null,
       discoverTestSource: null,
       urlListSource: null,
@@ -854,6 +856,44 @@
       `;
       log.appendChild(item);
       log.scrollTop = log.scrollHeight;
+    }
+
+    function showPreflightPanel(payload) {
+      state.preflightTaskId = payload.taskId;
+      const pages = payload.pages || [];
+      const rows = pages.length
+        ? `<ul>${pages.map((page) => `<li>${escapeHtml(page.sourceName || '-')}: <a href="${escapeHtml(page.url)}" target="_blank" rel="noreferrer">${escapeHtml(page.url)}</a>${page.opened ? '' : `（打开失败：${escapeHtml(page.error || '')}）`}</li>`).join('')}</ul>`
+        : '';
+      $('#preflightPanel').style.display = 'block';
+      $('#preflightPanel').innerHTML = `
+        <strong>人工确认模式：任务已暂停</strong>
+        <div>${escapeHtml(payload.message || '请检查页面状态。')}</div>
+        ${rows}
+        <div class="actions" style="margin-top: 10px;">
+          <button id="continuePreflightBtn">确认继续</button>
+          <button id="cancelPreflightBtn" class="danger">取消任务</button>
+        </div>
+      `;
+      $('#continuePreflightBtn').addEventListener('click', () => resolvePreflight('continue'));
+      $('#cancelPreflightBtn').addEventListener('click', () => resolvePreflight('cancel'));
+    }
+
+    function hidePreflightPanel() {
+      state.preflightTaskId = null;
+      $('#preflightPanel').style.display = 'none';
+      $('#preflightPanel').innerHTML = '';
+    }
+
+    async function resolvePreflight(action) {
+      const taskId = state.preflightTaskId;
+      if (!taskId) return;
+      const continueBtn = $('#continuePreflightBtn');
+      const cancelBtn = $('#cancelPreflightBtn');
+      if (continueBtn) continueBtn.disabled = true;
+      if (cancelBtn) cancelBtn.disabled = true;
+      await api(`/api/preflight/${taskId}/${action}`, { method: 'POST' });
+      appendLog(action === 'continue' ? '已确认继续任务' : '已取消任务');
+      hidePreflightPanel();
     }
 
     function formatDbTime(value) {
@@ -1526,13 +1566,18 @@
             if (!line) continue;
             const payload = JSON.parse(line.slice(6));
             if (payload.type === 'log') appendLog(payload.message);
+            if (payload.type === 'paused_preflight') showPreflightPanel(payload);
             if (payload.type === 'ai_content') appendAiContentLog(payload);
-            if (payload.type === 'done') appendLog(`完成：${JSON.stringify(payload.stats)}`);
+            if (payload.type === 'done') {
+              hidePreflightPanel();
+              appendLog(`完成：${JSON.stringify(payload.stats)}`);
+            }
           }
         }
       } catch (err) {
         appendLog(`请求失败：${err.message}`);
       } finally {
+        hidePreflightPanel();
         state.crawling = false;
         button.disabled = false;
         await loadSources();

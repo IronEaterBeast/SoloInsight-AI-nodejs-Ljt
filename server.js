@@ -23,6 +23,7 @@ app.use(express.urlencoded({ extended: true }));
 db.initDb();
 
 const runtimeLogDir = path.join(__dirname, 'runtime-logs-delete-periodically');
+const preflightTasks = new Map();
 
 function appendRuntimeLog(message) {
   try {
@@ -44,6 +45,13 @@ function sendSse(res, payload) {
 function sendLog(res, message) {
   appendRuntimeLog(message);
   sendSse(res, { type: 'log', message });
+}
+
+class TaskCanceledError extends Error {
+  constructor(message = '任务已取消') {
+    super(message);
+    this.name = 'TaskCanceledError';
+  }
 }
 
 function sendAiContentLog(res, payload) {
@@ -216,6 +224,7 @@ async function launchBrowserSession() {
 
   return {
     browser,
+    context: page?.context?.(),
     page,
   };
 }
@@ -336,6 +345,84 @@ async function discoverSourcePosts(source, page, res) {
   }
 
   return stats;
+}
+
+function createPreflightTask() {
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  let resolveDecision;
+  const promise = new Promise((resolve) => {
+    resolveDecision = resolve;
+  });
+  preflightTasks.set(id, {
+    id,
+    createdAt: Date.now(),
+    resolveDecision,
+  });
+  return { id, promise };
+}
+
+async function openPreflightPages(session, entries) {
+  const opened = [];
+  const context = session.context || session.page?.context?.();
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    const page = i === 0 ? session.page : await context.newPage();
+    try {
+      await page.goto(entry.url, {
+        waitUntil: 'domcontentloaded',
+        timeout: 30000,
+      });
+      opened.push({ ...entry, opened: true });
+    } catch (err) {
+      opened.push({ ...entry, opened: false, error: err.message });
+    }
+  }
+  return opened;
+}
+
+function getFirstAnalyzeUrl(source) {
+  const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
+  if (articleLimit === 0) return null;
+  const observationDelayHours = normalizeObservationDelayHours(source.observation_delay_hours, 24);
+  const dueItems = db.getDueObservedUrls(source.id, 1, observationDelayHours);
+  return dueItems[0]?.url || null;
+}
+
+async function runPreflight(session, sources, mode, res) {
+  const entries = sources
+    .map((source) => {
+      const url = mode === 'analyze' ? getFirstAnalyzeUrl(source) : source.url;
+      if (!url) return null;
+      return {
+        sourceId: source.id,
+        sourceName: source.name,
+        mode,
+        url,
+      };
+    })
+    .filter(Boolean);
+
+  if (entries.length === 0) {
+    sendLog(res, '人工确认模式：没有需要预先打开的页面，直接继续任务');
+    return;
+  }
+
+  const openedPages = await openPreflightPages(session, entries);
+  const task = createPreflightTask();
+  sendLog(res, '人工确认模式：已打开每个采集源的第一个待执行页面，等待用户确认');
+  sendSse(res, {
+    type: 'paused_preflight',
+    taskId: task.id,
+    pages: openedPages,
+    message: '请检查每个页面是否已登录、是否通过 Cloudflare / 真人验证、是否能正常看到内容。',
+  });
+
+  const decision = await task.promise;
+  preflightTasks.delete(task.id);
+  if (decision !== 'continue') {
+    throw new TaskCanceledError();
+  }
+  sendLog(res, '人工确认完成，继续执行采集任务');
 }
 
 async function analyzeDueSourcePosts(source, page, res) {
@@ -521,6 +608,24 @@ app.get('/', (req, res) => {
 
 app.get('/api/sources', (req, res) => {
   res.json(db.getSources());
+});
+
+app.post('/api/preflight/:id/continue', (req, res) => {
+  const task = preflightTasks.get(req.params.id);
+  if (!task) {
+    return res.status(404).json({ error: 'preflight_task_not_found' });
+  }
+  task.resolveDecision('continue');
+  res.json({ ok: true });
+});
+
+app.post('/api/preflight/:id/cancel', (req, res) => {
+  const task = preflightTasks.get(req.params.id);
+  if (!task) {
+    return res.status(404).json({ error: 'preflight_task_not_found' });
+  }
+  task.resolveDecision('cancel');
+  res.json({ ok: true });
 });
 
 app.post('/api/sources', (req, res) => {
@@ -828,6 +933,7 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
 
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
+    await runPreflight(session, [source], 'discover', res);
 
     const stats = await processSource(source, session.page, res);
     await closeBrowserSession(session);
@@ -837,6 +943,12 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats });
     res.end();
   } catch (err) {
+    if (err instanceof TaskCanceledError) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true } });
+      res.end();
+      return;
+    }
     console.error('[采集] 失败:', err);
     sendLog(res, `采集失败：${err.message}`);
     appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message })}`);
@@ -863,6 +975,7 @@ app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) =
 
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
+    await runPreflight(session, [source], 'discover', res);
 
     const stats = await discoverSourcePosts(source, session.page, res);
     await closeBrowserSession(session);
@@ -872,6 +985,12 @@ app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) =
     sendSse(res, { type: 'done', stats });
     res.end();
   } catch (err) {
+    if (err instanceof TaskCanceledError) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true } });
+      res.end();
+      return;
+    }
     console.error('[发现帖子] 失败:', err);
     sendLog(res, `发现帖子失败：${err.message}`);
     appendRuntimeLog(`发现帖子完成：${JSON.stringify({ error: err.message })}`);
@@ -898,6 +1017,7 @@ app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) =>
 
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
+    await runPreflight(session, [source], 'analyze', res);
 
     const stats = await analyzeDueSourcePosts(source, session.page, res);
     await closeBrowserSession(session);
@@ -907,6 +1027,12 @@ app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) =>
     sendSse(res, { type: 'done', stats });
     res.end();
   } catch (err) {
+    if (err instanceof TaskCanceledError) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true } });
+      res.end();
+      return;
+    }
     console.error('[分析到期帖子] 失败:', err);
     sendLog(res, `分析到期帖子失败：${err.message}`);
     appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ error: err.message })}`);
@@ -930,6 +1056,7 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
     sendLog(res, '已连接Chrome');
 
     const sources = getActiveSources();
+    await runPreflight(session, sources, 'discover', res);
     for (const source of sources) {
       sendLog(res, `开始采集：${source.name}`);
       const stats = await processSource(source, session.page, res);
@@ -943,6 +1070,12 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
+    if (err instanceof TaskCanceledError) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
+      res.end();
+      return;
+    }
     console.error('[采集] 失败:', err);
     sendLog(res, `采集失败：${err.message}`);
     appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
@@ -966,6 +1099,7 @@ app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
     sendLog(res, '已连接Chrome');
 
     const sources = getActiveSources();
+    await runPreflight(session, sources, 'discover', res);
     for (const source of sources) {
       sendLog(res, `开始发现帖子：${source.name}`);
       const stats = await discoverSourcePosts(source, session.page, res);
@@ -979,6 +1113,12 @@ app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
+    if (err instanceof TaskCanceledError) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
+      res.end();
+      return;
+    }
     console.error('[发现帖子] 失败:', err);
     sendLog(res, `发现帖子失败：${err.message}`);
     appendRuntimeLog(`发现帖子完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
@@ -1002,6 +1142,7 @@ app.post('/api/crawl/all/analyze', asyncHandler(async (req, res) => {
     sendLog(res, '已连接Chrome');
 
     const sources = getActiveSources();
+    await runPreflight(session, sources, 'analyze', res);
     for (const source of sources) {
       sendLog(res, `开始分析到期帖子：${source.name}`);
       const stats = await analyzeDueSourcePosts(source, session.page, res);
@@ -1015,6 +1156,12 @@ app.post('/api/crawl/all/analyze', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
+    if (err instanceof TaskCanceledError) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
+      res.end();
+      return;
+    }
     console.error('[分析到期帖子] 失败:', err);
     sendLog(res, `分析到期帖子失败：${err.message}`);
     appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
