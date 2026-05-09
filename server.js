@@ -330,6 +330,10 @@ async function discoverSourcePosts(source, page, res) {
   stats.observedAdded = observedResult.added;
   stats.observedExisting = existingObservedCount + observedResult.existing;
   sendLog(res, `发现可新增观察帖子${stats.candidateUrls}个，本次按发现帖子上限取${stats.discovered}个，新增观察${stats.observedAdded}个，已在观察池${stats.observedExisting}个`);
+  const addedUrls = Array.isArray(observedResult.addedUrls) ? observedResult.addedUrls : [];
+  if (addedUrls.length > 0) {
+    sendLog(res, `本次新增观察URL：\n${addedUrls.join('\n')}`);
+  }
 
   return stats;
 }

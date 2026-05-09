@@ -817,17 +817,26 @@ function addObservedUrls(sourceId, urls) {
 
   const insertMany = db.transaction((items) => {
     let added = 0;
+    const addedUrls = [];
     for (const url of items) {
       const now = nowTimestamp();
-      added += insert.run(url, sourceId, now, now).changes;
+      const changes = insert.run(url, sourceId, now, now).changes;
+      if (changes > 0) {
+        added += changes;
+        addedUrls.push(url);
+      }
     }
-    return added;
+    return {
+      added,
+      addedUrls,
+    };
   });
 
-  const added = insertMany(urls);
+  const result = insertMany(urls);
   return {
-    added,
-    existing: urls.length - added,
+    added: result.added,
+    existing: urls.length - result.added,
+    addedUrls: result.addedUrls,
   };
 }
 
