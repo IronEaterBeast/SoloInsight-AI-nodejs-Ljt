@@ -776,6 +776,23 @@ app.get('/api/sources/:id/collected-urls', (req, res) => {
   res.json(db.getSourceCollectedUrls(source.id, page, pageSize));
 });
 
+app.delete('/api/sources/:id/observed-url', (req, res) => {
+  const source = db.getSourceById(req.params.id);
+  if (!source) {
+    return res.status(404).json({ error: 'source_not_found' });
+  }
+
+  let url;
+  try {
+    url = normalizeHttpUrl(req.body.url);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  const result = db.deleteObservedUrl(source.id, url);
+  res.json({ ok: true, deleted: result.changes });
+});
+
 app.get('/api/sources/:sid/url-rules', (req, res) => {
   res.json(db.getUrlRules(req.params.sid));
 });

@@ -1454,13 +1454,18 @@
         if (item.url_status === 'processed') return 'processed';
         return '';
       };
+      const renderUrlActions = (item) => {
+        if (item.url_status !== 'observing') return '-';
+        return `<button class="danger small" data-url="${escapeHtml(item.url)}" onclick="deleteObservedUrl(this.dataset.url)">删除</button>`;
+      };
       return `<table>
-        <thead><tr><th>采集时间</th><th>URL</th><th>入库帖子</th><th>状态</th></tr></thead>
+        <thead><tr><th>采集时间</th><th>URL</th><th>入库帖子</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>${items.map((item) => `<tr class="url-row ${urlStatusClass(item)}">
           <td>${escapeHtml(formatDbTime(item.collected_at || item.processed_at))}</td>
           <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
           <td>${escapeHtml(item.post_id || '-')}</td>
           <td class="url-status">${renderUrlStatus(item)}</td>
+          <td>${renderUrlActions(item)}</td>
         </tr>`).join('')}</tbody>
       </table>`;
     }
@@ -1618,6 +1623,19 @@
       $('#sourceUrlsPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
       $('#prevSourceUrlsBtn').disabled = data.page <= 1;
       $('#nextSourceUrlsBtn').disabled = data.page >= data.totalPages;
+    }
+
+    async function deleteObservedUrl(url) {
+      const source = state.urlListSource;
+      if (!source || !url) return;
+      if (!confirm(`确认删除这个观察中的 URL 吗？\n${url}`)) return;
+
+      await api(`/api/sources/${source.id}/observed-url`, {
+        method: 'DELETE',
+        body: JSON.stringify({ url }),
+      });
+      await loadSourceUrls(state.urlListPage);
+      await loadSources();
     }
 
     async function postSse(url, button) {

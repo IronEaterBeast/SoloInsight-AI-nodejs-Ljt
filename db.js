@@ -891,6 +891,16 @@ function markObservedUrlRetry(url, error) {
   `).run(String(error || '').slice(0, 500), url);
 }
 
+function deleteObservedUrl(sourceId, url) {
+  return db.prepare(`
+    DELETE FROM seen_urls
+    WHERE source_id = ?
+      AND url = ?
+      AND status = 'observing'
+      AND post_id IS NULL
+  `).run(sourceId, url);
+}
+
 function markUrlsSeen(urls, sourceId) {
   if (!Array.isArray(urls) || urls.length === 0) return;
 
@@ -1423,6 +1433,7 @@ module.exports = {
   getDueObservedUrls,
   markObservedUrlDone,
   markObservedUrlRetry,
+  deleteObservedUrl,
   markUrlsSeen,
   markSeenUrlPost,
   postExists,
