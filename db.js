@@ -63,8 +63,8 @@ function migrateTimestampColumn(table, column) {
   const migrate = db.transaction((items) => {
     for (const row of items) {
       const timestamp = toTimestamp(row.value);
-      if (timestamp !== null && String(timestamp) !== String(row.value)) {
-        update.run(String(timestamp), row.__rowid);
+      if (timestamp !== null) {
+        update.run(timestamp, row.__rowid);
       }
     }
   });
@@ -81,6 +81,7 @@ function migrateTimestampColumns() {
     posts: ['crawled_at'],
     opportunities: ['created_at'],
     post_opportunities: ['created_at'],
+    opportunity_vectors: ['created_at'],
     rejected_patterns: ['created_at'],
     hard_reject_rules: ['created_at'],
   };
@@ -104,6 +105,7 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
     posts: ['crawled_at'],
     opportunities: ['created_at'],
     post_opportunities: ['created_at'],
+    opportunity_vectors: ['created_at'],
     rejected_patterns: ['created_at'],
     hard_reject_rules: ['created_at'],
   };
@@ -123,7 +125,7 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
 
       const offsetMs = -new Date(value).getTimezoneOffset() * 60 * 1000;
       if (offsetMs === 0) continue;
-      update.run(String(value + offsetMs), row.__rowid);
+      update.run(value + offsetMs, row.__rowid);
     }
   });
 
@@ -134,6 +136,275 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
   }
 
   setMeta(migrationKey, 'done');
+}
+
+const timestampTableDefinitions = {
+  sources: {
+    timestampColumns: ['last_crawled_at', 'deleted_at', 'created_at'],
+    createSql: `
+      CREATE TABLE sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL UNIQUE,
+        is_active INTEGER DEFAULT 1,
+        hit_rate REAL DEFAULT 0.0,
+        max_pages INTEGER DEFAULT 3,
+        discover_page_limit INTEGER DEFAULT 1,
+        observation_delay_hours REAL DEFAULT 24,
+        source_type TEXT DEFAULT 'auto',
+        last_crawled_at INTEGER,
+        deleted_at INTEGER,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+      )
+    `,
+  },
+  url_rules: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE url_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER NOT NULL,
+        rule_type TEXT NOT NULL,
+        match_type TEXT NOT NULL,
+        pattern TEXT NOT NULL,
+        description TEXT,
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        FOREIGN KEY (source_id) REFERENCES sources(id)
+      )
+    `,
+  },
+  url_replace_rules: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE url_replace_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER NOT NULL,
+        pattern TEXT NOT NULL,
+        replacement TEXT DEFAULT '',
+        description TEXT,
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        FOREIGN KEY (source_id) REFERENCES sources(id)
+      )
+    `,
+  },
+  content_clean_rules: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE content_clean_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER NOT NULL,
+        rule_type TEXT NOT NULL,
+        pattern TEXT NOT NULL,
+        description TEXT,
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        FOREIGN KEY (source_id) REFERENCES sources(id)
+      )
+    `,
+  },
+  seen_urls: {
+    timestampColumns: ['seen_at', 'discovered_at', 'processed_at'],
+    createSql: `
+      CREATE TABLE seen_urls (
+        url TEXT PRIMARY KEY,
+        source_id INTEGER,
+        seen_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        status TEXT DEFAULT 'processed',
+        discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        post_id INTEGER,
+        last_error TEXT,
+        processed_at INTEGER
+      )
+    `,
+  },
+  posts: {
+    timestampColumns: ['crawled_at'],
+    createSql: `
+      CREATE TABLE posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER,
+        url TEXT NOT NULL UNIQUE,
+        title TEXT,
+        is_valuable INTEGER DEFAULT 0,
+        crawled_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        FOREIGN KEY (source_id) REFERENCES sources(id)
+      )
+    `,
+  },
+  opportunities: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE opportunities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT,
+        source_type TEXT,
+        opportunity_type TEXT,
+        target_user TEXT,
+        pain_point TEXT,
+        solution TEXT,
+        why_now TEXT,
+        evidence TEXT,
+        business_model TEXT,
+        traffic_channel TEXT,
+        required_skills TEXT,
+        required_capital TEXT,
+        market_stage TEXT,
+        china_advantage TEXT,
+        solo_score INTEGER,
+        sales_dependency INTEGER,
+        automation_potential INTEGER,
+        asset_potential INTEGER,
+        competition_risk INTEGER,
+        speed_to_money INTEGER,
+        overall_score REAL,
+        risk_points TEXT,
+        next_validation_steps TEXT,
+        label TEXT DEFAULT 'pending',
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+      )
+    `,
+  },
+  post_opportunities: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE post_opportunities (
+        post_id INTEGER NOT NULL,
+        opportunity_id INTEGER NOT NULL,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        PRIMARY KEY (post_id, opportunity_id),
+        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+        FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
+      )
+    `,
+  },
+  opportunity_vectors: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE opportunity_vectors (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        opportunity_id INTEGER NOT NULL UNIQUE,
+        vector TEXT NOT NULL,
+        model TEXT DEFAULT 'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
+      )
+    `,
+  },
+  rejected_patterns: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE rejected_patterns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT,
+        reason TEXT,
+        embedding BLOB,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+      )
+    `,
+  },
+  hard_reject_rules: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE hard_reject_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        keyword TEXT NOT NULL,
+        description TEXT,
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+      )
+    `,
+  },
+};
+
+function quoteIdentifier(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+function tableNeedsTimestampRebuild(table, timestampColumns) {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+  if (!exists) return false;
+
+  const columns = db.prepare(`PRAGMA table_info(${quoteIdentifier(table)})`).all();
+  for (const column of timestampColumns) {
+    const info = columns.find((item) => item.name === column);
+    if (!info) continue;
+    if (String(info.type || '').toUpperCase() !== 'INTEGER') return true;
+    const badValue = db
+      .prepare(`
+        SELECT 1
+        FROM ${quoteIdentifier(table)}
+        WHERE ${quoteIdentifier(column)} IS NOT NULL
+          AND typeof(${quoteIdentifier(column)}) NOT IN ('integer', 'real')
+        LIMIT 1
+      `)
+      .get();
+    if (badValue) return true;
+  }
+
+  return false;
+}
+
+function rebuildTimestampTable(table, definition) {
+  const oldColumns = db.prepare(`PRAGMA table_info(${quoteIdentifier(table)})`).all().map((column) => column.name);
+  if (oldColumns.length === 0) return;
+
+  const rows = db.prepare(`SELECT * FROM ${quoteIdentifier(table)}`).all();
+  const newTable = `${table}_timestamp_new`;
+
+  db.exec(`DROP TABLE IF EXISTS ${quoteIdentifier(newTable)}`);
+  db.exec(definition.createSql.replace(new RegExp(`CREATE TABLE\\s+${table}\\b`, 'i'), `CREATE TABLE ${quoteIdentifier(newTable)}`));
+
+  const newColumns = db.prepare(`PRAGMA table_info(${quoteIdentifier(newTable)})`).all().map((column) => column.name);
+  const insertColumns = newColumns.filter((column) => oldColumns.includes(column));
+  if (insertColumns.length > 0) {
+    const insert = db.prepare(`
+      INSERT INTO ${quoteIdentifier(newTable)}
+        (${insertColumns.map(quoteIdentifier).join(', ')})
+      VALUES
+        (${insertColumns.map((column) => `@${column}`).join(', ')})
+    `);
+
+    for (const row of rows) {
+      const normalized = {};
+      for (const column of insertColumns) {
+        normalized[column] = definition.timestampColumns.includes(column)
+          ? toTimestamp(row[column])
+          : row[column];
+      }
+      insert.run(normalized);
+    }
+  }
+
+  db.exec(`DROP TABLE ${quoteIdentifier(table)}`);
+  db.exec(`ALTER TABLE ${quoteIdentifier(newTable)} RENAME TO ${quoteIdentifier(table)}`);
+
+  const idColumn = newColumns.includes('id') ? 'id' : null;
+  if (idColumn) {
+    const maxId = db.prepare(`SELECT MAX(id) AS max_id FROM ${quoteIdentifier(table)}`).get().max_id;
+    if (maxId !== null && maxId !== undefined) {
+      db.prepare('DELETE FROM sqlite_sequence WHERE name = ?').run(table);
+      db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(table, maxId);
+    }
+  }
+}
+
+function normalizeTimestampSchemas() {
+  db.pragma('foreign_keys = OFF');
+  const rebuild = db.transaction(() => {
+    for (const [table, definition] of Object.entries(timestampTableDefinitions)) {
+      if (tableNeedsTimestampRebuild(table, definition.timestampColumns)) {
+        rebuildTimestampTable(table, definition);
+      }
+    }
+  });
+
+  try {
+    rebuild();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
 }
 
 function initDb() {
@@ -309,10 +580,10 @@ function initDb() {
   const seenUrlColumns = db.prepare('PRAGMA table_info(seen_urls)').all().map((column) => column.name);
   const seenUrlMigrations = [
     ['status', "TEXT DEFAULT 'processed'"],
-    ['discovered_at', 'TEXT'],
+    ['discovered_at', 'INTEGER'],
     ['post_id', 'INTEGER'],
     ['last_error', 'TEXT'],
-    ['processed_at', 'TEXT'],
+    ['processed_at', 'INTEGER'],
   ];
 
   for (const [column, definition] of seenUrlMigrations) {
@@ -606,6 +877,8 @@ function initDb() {
 
   migrateTimestampColumns();
   fixPreviouslyLocalParsedUtcTimestamps();
+  normalizeTimestampSchemas();
+  migrateTimestampColumns();
 }
 
 function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1) {
