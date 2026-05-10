@@ -28,7 +28,7 @@
 6. AI 根据用户画像提炼最多 3 个创业机会。
 7. 程序根据 Web 界面配置的硬过滤关键词执行过滤；未配置关键词时不做关键词硬拒绝。
 8. 程序重新计算 `overall_score`，不完全相信 AI 返回的分数。
-9. 通过过滤的机会写入 `opportunities`，并用 `post_opportunities` 记录来源帖子和机会的对应关系。
+9. 通过过滤的机会先生成本地向量，与历史机会向量比较；相似度超过 `SIMILARITY_THRESHOLD` 时复用已有机会，只新增 `post_opportunities` 来源关联，否则写入新 `opportunities` 并保存向量。
 10. 在“机会情报”页筛选、分页查看，并给机会打标签。
 
 ## 初次使用
@@ -369,6 +369,7 @@ speed * 0.13 +
 | `posts` | 采集并入库的帖子元数据；不保存清洗正文和原始 HTML |
 | `opportunities` | 创业机会情报表 |
 | `post_opportunities` | 帖子和机会的关联表，用于追溯每个机会来自哪些帖子 |
+| `opportunity_vectors` | 机会向量表，单独保存向量及其所属 `opportunity_id`，用于避免相似机会重复入库 |
 | `rejected_patterns` | 拒绝记录，保存拒绝标题和原因 |
 | `hard_reject_rules` | Web 可配置的硬过滤关键词 |
 
@@ -451,7 +452,7 @@ speed * 0.13 +
 
 ## 注意事项
 
-- 向量模型首次运行会自动下载，缓存保存在项目目录 `data/models`。
+- 向量模型首次运行会自动下载，缓存保存在项目目录 `data/models`；机会向量单独保存在 `opportunity_vectors` 表，用于相似机会合并。
 - `start_chrome.bat` 使用独立 `data/chrome-profile`，不影响日常 Chrome。
 - `data/chrome-profile` 会保存登录状态，但网站仍可能要求重新登录或重新通过访问验证。
 - `test.js` 只用于验证采集模块，不写入数据库，也不会调用 AI。

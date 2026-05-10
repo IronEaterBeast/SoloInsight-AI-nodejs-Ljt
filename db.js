@@ -251,6 +251,15 @@ function initDb() {
       FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS opportunity_vectors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      opportunity_id INTEGER NOT NULL UNIQUE,
+      vector TEXT NOT NULL,
+      model TEXT DEFAULT 'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+      FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS rejected_patterns (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT,
@@ -714,6 +723,7 @@ function deleteSource(sourceId) {
 function resetDatabase() {
   const reset = db.transaction(() => {
     const tables = [
+      'opportunity_vectors',
       'post_opportunities',
       'posts',
       'opportunities',
@@ -1032,6 +1042,42 @@ function addPostOpportunity(postId, opportunityId) {
   return db
     .prepare('INSERT OR IGNORE INTO post_opportunities (post_id, opportunity_id) VALUES (?, ?)')
     .run(postId, opportunityId);
+}
+
+function addOpportunityVector(opportunityId, vectorArray, model = 'Xenova/paraphrase-multilingual-MiniLM-L12-v2') {
+  return db
+    .prepare(`
+      INSERT OR REPLACE INTO opportunity_vectors
+        (opportunity_id, vector, model)
+      VALUES
+        (?, ?, ?)
+    `)
+    .run(opportunityId, JSON.stringify(vectorArray), model);
+}
+
+function getAllOpportunityVectors() {
+  const rows = db
+    .prepare(`
+      SELECT opportunity_id, vector
+      FROM opportunity_vectors
+      ORDER BY opportunity_id ASC
+    `)
+    .all();
+
+  return rows
+    .map((row) => {
+      try {
+        return {
+          directionId: row.opportunity_id,
+          opportunityId: row.opportunity_id,
+          vector: JSON.parse(row.vector),
+        };
+      } catch (err) {
+        console.error('[向量] 机会向量解析失败:', row.opportunity_id, err.message);
+        return null;
+      }
+    })
+    .filter(Boolean);
 }
 
 function parseJsonArray(value) {
@@ -1383,6 +1429,8 @@ module.exports = {
   addPost,
   addOpportunity,
   addPostOpportunity,
+  addOpportunityVector,
+  getAllOpportunityVectors,
   getOpportunities,
   updateOpportunityLabel,
   getOpportunityById,

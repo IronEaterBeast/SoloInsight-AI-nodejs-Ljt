@@ -10,6 +10,11 @@ const { parseRegexPattern } = require('./regexPattern');
 const { debugCleanHtml, preprocess } = require('./cleaner');
 const { analyzePost } = require('./ai');
 const {
+  encode,
+  findSimilarDirection,
+  isModelLoaded,
+} = require('./vectorizer');
+const {
   calculateOpportunityScore,
   hardRejectOpportunity,
 } = require('./opportunityRules');
@@ -64,6 +69,22 @@ function sendAiContentLog(res, payload) {
     length: content.length,
     content,
   });
+}
+
+function buildOpportunityVectorText(opportunity) {
+  return [
+    opportunity.title,
+    opportunity.summary,
+    opportunity.opportunity_type,
+    opportunity.target_user,
+    opportunity.pain_point,
+    opportunity.solution,
+    opportunity.why_now,
+    opportunity.business_model,
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 1200);
 }
 
 function setupSse(res) {
@@ -570,12 +591,41 @@ async function analyzeDueSourcePosts(source, page, res) {
     const postRecord = db.addPost(source.id, url, post.title, 1);
 
     for (const opportunity of opportunities) {
-      const opportunityId = db.addOpportunity(opportunity);
+      let opportunityId = null;
+      let vector = null;
+
+      try {
+        if (!isModelLoaded()) {
+          sendLog(res, '正在加载本地向量模型，首次加载可能需要较长时间...');
+        }
+
+        sendLog(res, `正在生成机会向量："${opportunity.title}"`);
+        vector = await encode(buildOpportunityVectorText(opportunity));
+        sendLog(res, '机会向量生成完成，开始相似机会匹配');
+
+        opportunityId = findSimilarDirection(
+          vector,
+          db.getAllOpportunityVectors(),
+          config.SIMILARITY_THRESHOLD,
+        );
+      } catch (err) {
+        sendLog(res, `机会向量处理失败，将按新机会入库：${err.message}`);
+      }
+
+      if (opportunityId) {
+        stats.merged += 1;
+        sendLog(res, `合并至已有机会："${opportunity.title}"`);
+      } else {
+        opportunityId = db.addOpportunity(opportunity);
+        if (vector) {
+          db.addOpportunityVector(opportunityId, vector);
+        }
+        stats.created += 1;
+        sendLog(res, `新机会："${opportunity.title}"`);
+      }
       db.addPostOpportunity(postRecord.id, opportunityId);
       stats.opportunities += 1;
 
-      stats.created += 1;
-      sendLog(res, `新机会"${opportunity.title}"`);
     }
 
     db.markUrlsSeen([url], source.id);
