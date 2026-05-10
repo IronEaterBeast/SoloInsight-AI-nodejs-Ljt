@@ -366,6 +366,42 @@
       color: #46576a;
     }
 
+    .validation-mode-quote {
+      min-height: 42vh;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 28px;
+      text-align: center;
+    }
+
+    .validation-mode-quote.active {
+      display: flex;
+    }
+
+    .validation-mode-quote blockquote {
+      margin: 0;
+      color: var(--ink);
+      font-size: clamp(30px, 5vw, 64px);
+      line-height: 1.15;
+      font-weight: 800;
+      letter-spacing: 0;
+    }
+
+    .quiet-action {
+      border-color: transparent;
+      background: transparent;
+      color: rgba(71, 65, 53, 0.48);
+      font-size: 12px;
+      box-shadow: none;
+    }
+
+    .quiet-action:hover {
+      color: var(--ink);
+      background: rgba(71, 65, 53, 0.06);
+    }
+
     .url-row .url-status {
       font-weight: 600;
     }
@@ -491,6 +527,10 @@
     </nav>
 
     <section id="panel-opportunities" class="panel active">
+      <div class="toolbar" id="opportunityModeToolbar">
+        <button type="button" id="startValidationModeBtn">开始进入验证一个方向模式</button>
+      </div>
+      <div id="opportunityBrowseMode">
       <div class="toolbar">
         <form id="opportunityFilterForm">
           <input name="minScore" type="number" min="0" max="10" step="0.1" placeholder="最低总分">
@@ -551,6 +591,11 @@
         <button id="prevOpportunityBtn" class="secondary">上一页</button>
         <span class="meta" id="opportunityPageInfo"></span>
         <button id="nextOpportunityBtn" class="secondary">下一页</button>
+      </div>
+      </div>
+      <div id="opportunityValidationMode" class="validation-mode-quote">
+        <blockquote>14天给自己一个机会。</blockquote>
+        <button type="button" id="exitValidationModeBtn" class="quiet-action">恢复查看机会模式</button>
       </div>
     </section>
 
@@ -782,6 +827,7 @@
       opportunityPostListPage: 1,
       opportunityPostListPageSize: 20,
       opportunityPostListTotalPages: 1,
+      opportunityValidationMode: localStorage.getItem('opportunityValidationMode') === '1',
     };
 
     const opportunityLabelText = {
@@ -829,13 +875,41 @@
       document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.dataset.tab === tab));
       document.querySelectorAll('.panel').forEach((item) => item.classList.toggle('active', item.id === `panel-${tab}`));
 
-      if (tab === 'opportunities') loadOpportunities(1);
+      if (tab === 'opportunities') {
+        renderOpportunityMode();
+        if (!state.opportunityValidationMode) loadOpportunities(1);
+      }
       if (tab === 'manage') {
         loadSources();
         loadHardRejectRules();
       }
       if (tab === 'settings') $('#settingsNotice').style.display = 'none';
       if (tab === 'stats') loadStats();
+    }
+
+    function renderOpportunityMode() {
+      const browse = $('#opportunityBrowseMode');
+      const validation = $('#opportunityValidationMode');
+      const toolbar = $('#opportunityModeToolbar');
+      if (!browse || !validation || !toolbar) return;
+
+      browse.style.display = state.opportunityValidationMode ? 'none' : '';
+      toolbar.style.display = state.opportunityValidationMode ? 'none' : '';
+      validation.classList.toggle('active', state.opportunityValidationMode);
+    }
+
+    function enterOpportunityValidationMode() {
+      state.opportunityValidationMode = true;
+      localStorage.setItem('opportunityValidationMode', '1');
+      renderOpportunityMode();
+    }
+
+    function exitOpportunityValidationMode() {
+      if (!confirm('确认恢复查看机会模式吗？')) return;
+      state.opportunityValidationMode = false;
+      localStorage.removeItem('opportunityValidationMode');
+      renderOpportunityMode();
+      loadOpportunities(state.opportunityPage).catch((err) => console.error(err));
     }
 
     function appendLog(message) {
@@ -1045,6 +1119,10 @@
     }
 
     async function loadOpportunities(page = state.opportunityPage) {
+      if (state.opportunityValidationMode) {
+        renderOpportunityMode();
+        return;
+      }
       const data = await api(`/api/opportunities?${opportunityFilterQuery(page).toString()}`);
       const list = data.items || [];
       $('#opportunityList').innerHTML = list.length
@@ -1779,6 +1857,8 @@
       $('#opportunityFilterForm').reset();
       loadOpportunities(1);
     });
+    $('#startValidationModeBtn').addEventListener('click', enterOpportunityValidationMode);
+    $('#exitValidationModeBtn').addEventListener('click', exitOpportunityValidationMode);
 
     $('#sourceForm').addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -1989,6 +2069,7 @@
     $('#prevOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.max(1, state.opportunityPage - 1)));
     $('#nextOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.min(state.opportunityTotalPages, state.opportunityPage + 1)));
 
+    renderOpportunityMode();
     loadOpportunities(1).catch((err) => console.error(err));
   </script>
 </body>
