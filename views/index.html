@@ -1360,7 +1360,7 @@
       return `<div class="card">
         <div class="meta">标题：${escapeHtml(result.title || '-')}</div>
         <div class="meta">URL：<a href="${escapeHtml(result.url)}" target="_blank" rel="noreferrer">${escapeHtml(result.url)}</a></div>
-        <div class="meta">原始 HTML 长度：${escapeHtml(result.rawLength || 0)} | 清洗后长度：${escapeHtml(result.cleanedLength || 0)} | 最大字符数：${escapeHtml(result.maxChars || '-')}</div>
+        <div class="meta">原始 HTML 长度：${escapeHtml(result.rawLength || 0)} | 清洗后 HTML 长度：${escapeHtml(result.cleanedLength || 0)} | 最大字符数：${escapeHtml(result.maxChars || '-')}</div>
       </div>${stepHtml}`;
     }
 

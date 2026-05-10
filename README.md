@@ -221,7 +221,7 @@ id DESC
 - 配置 URL 正则替换规则
 - 配置 URL 过滤规则
 - 配置内容清洗规则
-- 输入 URL 测试当前内容清洗规则，查看采集原始 HTML、`content_root` 后、`css_selector` 后、`keyword` 后和最终纯文本结果
+- 输入 URL 测试当前内容清洗规则，查看采集原始 HTML、`content_root` 后、`css_selector` 后、`keyword` 后和最终轻量 HTML
 - 配置硬过滤关键词
 
 采集分两步执行：
@@ -249,7 +249,9 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 
 如果没有启用 `content_root` 规则，系统会继续从整页 `body` 提取文本。论坛类网站建议优先配置正文区域规则，再用删除规则清理签名、引用和广告。
 
-“测试清洗”会展示分步结果：前几步显示用于规则匹配的 HTML，最后一步显示送入 AI 前的纯文本。这样可以判断是页面采集、正文区域选择、CSS 删除、关键词删除还是最终截断出了问题。
+“测试清洗”会展示分步结果：前几步显示用于规则匹配的 HTML，最后一步显示送入 AI 前的轻量 HTML。这样可以判断是页面采集、正文区域选择、CSS 删除、关键词删除还是最终截断出了问题。
+
+内容页清洗最终不再输出纯文本，而是输出轻量语义 HTML：删除高噪音标签及其内容，保留其它内容标签，移除所有属性并压缩空白。这样能保留标题、段落、列表和容器边界，避免多段内容粘连，同时减少样式和行为噪音。
 
 ## Source Type
 
@@ -428,7 +430,7 @@ speed * 0.13 +
 | POST | `/api/sources/:sid/clean-rules` | 新增内容清洗规则 |
 | POST | `/api/clean-rules/:id/toggle` | 启用/禁用清洗规则 |
 | DELETE | `/api/clean-rules/:id` | 删除清洗规则 |
-| POST | `/api/sources/:sid/clean-rules/test` | 测试内容页采集和清洗规则，返回采集 HTML、各清洗步骤和最终纯文本 |
+| POST | `/api/sources/:sid/clean-rules/test` | 测试内容页采集和清洗规则，返回采集 HTML、各清洗步骤和最终轻量 HTML |
 | POST | `/api/sources/:sid/discover-test` | 测试发现帖子流程，预览指定列表页会有哪些 URL 加入观察池，不写入数据 |
 | POST | `/api/preflight/:id/continue` | 人工确认模式下确认继续当前采集任务 |
 | POST | `/api/preflight/:id/cancel` | 人工确认模式下取消当前采集任务 |
