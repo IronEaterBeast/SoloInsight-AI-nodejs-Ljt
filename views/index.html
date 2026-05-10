@@ -367,12 +367,12 @@
     }
 
     .validation-mode-quote {
-      min-height: 42vh;
+      min-height: 70vh;
       display: none;
-      align-items: center;
+      align-items: stretch;
       justify-content: center;
       flex-direction: column;
-      gap: 28px;
+      gap: 0;
       text-align: center;
     }
 
@@ -381,6 +381,10 @@
     }
 
     .validation-mode-quote blockquote {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       margin: 0;
       color: var(--ink);
       font-size: clamp(30px, 5vw, 64px);
@@ -389,17 +393,19 @@
       letter-spacing: 0;
     }
 
-    .quiet-action {
-      border-color: transparent;
-      background: transparent;
-      color: rgba(71, 65, 53, 0.48);
+    button.quiet-action {
+      border-color: transparent !important;
+      background: transparent !important;
+      color: rgba(36, 32, 24, 0.035);
       font-size: 12px;
       box-shadow: none;
+      align-self: center;
+      margin-top: auto;
     }
 
-    .quiet-action:hover {
-      color: var(--ink);
-      background: rgba(71, 65, 53, 0.06);
+    button.quiet-action:hover {
+      color: rgba(36, 32, 24, 0.22);
+      background: rgba(247, 240, 223, 0.12);
     }
 
     .url-row .url-status {
@@ -594,7 +600,7 @@
       </div>
       </div>
       <div id="opportunityValidationMode" class="validation-mode-quote">
-        <blockquote>14天给自己一个机会。</blockquote>
+        <blockquote>14天给自己一个机会。不要把“优化创业发现系统”伪装成“在创业”，一直认为还有更好的机会，也许是在欺骗自己逃避真实挑战。实现创业才是真正挑战。永远看机会，永远不成功。</blockquote>
         <button type="button" id="exitValidationModeBtn" class="quiet-action">恢复查看机会模式</button>
       </div>
     </section>
