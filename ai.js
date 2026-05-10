@@ -148,9 +148,6 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
 
 如果原内容竞争激烈，要尝试寻找更轻资产、更适合单人验证的上下游或配套机会。
 
-已判断不适合的方向如下，若高度相似请判定无价值：
-${rejectedSummary || ''}
-
 只返回JSON，不要markdown，不要解释。`,
         },
         {
