@@ -348,7 +348,43 @@
     }
 
     .log-line {
+      padding: 1px 4px;
+      border-left: 3px solid transparent;
       min-height: 1.6em;
+    }
+
+    .log-line.opportunity-new {
+      border-left-color: #66d38f;
+      color: #bff7cf;
+      font-weight: 700;
+      background: rgba(80, 180, 112, 0.12);
+    }
+
+    .log-line.opportunity-merged {
+      border-left-color: #8bc8ff;
+      color: #c8e7ff;
+      font-weight: 700;
+      background: rgba(83, 152, 213, 0.14);
+    }
+
+    .log-line.error {
+      border-left-color: #ff715d;
+      color: #ffd1c9;
+      font-weight: 800;
+      background: rgba(255, 90, 72, 0.18);
+    }
+
+    .log-line.success {
+      border-left-color: #d8be67;
+      color: #ffe9a8;
+      font-weight: 700;
+      background: rgba(216, 190, 103, 0.12);
+    }
+
+    .log-line.skipped {
+      border-left-color: #a49378;
+      color: #d5c6aa;
+      background: rgba(164, 147, 120, 0.1);
     }
 
     .url-row.observing {
@@ -923,10 +959,20 @@
       if (!log) return;
       const time = new Date().toLocaleTimeString();
       const line = document.createElement('div');
-      line.className = 'log-line';
+      line.className = `log-line ${getLogLineClass(message)}`.trim();
       line.innerHTML = linkifyLogText(`[${time}] ${message}`);
       log.appendChild(line);
       log.scrollTop = log.scrollHeight;
+    }
+
+    function getLogLineClass(message) {
+      const text = String(message || '');
+      if (text.includes('合并至已有机会')) return 'opportunity-merged';
+      if (text.includes('新机会')) return 'opportunity-new';
+      if (/(失败|错误|异常|超时|source_not_found|error)/i.test(text)) return 'error';
+      if (/(完成|成功|已确认|已连接|已保存|已重置)/.test(text)) return 'success';
+      if (/(跳过|无价值|被硬过滤|取消)/.test(text)) return 'skipped';
+      return '';
     }
 
     function appendAiContentLog(payload) {
