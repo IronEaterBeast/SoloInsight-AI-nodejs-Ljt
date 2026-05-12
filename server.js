@@ -44,6 +44,7 @@ function appendRuntimeLog(message) {
 }
 
 function sendSse(res, payload) {
+  if (res.destroyed || res.writableEnded) return;
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
@@ -87,11 +88,38 @@ function buildOpportunityVectorText(opportunity) {
     .slice(0, 1200);
 }
 
-function setupSse(res) {
+function setupSse(req, res) {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
+
+  const task = {
+    canceled: false,
+    abortController: new AbortController(),
+    cancelHandlers: new Set(),
+    throwIfCanceled() {
+      if (this.canceled) throw new TaskCanceledError();
+    },
+    onCancel(handler) {
+      this.cancelHandlers.add(handler);
+      return () => this.cancelHandlers.delete(handler);
+    },
+  };
+
+  req.on('close', () => {
+    if (res.writableEnded) return;
+    task.canceled = true;
+    task.abortController.abort();
+    appendRuntimeLog('SSE连接已关闭，取消后端采集任务');
+    for (const handler of task.cancelHandlers) {
+      Promise.resolve()
+        .then(handler)
+        .catch((err) => console.error('[任务取消] 清理失败:', err));
+    }
+  });
+
+  return task;
 }
 
 function asyncHandler(fn) {
@@ -259,13 +287,22 @@ async function closeBrowserSession(session) {
   await session.browser?.close?.();
 }
 
+function bindSessionCancel(task, getSession) {
+  return task?.onCancel(() => {
+    const session = getSession();
+    return session ? closeBrowserSession(session) : null;
+  });
+}
+
 async function crawlListPage(page, sourceUrl) {
   return crawler.crawlListPage(page, sourceUrl);
 }
 
-async function crawlListPages(page, sourceUrl, maxPages, res) {
+async function crawlListPages(page, sourceUrl, maxPages, res, task) {
+  task?.throwIfCanceled();
   if (crawler.crawlListPages) {
     return crawler.crawlListPages(page, sourceUrl, maxPages, (pageNumber, url) => {
+      task?.throwIfCanceled();
       sendLog(res, `采集入口列表页 ${pageNumber}/${maxPages}：${url}`);
     });
   }
@@ -296,7 +333,8 @@ function getActiveSources() {
   return db.getSources().filter((source) => source.is_active !== 0);
 }
 
-async function discoverSourcePosts(source, page, res) {
+async function discoverSourcePosts(source, page, res, task) {
+  task?.throwIfCanceled();
   const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
   const observationDelayHours = normalizeObservationDelayHours(source.observation_delay_hours, 24);
   const discoverLimit = normalizeDiscoverPageLimit(source.discover_page_limit, 1);
@@ -336,7 +374,8 @@ async function discoverSourcePosts(source, page, res) {
   }
 
   sendLog(res, `第一步：发现帖子，从种子页提取帖子URL并加入观察池（复查时间：${observationDelayHours}小时后）`);
-  const listResult = await crawlListPages(page, source.url, listPageLimit, res);
+  const listResult = await crawlListPages(page, source.url, listPageLimit, res, task);
+  task?.throwIfCanceled();
   const urls = listResult.urls;
   stats.crawledPages = listResult.crawledPages;
   const listUrls = Array.isArray(urls) ? urls : [];
@@ -354,6 +393,7 @@ async function discoverSourcePosts(source, page, res) {
   const existingObservedCount = filteredUrls.filter((url) => db.urlObserved(url)).length;
   const candidateUrls = filteredUrls.filter((url) => !db.urlSeen(url) && !db.postExists(url));
   const discoveredUrls = candidateUrls.slice(0, discoverLimit);
+  task?.throwIfCanceled();
   const observedResult = db.addObservedUrls(source.id, discoveredUrls);
   stats.candidateUrls = candidateUrls.length;
   stats.discovered = discoveredUrls.length;
@@ -382,10 +422,11 @@ function createPreflightTask() {
   return { id, promise };
 }
 
-async function openPreflightPages(session, entries) {
+async function openPreflightPages(session, entries, task) {
   const opened = [];
   const context = session.context || session.page?.context?.();
   for (let i = 0; i < entries.length; i += 1) {
+    task?.throwIfCanceled();
     const entry = entries[i];
     const page = i === 0 ? session.page : await context.newPage();
     try {
@@ -409,7 +450,8 @@ function getFirstAnalyzeUrl(source) {
   return dueItems[0]?.url || null;
 }
 
-async function runPreflight(session, sources, mode, res) {
+async function runPreflight(session, sources, mode, res, task) {
+  task?.throwIfCanceled();
   const entries = sources
     .map((source) => {
       const url = mode === 'analyze' ? getFirstAnalyzeUrl(source) : source.url;
@@ -428,25 +470,30 @@ async function runPreflight(session, sources, mode, res) {
     return;
   }
 
-  const openedPages = await openPreflightPages(session, entries);
-  const task = createPreflightTask();
+  const openedPages = await openPreflightPages(session, entries, task);
+  task?.throwIfCanceled();
+  const preflightTask = createPreflightTask();
+  const removeCancelHandler = task?.onCancel(() => preflightTask.resolveDecision('cancel'));
   sendLog(res, '人工确认模式：已打开每个采集源的第一个待执行页面，等待用户确认');
   sendSse(res, {
     type: 'paused_preflight',
-    taskId: task.id,
+    taskId: preflightTask.id,
     pages: openedPages,
     message: '请检查每个页面是否已登录、是否通过 Cloudflare / 真人验证、是否能正常看到内容。',
   });
 
-  const decision = await task.promise;
-  preflightTasks.delete(task.id);
+  const decision = await preflightTask.promise;
+  removeCancelHandler?.();
+  preflightTasks.delete(preflightTask.id);
+  task?.throwIfCanceled();
   if (decision !== 'continue') {
     throw new TaskCanceledError();
   }
   sendLog(res, '人工确认完成，继续执行采集任务');
 }
 
-async function analyzeDueSourcePosts(source, page, res) {
+async function analyzeDueSourcePosts(source, page, res, task) {
+  task?.throwIfCanceled();
   const sourceType = resolveSourceType(source);
   const hardRejectRules = db.getActiveHardRejectRules();
   const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
@@ -487,6 +534,7 @@ async function analyzeDueSourcePosts(source, page, res) {
   const rejectedSummary = db.getRejectedSummary();
 
   for (let i = 0; i < newUrls.length; i += 1) {
+    task?.throwIfCanceled();
     const url = newUrls[i];
     sendLog(res, `[${i + 1}/${newUrls.length}] ${url}`);
 
@@ -502,6 +550,7 @@ async function analyzeDueSourcePosts(source, page, res) {
     let post;
     try {
       post = await withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时');
+      task?.throwIfCanceled();
     } catch (err) {
       stats.skipped += 1;
       db.markObservedUrlRetry(url, err.message);
@@ -534,11 +583,13 @@ async function analyzeDueSourcePosts(source, page, res) {
     });
     let analysis;
     try {
+      task?.throwIfCanceled();
       analysis = await withTimeout(
-        analyzePost(post.title, content, rejectedSummary, sourceType),
+        analyzePost(post.title, content, rejectedSummary, sourceType, task?.abortController?.signal),
         60000,
         'AI分析超时',
       );
+      task?.throwIfCanceled();
     } catch (err) {
       stats.skipped += 1;
       db.markObservedUrlRetry(url, err.message);
@@ -588,9 +639,11 @@ async function analyzeDueSourcePosts(source, page, res) {
       continue;
     }
 
+    task?.throwIfCanceled();
     const postRecord = db.addPost(source.id, url, post.title, 1);
 
     for (const opportunity of opportunities) {
+      task?.throwIfCanceled();
       let opportunityId = null;
       let vector = null;
 
@@ -601,6 +654,7 @@ async function analyzeDueSourcePosts(source, page, res) {
 
         sendLog(res, `正在生成机会向量："${opportunity.title}"`);
         vector = await encode(buildOpportunityVectorText(opportunity));
+        task?.throwIfCanceled();
         sendLog(res, '机会向量生成完成，开始相似机会匹配');
 
         opportunityId = findSimilarDirection(
@@ -616,6 +670,7 @@ async function analyzeDueSourcePosts(source, page, res) {
         stats.merged += 1;
         sendLog(res, `合并至已有机会："${opportunity.title}"`);
       } else {
+        task?.throwIfCanceled();
         opportunityId = db.addOpportunity(opportunity);
         if (vector) {
           db.addOpportunityVector(opportunityId, vector);
@@ -640,9 +695,11 @@ async function analyzeDueSourcePosts(source, page, res) {
   return stats;
 }
 
-async function processSource(source, page, res) {
-  const discoverStats = await discoverSourcePosts(source, page, res);
-  const analyzeStats = await analyzeDueSourcePosts(source, page, res);
+async function processSource(source, page, res, task) {
+  task?.throwIfCanceled();
+  const discoverStats = await discoverSourcePosts(source, page, res, task);
+  task?.throwIfCanceled();
+  const analyzeStats = await analyzeDueSourcePosts(source, page, res, task);
 
   return {
     sourceId: source.id,
@@ -1037,9 +1094,10 @@ app.post('/api/sources/:sid/discover-test', asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
-  setupSse(res);
+  const task = setupSse(req, res);
 
   let session = null;
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
   try {
     const source = db.getSourceById(req.params.sourceId);
     if (!source) {
@@ -1050,9 +1108,9 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
 
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
-    await runPreflight(session, [source], 'discover', res);
+    await runPreflight(session, [source], 'discover', res, task);
 
-    const stats = await processSource(source, session.page, res);
+    const stats = await processSource(source, session.page, res, task);
     await closeBrowserSession(session);
     session = null;
 
@@ -1060,7 +1118,7 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats });
     res.end();
   } catch (err) {
-    if (err instanceof TaskCanceledError) {
+    if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true } });
       res.end();
@@ -1072,6 +1130,7 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { error: err.message } });
     res.end();
   } finally {
+    unbindSessionCancel?.();
     if (session) {
       await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
     }
@@ -1079,9 +1138,10 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) => {
-  setupSse(res);
+  const task = setupSse(req, res);
 
   let session = null;
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
   try {
     const source = db.getSourceById(req.params.sourceId);
     if (!source) {
@@ -1092,9 +1152,9 @@ app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) =
 
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
-    await runPreflight(session, [source], 'discover', res);
+    await runPreflight(session, [source], 'discover', res, task);
 
-    const stats = await discoverSourcePosts(source, session.page, res);
+    const stats = await discoverSourcePosts(source, session.page, res, task);
     await closeBrowserSession(session);
     session = null;
 
@@ -1102,7 +1162,7 @@ app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) =
     sendSse(res, { type: 'done', stats });
     res.end();
   } catch (err) {
-    if (err instanceof TaskCanceledError) {
+    if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true } });
       res.end();
@@ -1114,6 +1174,7 @@ app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) =
     sendSse(res, { type: 'done', stats: { error: err.message } });
     res.end();
   } finally {
+    unbindSessionCancel?.();
     if (session) {
       await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
     }
@@ -1121,9 +1182,10 @@ app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) =
 }));
 
 app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) => {
-  setupSse(res);
+  const task = setupSse(req, res);
 
   let session = null;
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
   try {
     const source = db.getSourceById(req.params.sourceId);
     if (!source) {
@@ -1134,9 +1196,9 @@ app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) =>
 
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
-    await runPreflight(session, [source], 'analyze', res);
+    await runPreflight(session, [source], 'analyze', res, task);
 
-    const stats = await analyzeDueSourcePosts(source, session.page, res);
+    const stats = await analyzeDueSourcePosts(source, session.page, res, task);
     await closeBrowserSession(session);
     session = null;
 
@@ -1144,7 +1206,7 @@ app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) =>
     sendSse(res, { type: 'done', stats });
     res.end();
   } catch (err) {
-    if (err instanceof TaskCanceledError) {
+    if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true } });
       res.end();
@@ -1156,6 +1218,7 @@ app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) =>
     sendSse(res, { type: 'done', stats: { error: err.message } });
     res.end();
   } finally {
+    unbindSessionCancel?.();
     if (session) {
       await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
     }
@@ -1163,20 +1226,22 @@ app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) =>
 }));
 
 app.post('/api/crawl/all', asyncHandler(async (req, res) => {
-  setupSse(res);
+  const task = setupSse(req, res);
 
   let session = null;
   const allStats = [];
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
 
   try {
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
 
     const sources = getActiveSources();
-    await runPreflight(session, sources, 'discover', res);
+    await runPreflight(session, sources, 'discover', res, task);
     for (const source of sources) {
+      task.throwIfCanceled();
       sendLog(res, `开始采集：${source.name}`);
-      const stats = await processSource(source, session.page, res);
+      const stats = await processSource(source, session.page, res, task);
       allStats.push(stats);
     }
 
@@ -1187,7 +1252,7 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
-    if (err instanceof TaskCanceledError) {
+    if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
       res.end();
@@ -1199,6 +1264,7 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
     res.end();
   } finally {
+    unbindSessionCancel?.();
     if (session) {
       await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
     }
@@ -1206,20 +1272,22 @@ app.post('/api/crawl/all', asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
-  setupSse(res);
+  const task = setupSse(req, res);
 
   let session = null;
   const allStats = [];
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
 
   try {
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
 
     const sources = getActiveSources();
-    await runPreflight(session, sources, 'discover', res);
+    await runPreflight(session, sources, 'discover', res, task);
     for (const source of sources) {
+      task.throwIfCanceled();
       sendLog(res, `开始发现帖子：${source.name}`);
-      const stats = await discoverSourcePosts(source, session.page, res);
+      const stats = await discoverSourcePosts(source, session.page, res, task);
       allStats.push(stats);
     }
 
@@ -1230,7 +1298,7 @@ app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
-    if (err instanceof TaskCanceledError) {
+    if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
       res.end();
@@ -1242,6 +1310,7 @@ app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
     res.end();
   } finally {
+    unbindSessionCancel?.();
     if (session) {
       await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
     }
@@ -1249,20 +1318,22 @@ app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/crawl/all/analyze', asyncHandler(async (req, res) => {
-  setupSse(res);
+  const task = setupSse(req, res);
 
   let session = null;
   const allStats = [];
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
 
   try {
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
 
     const sources = getActiveSources();
-    await runPreflight(session, sources, 'analyze', res);
+    await runPreflight(session, sources, 'analyze', res, task);
     for (const source of sources) {
+      task.throwIfCanceled();
       sendLog(res, `开始分析到期帖子：${source.name}`);
-      const stats = await analyzeDueSourcePosts(source, session.page, res);
+      const stats = await analyzeDueSourcePosts(source, session.page, res, task);
       allStats.push(stats);
     }
 
@@ -1273,7 +1344,7 @@ app.post('/api/crawl/all/analyze', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
-    if (err instanceof TaskCanceledError) {
+    if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
       res.end();
@@ -1285,6 +1356,7 @@ app.post('/api/crawl/all/analyze', asyncHandler(async (req, res) => {
     sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
     res.end();
   } finally {
+    unbindSessionCancel?.();
     if (session) {
       await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
     }

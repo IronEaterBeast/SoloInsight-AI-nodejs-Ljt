@@ -646,6 +646,8 @@
         <h2>采集触发</h2>
         <button id="discoverAllBtn">发现全部</button>
         <button id="analyzeAllBtn">分析全部到期帖子</button>
+        <button id="stopCrawlBtn" class="danger" disabled>停止任务</button>
+        <button id="clearCrawlLogBtn" class="secondary">清空信息框</button>
         <div id="preflightPanel" class="notice" style="display: none; margin-top: 14px;"></div>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
@@ -855,6 +857,7 @@
       urlReplaceRules: [],
       cleanRules: [],
       crawling: false,
+      crawlAbortController: null,
       preflightTaskId: null,
       clearTargetSource: null,
       discoverTestSource: null,
@@ -1772,12 +1775,17 @@
     async function postSse(url, button) {
       if (state.crawling) return;
       state.crawling = true;
+      state.crawlAbortController = new AbortController();
       button.disabled = true;
+      $('#stopCrawlBtn').disabled = false;
       renderSources();
       appendLog(`开始请求：${url}`);
 
       try {
-        const response = await fetch(url, { method: 'POST' });
+        const response = await fetch(url, {
+          method: 'POST',
+          signal: state.crawlAbortController.signal,
+        });
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -1802,14 +1810,30 @@
           }
         }
       } catch (err) {
-        appendLog(`请求失败：${err.message}`);
+        if (err.name === 'AbortError') {
+          appendLog('任务已被手动停止');
+        } else {
+          appendLog(`请求失败：${err.message}`);
+        }
       } finally {
         hidePreflightPanel();
         state.crawling = false;
+        state.crawlAbortController = null;
         button.disabled = false;
+        $('#stopCrawlBtn').disabled = true;
         await loadSources();
         await loadOpportunities(1);
       }
+    }
+
+    function stopCurrentCrawl() {
+      if (!state.crawling || !state.crawlAbortController) return;
+      state.crawlAbortController.abort();
+    }
+
+    function clearCrawlLog() {
+      if (!confirm('确认清空信息框吗？')) return;
+      $('#crawlLog').innerHTML = '';
     }
 
     function discoverSource(id, button) {
@@ -2079,6 +2103,8 @@
 
     $('#discoverAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/discover', event.currentTarget));
     $('#analyzeAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/analyze', event.currentTarget));
+    $('#stopCrawlBtn').addEventListener('click', stopCurrentCrawl);
+    $('#clearCrawlLogBtn').addEventListener('click', clearCrawlLog);
     $('#clearDataConfirm').addEventListener('change', (event) => {
       $('#confirmClearDataBtn').disabled = !event.currentTarget.checked;
     });

@@ -107,7 +107,7 @@ function normalizeAnalysis(analysis) {
   };
 }
 
-async function analyzePost(title, content, rejectedSummary, sourceType = 'unknown') {
+async function analyzePost(title, content, rejectedSummary, sourceType = 'unknown', signal = undefined) {
   if (!config.DEEPSEEK_API_KEY) {
     console.error('[AI] 未设置 DEEPSEEK_API_KEY，跳过分析');
     return null;
@@ -198,7 +198,7 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
       ],
     };
 
-    const completion = await client.chat.completions.create(request);
+    const completion = await client.chat.completions.create(request, { signal });
 
     const rawContent = completion.choices?.[0]?.message?.content;
     if (!rawContent) {
