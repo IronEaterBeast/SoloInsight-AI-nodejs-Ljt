@@ -2,7 +2,7 @@
 setlocal
 
 set "CHROME_PROFILE=%~dp0data\chrome-profile"
-set "CHROME_URL=http://localhost:3000"
+set "CHROME_URL=http://localhost:4000"
 
 if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
   set "CHROME_EXE=%ProgramFiles%\Google\Chrome\Application\chrome.exe"

@@ -27,5 +27,5 @@ module.exports = {
   CRAWL_DELAY_MIN: numberFromEnv('CRAWL_DELAY_MIN', 2000),
   CRAWL_DELAY_MAX: numberFromEnv('CRAWL_DELAY_MAX', 5000),
   MAX_CONTENT_CHARS: numberFromEnv('MAX_CONTENT_CHARS', 3500), //感觉3500更符合每个页面的最长内容
-  PORT: numberFromEnv('PORT', 3000),
+  PORT: numberFromEnv('PORT', 4000),
 };
