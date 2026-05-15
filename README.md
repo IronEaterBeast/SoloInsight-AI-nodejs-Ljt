@@ -47,7 +47,7 @@ npm install
 DEEPSEEK_API_KEY: '你的key',
 ```
 
-3. 双击 `start_chrome.bat` 启动独立 Chrome。
+3. 双击 `start_chrome.bat` 启动独立 Chrome。已经有托盘程序可以在根目录下直接执行管理这一切了。
 
 4. 在新打开的 Chrome 中完成目标网站登录和访问验证。
 
@@ -60,7 +60,7 @@ npm start
 6. 浏览器访问：
 
 ```text
-http://localhost:3000
+http://localhost:4000
 ```
 
 7. 在“采集管理”中新增采集源。
