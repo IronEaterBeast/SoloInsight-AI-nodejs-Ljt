@@ -1264,7 +1264,8 @@
     }
 
     async function rejectOpportunity(id) {
-      const reason = window.prompt('请填写不适合原因：') || '';
+      const reason = window.prompt('请填写不适合原因：');
+      if (reason === null) return;
       await setOpportunityLabel(id, 'rejected', reason);
     }
 
