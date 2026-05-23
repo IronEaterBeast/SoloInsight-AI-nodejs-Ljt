@@ -1421,6 +1421,20 @@ app.get('/api/opportunities/:id/posts', (req, res) => {
   res.json(db.getOpportunityPosts(id, page, pageSize));
 });
 
+app.get('/api/opportunities/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid opportunity id');
+  }
+
+  const opportunity = db.getOpportunityById(id);
+  if (!opportunity) {
+    return res.status(404).json({ error: 'opportunity_not_found' });
+  }
+
+  res.json(opportunity);
+});
+
 app.post('/api/opportunities/:id/label', (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -1437,11 +1451,9 @@ app.post('/api/opportunities/:id/label', (req, res) => {
     return res.status(404).json({ error: 'opportunity_not_found' });
   }
 
-  db.updateOpportunityLabel(id, label);
-  if (label === 'rejected' || label === 'ai_rejected') {
-    const reason = String(req.body.reason || '').trim().slice(0, 1000);
-    db.addRejectedPattern(opportunity.title, reason);
-  }
+  const reason = String(req.body.reason || '').trim().slice(0, 10000);
+  const shouldSaveReason = label === 'rejected' || label === 'ai_rejected';
+  db.updateOpportunityLabel(id, label, shouldSaveReason ? reason : undefined);
 
   res.json({ ok: true });
 });

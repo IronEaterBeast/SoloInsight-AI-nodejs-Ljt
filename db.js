@@ -82,7 +82,6 @@ function migrateTimestampColumns() {
     opportunities: ['created_at'],
     post_opportunities: ['created_at'],
     opportunity_vectors: ['created_at'],
-    rejected_patterns: ['created_at'],
     hard_reject_rules: ['created_at'],
   };
 
@@ -106,7 +105,6 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
     opportunities: ['created_at'],
     post_opportunities: ['created_at'],
     opportunity_vectors: ['created_at'],
-    rejected_patterns: ['created_at'],
     hard_reject_rules: ['created_at'],
   };
 
@@ -261,6 +259,7 @@ const timestampTableDefinitions = {
         overall_score REAL,
         risk_points TEXT,
         next_validation_steps TEXT,
+        rejection_reason TEXT,
         label TEXT DEFAULT 'pending',
         created_at INTEGER DEFAULT (unixepoch('now') * 1000)
       )
@@ -289,18 +288,6 @@ const timestampTableDefinitions = {
         model TEXT DEFAULT 'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
         created_at INTEGER DEFAULT (unixepoch('now') * 1000),
         FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
-      )
-    `,
-  },
-  rejected_patterns: {
-    timestampColumns: ['created_at'],
-    createSql: `
-      CREATE TABLE rejected_patterns (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT,
-        reason TEXT,
-        embedding BLOB,
-        created_at INTEGER DEFAULT (unixepoch('now') * 1000)
       )
     `,
   },
@@ -509,6 +496,7 @@ function initDb() {
       overall_score REAL,
       risk_points TEXT,
       next_validation_steps TEXT,
+      rejection_reason TEXT,
       label TEXT DEFAULT 'pending',
       created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
@@ -531,14 +519,6 @@ function initDb() {
       FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
     );
 
-    CREATE TABLE IF NOT EXISTS rejected_patterns (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT,
-      reason TEXT,
-      embedding BLOB,
-      created_at INTEGER DEFAULT (unixepoch('now') * 1000)
-    );
-
     CREATE TABLE IF NOT EXISTS hard_reject_rules (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       keyword TEXT NOT NULL,
@@ -547,6 +527,8 @@ function initDb() {
       created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
   `);
+
+  db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
   if (!sourceColumns.includes('is_active')) {
@@ -815,6 +797,7 @@ function initDb() {
     ['overall_score', 'REAL'],
     ['risk_points', 'TEXT'],
     ['next_validation_steps', 'TEXT'],
+    ['rejection_reason', 'TEXT'],
     ['label', "TEXT DEFAULT 'pending'"],
     ['created_at', 'INTEGER'],
   ];
@@ -844,20 +827,6 @@ function initDb() {
       db.exec('ALTER TABLE opportunities DROP COLUMN status');
     } catch (err) {
       // Older SQLite versions may not support DROP COLUMN; the app no longer reads status.
-    }
-  }
-
-  const rejectedPatternColumns = db.prepare('PRAGMA table_info(rejected_patterns)').all().map((column) => column.name);
-  const rejectedPatternMigrations = [
-    ['title', 'TEXT'],
-    ['reason', 'TEXT'],
-    ['embedding', 'BLOB'],
-    ['created_at', 'INTEGER'],
-  ];
-
-  for (const [column, definition] of rejectedPatternMigrations) {
-    if (!rejectedPatternColumns.includes(column)) {
-      db.exec(`ALTER TABLE rejected_patterns ADD COLUMN ${column} ${definition}`);
     }
   }
 
@@ -1000,7 +969,6 @@ function resetDatabase() {
       'post_opportunities',
       'posts',
       'opportunities',
-      'rejected_patterns',
       'hard_reject_rules',
       'seen_urls',
       'url_rules',
@@ -1432,7 +1400,35 @@ function getOpportunities(filters = {}) {
 
   const rows = db
     .prepare(`
-      SELECT *
+      SELECT
+        id,
+        title,
+        source_type,
+        opportunity_type,
+        target_user,
+        pain_point,
+        solution,
+        why_now,
+        evidence,
+        business_model,
+        traffic_channel,
+        required_skills,
+        required_capital,
+        market_stage,
+        china_advantage,
+        solo_score,
+        sales_dependency,
+        automation_potential,
+        asset_potential,
+        competition_risk,
+        speed_to_money,
+        overall_score,
+        risk_points,
+        next_validation_steps,
+        label,
+        created_at,
+        CASE WHEN COALESCE(NULLIF(TRIM(rejection_reason), ''), '') = '' THEN 0 ELSE 1 END AS has_rejection_reason,
+        SUBSTR(COALESCE(rejection_reason, ''), 1, 120) AS rejection_reason_preview
       FROM opportunities
       ${whereSql}
       ORDER BY overall_score DESC, created_at DESC, id DESC
@@ -1478,10 +1474,16 @@ function getOpportunities(filters = {}) {
   };
 }
 
-function updateOpportunityLabel(id, label) {
+function updateOpportunityLabel(id, label, reason) {
+  if (reason === undefined) {
+    return db
+      .prepare('UPDATE opportunities SET label = ? WHERE id = ?')
+      .run(label, id);
+  }
+
   return db
-    .prepare('UPDATE opportunities SET label = ? WHERE id = ?')
-    .run(label, id);
+    .prepare('UPDATE opportunities SET label = ?, rejection_reason = ? WHERE id = ?')
+    .run(label, String(reason || ''), id);
 }
 
 function getOpportunityById(id) {
@@ -1528,14 +1530,6 @@ function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
     pageSize: safePageSize,
     totalPages: Math.max(1, Math.ceil(total / safePageSize)),
   };
-}
-
-function addRejectedPattern(title, reason, embedding = null) {
-  const info = db
-    .prepare('INSERT INTO rejected_patterns (title, reason, embedding) VALUES (?, ?, ?)')
-    .run(String(title || ''), String(reason || ''), embedding);
-
-  return Number(info.lastInsertRowid);
 }
 
 function addHardRejectRule(keyword, description) {
@@ -1720,7 +1714,6 @@ module.exports = {
   updateOpportunityLabel,
   getOpportunityById,
   getOpportunityPosts,
-  addRejectedPattern,
   addHardRejectRule,
   getHardRejectRules,
   getActiveHardRejectRules,

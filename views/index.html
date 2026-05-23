@@ -894,6 +894,7 @@
       opportunityPostListPageSize: 20,
       opportunityPostListTotalPages: 1,
       rejectOpportunityTarget: null,
+      rejectModalMode: 'edit',
       opportunityValidationMode: localStorage.getItem('opportunityValidationMode') === '1',
     };
 
@@ -1178,6 +1179,7 @@
               ? `<button class="${className}" onclick="openRejectOpportunityModal(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
               : `<button class="${className}" onclick="setOpportunityLabel(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
           )).join('')}
+          ${Number(opportunity.has_rejection_reason || 0) ? `<button class="secondary" onclick="openRejectReasonViewModal(${opportunity.id})">查看不合适理由</button>` : ''}
         </div>
       </article>`;
     }
@@ -1289,21 +1291,51 @@
 
     function openRejectOpportunityModal(id, label) {
       state.rejectOpportunityTarget = { id, label };
+      state.rejectModalMode = 'edit';
       $('#opportunityRejectTitle').textContent = `保存${opportunityLabelText[label] || '不合适'}理由`;
       $('#opportunityRejectSummary').textContent = `机会 #${id}：请填写${opportunityLabelText[label] || '不合适'}理由（支持多段文字）。`;
       $('#opportunityRejectReason').value = '';
+      $('#opportunityRejectReason').readOnly = false;
       $('#confirmOpportunityRejectBtn').textContent = '保存';
       $('#confirmOpportunityRejectBtn').disabled = false;
+      $('#confirmOpportunityRejectBtn').style.display = '';
+      $('#cancelOpportunityRejectBtn').textContent = '取消';
       $('#opportunityRejectModal').classList.add('active');
       $('#opportunityRejectReason').focus();
+    }
+
+    async function openRejectReasonViewModal(id) {
+      state.rejectOpportunityTarget = { id, label: null };
+      state.rejectModalMode = 'view';
+      $('#opportunityRejectTitle').textContent = '查看不合适理由';
+      $('#opportunityRejectSummary').textContent = `机会 #${id}：正在加载不合适理由...`;
+      $('#opportunityRejectReason').value = '';
+      $('#opportunityRejectReason').readOnly = true;
+      $('#confirmOpportunityRejectBtn').style.display = 'none';
+      $('#cancelOpportunityRejectBtn').textContent = '关闭';
+      $('#opportunityRejectModal').classList.add('active');
+
+      try {
+        const opportunity = await api(`/api/opportunities/${id}`);
+        $('#opportunityRejectSummary').textContent = `机会 #${id}：以下是已保存的不合适理由。`;
+        $('#opportunityRejectReason').value = String(opportunity.rejection_reason || '');
+      } catch (err) {
+        $('#opportunityRejectSummary').textContent = `机会 #${id}：加载失败`;
+        $('#opportunityRejectReason').value = `加载失败：${err.message}`;
+      }
     }
 
     function closeRejectOpportunityModal() {
       $('#opportunityRejectModal').classList.remove('active');
       state.rejectOpportunityTarget = null;
+      state.rejectModalMode = 'edit';
+      $('#opportunityRejectReason').readOnly = false;
+      $('#confirmOpportunityRejectBtn').style.display = '';
+      $('#cancelOpportunityRejectBtn').textContent = '取消';
     }
 
     async function confirmRejectOpportunity() {
+      if (state.rejectModalMode !== 'edit') return;
       if (!state.rejectOpportunityTarget) return;
       const button = $('#confirmOpportunityRejectBtn');
       const reason = $('#opportunityRejectReason').value.trim();
