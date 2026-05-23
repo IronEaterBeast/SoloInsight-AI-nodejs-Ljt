@@ -129,7 +129,7 @@ function asyncHandler(fn) {
 }
 
 const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'trend', 'unknown']);
-const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'rejected']);
+const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'ai_rejected', 'rejected']);
 const URL_RULE_TYPES = new Set(['include', 'exclude']);
 const CLEAN_RULE_TYPES = new Set(['content_root', 'css_selector', 'keyword']);
 
@@ -1438,7 +1438,7 @@ app.post('/api/opportunities/:id/label', (req, res) => {
   }
 
   db.updateOpportunityLabel(id, label);
-  if (label === 'rejected') {
+  if (label === 'rejected' || label === 'ai_rejected') {
     const reason = String(req.body.reason || '').trim().slice(0, 1000);
     db.addRejectedPattern(opportunity.title, reason);
   }

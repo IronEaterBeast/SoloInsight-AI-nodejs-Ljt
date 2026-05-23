@@ -618,6 +618,7 @@
             <option value="focus">重点关注</option>
             <option value="consider">可以考虑</option>
             <option value="later">稍后再看</option>
+            <option value="ai_rejected">AI筛选后不合适</option>
             <option value="rejected">不适合</option>
           </select>
           <span class="filter-field">
@@ -845,6 +846,18 @@
     </div>
   </div>
 
+  <div id="opportunityRejectModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityRejectTitle">
+    <div class="modal wide">
+      <h3 id="opportunityRejectTitle">保存不合适理由</h3>
+      <p id="opportunityRejectSummary" class="meta"></p>
+      <textarea id="opportunityRejectReason" placeholder="请输入理由，支持多段文字"></textarea>
+      <div class="actions" style="margin-top: 14px; justify-content: flex-end;">
+        <button id="confirmOpportunityRejectBtn" class="danger">保存</button>
+        <button id="cancelOpportunityRejectBtn" class="secondary">取消</button>
+      </div>
+    </div>
+  </div>
+
   <div id="resetDatabaseModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="resetDatabaseTitle">
     <div class="modal">
       <h3 id="resetDatabaseTitle">重置数据库</h3>
@@ -880,6 +893,7 @@
       opportunityPostListPage: 1,
       opportunityPostListPageSize: 20,
       opportunityPostListTotalPages: 1,
+      rejectOpportunityTarget: null,
       opportunityValidationMode: localStorage.getItem('opportunityValidationMode') === '1',
     };
 
@@ -888,6 +902,7 @@
       focus: '重点关注',
       consider: '可以考虑',
       later: '稍后再看',
+      ai_rejected: 'AI筛选后不合适',
       rejected: '不适合',
     };
 
@@ -1138,6 +1153,7 @@
         ['focus', '重点关注', ''],
         ['consider', '可以考虑', 'secondary'],
         ['later', '稍后再看', 'secondary'],
+        ['ai_rejected', 'AI筛选后不合适', 'danger'],
         ['rejected', '不适合', 'danger'],
       ].filter(([itemLabel]) => itemLabel !== label);
 
@@ -1158,8 +1174,8 @@
         ${renderOpportunityPosts(opportunity)}
         <div class="actions">
           ${labelButtons.map(([itemLabel, text, className]) => (
-            itemLabel === 'rejected'
-              ? `<button class="${className}" onclick="rejectOpportunity(${opportunity.id})">${escapeHtml(text)}</button>`
+            itemLabel === 'rejected' || itemLabel === 'ai_rejected'
+              ? `<button class="${className}" onclick="openRejectOpportunityModal(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
               : `<button class="${className}" onclick="setOpportunityLabel(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
           )).join('')}
         </div>
@@ -1271,10 +1287,38 @@
       await loadOpportunities(state.opportunityPage);
     }
 
-    async function rejectOpportunity(id) {
-      const reason = window.prompt('请填写不适合原因：');
-      if (reason === null) return;
-      await setOpportunityLabel(id, 'rejected', reason);
+    function openRejectOpportunityModal(id, label) {
+      state.rejectOpportunityTarget = { id, label };
+      $('#opportunityRejectTitle').textContent = `保存${opportunityLabelText[label] || '不合适'}理由`;
+      $('#opportunityRejectSummary').textContent = `机会 #${id}：请填写${opportunityLabelText[label] || '不合适'}理由（支持多段文字）。`;
+      $('#opportunityRejectReason').value = '';
+      $('#confirmOpportunityRejectBtn').textContent = '保存';
+      $('#confirmOpportunityRejectBtn').disabled = false;
+      $('#opportunityRejectModal').classList.add('active');
+      $('#opportunityRejectReason').focus();
+    }
+
+    function closeRejectOpportunityModal() {
+      $('#opportunityRejectModal').classList.remove('active');
+      state.rejectOpportunityTarget = null;
+    }
+
+    async function confirmRejectOpportunity() {
+      if (!state.rejectOpportunityTarget) return;
+      const button = $('#confirmOpportunityRejectBtn');
+      const reason = $('#opportunityRejectReason').value.trim();
+
+      button.disabled = true;
+      button.textContent = '保存中...';
+      try {
+        await setOpportunityLabel(state.rejectOpportunityTarget.id, state.rejectOpportunityTarget.label, reason);
+        closeRejectOpportunityModal();
+      } catch (err) {
+        window.alert(`保存失败：${err.message}`);
+      } finally {
+        button.disabled = false;
+        button.textContent = '保存';
+      }
     }
 
     async function loadSources() {
@@ -1866,6 +1910,7 @@
         ['重点关注', stats.focus],
         ['可以考虑', stats.consider],
         ['稍后再看', stats.later],
+        ['AI筛选后不合适', stats.ai_rejected],
         ['不适合', stats.rejected],
       ].map(([name, value]) => `<div class="card"><span class="meta">${name}</span><h3>${escapeHtml(value)}</h3></div>`).join('');
 
@@ -2151,6 +2196,12 @@
     $('#closeOpportunityPostsBtn').addEventListener('click', closeOpportunityPostsModal);
     $('#opportunityPostsModal').addEventListener('click', (event) => {
       if (event.target.id === 'opportunityPostsModal') closeOpportunityPostsModal();
+    });
+
+    $('#confirmOpportunityRejectBtn').addEventListener('click', confirmRejectOpportunity);
+    $('#cancelOpportunityRejectBtn').addEventListener('click', closeRejectOpportunityModal);
+    $('#opportunityRejectModal').addEventListener('click', (event) => {
+      if (event.target.id === 'opportunityRejectModal') closeRejectOpportunityModal();
     });
 
     $('#prevOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.max(1, state.opportunityPage - 1)));

@@ -1573,7 +1573,7 @@ function getRejectedSummary() {
     .prepare(`
       SELECT title, solution AS summary, risk_points
       FROM opportunities
-      WHERE label = 'rejected'
+      WHERE label IN ('rejected', 'ai_rejected')
       ORDER BY created_at DESC
       LIMIT 50
     `)
@@ -1598,6 +1598,7 @@ function getStats() {
     focus: 0,
     consider: 0,
     later: 0,
+    ai_rejected: 0,
     rejected: 0,
   };
 
