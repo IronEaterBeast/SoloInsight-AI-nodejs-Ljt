@@ -1106,7 +1106,10 @@
 
       const total = Number(opportunity.post_count || posts.length);
       return `<div>
-        <div class="meta">来源帖子：${escapeHtml(total)} 条，显示最新 ${escapeHtml(posts.length)} 条</div>
+        <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <div class="meta">来源帖子：${escapeHtml(total)} 条，显示最新 ${escapeHtml(posts.length)} 条</div>
+          <button class="secondary" onclick="openOpportunityPostsModal(${opportunity.id})">查看全部来源帖子</button>
+        </div>
         <table>
           <thead>
             <tr>
@@ -1123,9 +1126,6 @@
             </tr>`).join('')}
           </tbody>
         </table>
-        <div class="actions" style="margin-top: 10px;">
-          <button class="secondary" onclick="openOpportunityPostsModal(${opportunity.id})">查看全部来源帖子</button>
-        </div>
       </div>`;
     }
 
