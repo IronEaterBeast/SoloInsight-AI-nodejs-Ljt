@@ -1360,6 +1360,14 @@ function getOpportunities(filters = {}) {
     offset,
   };
 
+  if (filters.titleKeyword) {
+    const keyword = String(filters.titleKeyword)
+      .replace(/\\/g, '\\\\')
+      .replace(/%/g, '\\%')
+      .replace(/_/g, '\\_');
+    where.push("title LIKE @titleKeyword ESCAPE '\\'");
+    params.titleKeyword = `%${keyword}%`;
+  }
   if (filters.minScore !== undefined && filters.minScore !== '') {
     where.push('overall_score >= @minScore');
     params.minScore = Number(filters.minScore) || 0;

@@ -184,6 +184,7 @@ id DESC
 
 筛选条件包括：
 
+- 标题关键词（最多 10 字，按标题包含匹配）
 - 最低 `overall_score`
 - `source_type`
 - `opportunity_type`
