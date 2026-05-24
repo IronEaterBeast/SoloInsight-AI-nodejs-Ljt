@@ -28,6 +28,19 @@ npm_process_lock = threading.Lock()
 icon_instance: pystray.Icon | None = None
 
 
+def is_npm_service_running() -> bool:
+    with npm_process_lock:
+        return npm_process is not None and npm_process.poll() is None
+
+
+def refresh_menu() -> None:
+    try:
+        if icon_instance is not None:
+            icon_instance.update_menu()
+    except Exception:
+        pass
+
+
 def create_icon_image() -> Image.Image:
     """Create a simple radar-like tray icon."""
     size = 64
@@ -103,6 +116,7 @@ def start_npm_service(icon=None, item=None) -> None:
         except Exception as exc:
             npm_process = None
             show_notification("Start failed", str(exc))
+    refresh_menu()
 
 
 def stop_npm_service(icon=None, item=None) -> None:
@@ -128,6 +142,7 @@ def stop_npm_service(icon=None, item=None) -> None:
             show_notification("Stop failed", "Stopping npm timed out. Please close it manually.")
         except Exception as exc:
             show_notification("Stop failed", str(exc))
+    refresh_menu()
 
 
 def open_manage_page(icon=None, item=None) -> None:
@@ -149,8 +164,8 @@ def build_menu() -> pystray.Menu:
     return pystray.Menu(
         pystray.MenuItem("Start Chrome", lambda icon, item: run_bat_in_thread(START_CHROME_BAT)),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Start Service", start_npm_service),
-        pystray.MenuItem("Stop Service", stop_npm_service),
+        pystray.MenuItem("Start Service", start_npm_service, enabled=lambda item: not is_npm_service_running()),
+        pystray.MenuItem("Stop Service", stop_npm_service, enabled=lambda item: is_npm_service_running()),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Open Manage Page", open_manage_page),
         pystray.Menu.SEPARATOR,
@@ -167,6 +182,7 @@ def main() -> None:
         "SoloInsight AI Tray Manager",
         build_menu(),
     )
+    start_npm_service()
     icon_instance.run()
 
 
