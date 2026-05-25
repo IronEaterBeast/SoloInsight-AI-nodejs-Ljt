@@ -72,20 +72,9 @@ async function launchBrowser(chromeDebugUrl = config.CHROME_DEBUG_URL) {
       page,
     };
   } catch (err) {
-    console.warn('[采集] 未连接到调试模式Chrome，将按config.js启动Playwright浏览器');
+    const detail = err?.message ? `：${err.message}` : '';
+    throw new Error(`[采集] 无法连接本机Chrome调试端口（${chromeDebugUrl}）${detail}`);
   }
-
-  const browser = await chromium.launch({
-    headless: config.PLAYWRIGHT_HEADLESS,
-  });
-  const context = await browser.newContext();
-  const page = await context.newPage();
-
-  return {
-    browser,
-    context,
-    page,
-  };
 }
 
 async function closeBrowser(browser) {
