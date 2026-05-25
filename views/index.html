@@ -335,6 +335,27 @@
       color: var(--clay-dark);
     }
 
+    .ai-endpoint-card .actions {
+      margin-top: auto;
+    }
+
+    .ai-endpoint-status {
+      padding: 9px 11px;
+      border-radius: 8px;
+      color: var(--muted);
+      background: rgba(36, 32, 24, 0.05);
+    }
+
+    .ai-endpoint-status.success {
+      color: var(--moss);
+      background: rgba(96, 114, 79, 0.12);
+    }
+
+    .ai-endpoint-status.error {
+      color: var(--clay-dark);
+      background: rgba(184, 92, 56, 0.12);
+    }
+
     .log {
       resize: vertical;
       height: 240px;
@@ -774,6 +795,20 @@
 
     <section id="panel-settings" class="panel">
       <div class="section">
+        <h2>AI 接口配置</h2>
+        <p class="meta">这里仅展示安全配置，不显示 API Key 内容。检测会验证连通性与最小 JSON 格式，并记录为 AI 请求历史。</p>
+        <div class="actions" style="margin-bottom: 14px;">
+          <button id="testAllAiEndpointsBtn">检测全部 AI</button>
+          <button id="reloadAiEndpointsBtn" class="secondary">刷新配置和统计</button>
+          <span id="aiEndpointSummary" class="meta"></span>
+        </div>
+        <div id="aiEndpointNotice" class="notice"></div>
+        <div id="aiEndpointList" class="grid" style="margin-top: 14px;"></div>
+        <h3 style="margin-top: 24px;">历史请求统计</h3>
+        <p class="meta">主表中的请求数、成功率、有价值率和平均值只统计正式帖子分析；右侧检测列单独统计设置页格式检测。</p>
+        <div id="aiEndpointStats" style="overflow-x: auto;"></div>
+      </div>
+      <div class="section">
         <h2>数据库设置</h2>
         <p class="meta">重置数据库会清空采集源、规则、观察池、已见 URL、帖子、机会情报、帖子机会关联、拒绝记录和硬过滤关键词；表结构会保留。</p>
         <button id="openResetDatabaseBtn" class="danger">重置数据库</button>
@@ -901,6 +936,8 @@
       rejectOpportunityTarget: null,
       rejectModalMode: 'edit',
       opportunityValidationMode: localStorage.getItem('opportunityValidationMode') === '1',
+      aiEndpoints: [],
+      aiEndpointResults: {},
     };
 
     const opportunityLabelText = {
@@ -957,7 +994,11 @@
         loadSources();
         loadHardRejectRules();
       }
-      if (tab === 'settings') $('#settingsNotice').style.display = 'none';
+      if (tab === 'settings') {
+        $('#settingsNotice').style.display = 'none';
+        loadAiEndpoints();
+        loadAiEndpointStats();
+      }
       if (tab === 'stats') loadStats();
     }
 
@@ -1119,6 +1160,143 @@
       notice.style.display = 'block';
     }
 
+    function showAiEndpointNotice(message, type = 'success') {
+      const notice = $('#aiEndpointNotice');
+      notice.textContent = message;
+      notice.classList.toggle('error', type === 'error');
+      notice.style.display = 'block';
+    }
+
+    function aiEndpointStatusText(result) {
+      if (!result) return '尚未检测';
+      const statusText = {
+        success: '检测成功',
+        ai_error: '接口调用失败',
+        timeout: '检测超时',
+        empty_response: '响应内容为空',
+        parse_error: '返回内容无法解析',
+        format_error: 'JSON 不符合分析格式',
+        config_error: '配置不完整',
+      }[result.status] || '检测失败';
+      const time = Number.isFinite(Number(result.duration_ms)) ? `，${Number(result.duration_ms)} ms` : '';
+      const reason = result.error_message ? `<div>${escapeHtml(result.error_message)}</div>` : '';
+      return `${escapeHtml(statusText)}${escapeHtml(time)}${reason}`;
+    }
+
+    function renderAiEndpoints() {
+      const endpoints = state.aiEndpoints || [];
+      $('#aiEndpointList').innerHTML = endpoints.length
+        ? endpoints.map((endpoint) => {
+          const result = state.aiEndpointResults[endpoint.index];
+          const statusClass = result ? (result.ok ? 'success' : 'error') : '';
+          return `<div class="card ai-endpoint-card">
+            <h3>${escapeHtml(endpoint.provider || `AI ${endpoint.index + 1}`)}</h3>
+            <div class="meta">
+              模型：${escapeHtml(endpoint.model || '-')}<br>
+              接口地址：${escapeHtml(endpoint.baseURL || '-')}<br>
+              思考状态：${escapeHtml(endpoint.thinkingType)}<br>
+              支持 thinking 参数：${endpoint.supportsThinking ? '是' : '否'}<br>
+              Key 已填写：${endpoint.hasApiKey ? '是' : '否'}
+            </div>
+            <div class="ai-endpoint-status ${statusClass}">${aiEndpointStatusText(result)}</div>
+            <div class="actions">
+              <button class="secondary" onclick="testSingleAiEndpoint(${endpoint.index}, this)" ${endpoint.usable ? '' : 'disabled'}>检测这个 AI</button>
+            </div>
+          </div>`;
+        }).join('')
+        : '<div class="empty">当前没有列出 AI 配置，请先在 config.js 的 configuredAiEndpoints 中添加接口。</div>';
+    }
+
+    async function loadAiEndpoints() {
+      try {
+        const result = await api('/api/settings/ai-endpoints');
+        // 刷新配置后丢弃旧检测结果，避免配置数组调整顺序后结果错挂到其它 endpoint。
+        state.aiEndpointResults = {};
+        state.aiEndpoints = result.endpoints || [];
+        setText('#aiEndpointSummary', `已配置可用 AI：${result.configuredCount || 0} 个；数组中共列出：${result.listedCount || 0} 项`);
+        renderAiEndpoints();
+      } catch (err) {
+        showAiEndpointNotice(`读取 AI 配置失败：${err.message}`, 'error');
+      }
+    }
+
+    function formatRate(value) {
+      return value === null || value === undefined ? '-' : `${(Number(value) * 100).toFixed(1)}%`;
+    }
+
+    async function loadAiEndpointStats() {
+      try {
+        const rows = await api('/api/ai-endpoint-stats');
+        $('#aiEndpointStats').innerHTML = rows.length
+          ? `<table>
+              <thead><tr>
+                <th>index</th><th>provider</th><th>model</th><th>thinking</th><th>host</th>
+                <th>请求数</th><th>成功率</th><th>有价值率</th><th>平均耗时</th><th>平均机会数</th>
+                <th>parse_error</th><th>format_error</th><th>empty_response</th><th>ai_error</th><th>timeout</th><th>config_error</th>
+                <th>检测数</th><th>检测成功率</th>
+              </tr></thead>
+              <tbody>${rows.map((row) => `<tr>
+                <td>${escapeHtml(row.ai_endpoint_index ?? '-')}</td>
+                <td>${escapeHtml(row.ai_provider || '-')}</td>
+                <td>${escapeHtml(row.ai_model || '-')}</td>
+                <td>${escapeHtml(row.ai_thinking_type || '-')}</td>
+                <td>${escapeHtml(row.ai_base_url_host || '-')}</td>
+                <td>${escapeHtml(row.total_count || 0)}</td>
+                <td>${escapeHtml(formatRate(row.success_rate))}</td>
+                <td>${escapeHtml(formatRate(row.valuable_rate))}</td>
+                <td>${row.avg_duration_ms === null ? '-' : `${escapeHtml(row.avg_duration_ms)} ms`}</td>
+                <td>${escapeHtml(row.avg_opportunity_count ?? '-')}</td>
+                <td>${escapeHtml(row.parse_error_count || 0)}</td>
+                <td>${escapeHtml(row.format_error_count || 0)}</td>
+                <td>${escapeHtml(row.empty_response_count || 0)}</td>
+                <td>${escapeHtml(row.ai_error_count || 0)}</td>
+                <td>${escapeHtml(row.timeout_count || 0)}</td>
+                <td>${escapeHtml(row.config_error_count || 0)}</td>
+                <td>${escapeHtml(row.test_count || 0)}</td>
+                <td>${escapeHtml(formatRate(row.test_success_rate))}</td>
+              </tr>`).join('')}</tbody>
+            </table>`
+          : '<div class="empty">暂无 AI 请求历史记录。</div>';
+      } catch (err) {
+        $('#aiEndpointStats').innerHTML = `<div class="empty">读取 AI 统计失败：${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function testSingleAiEndpoint(index, button) {
+      button.disabled = true;
+      button.textContent = '检测中...';
+      try {
+        const result = await api(`/api/settings/ai-endpoints/${index}/test`, { method: 'POST' });
+        state.aiEndpointResults[index] = result;
+        renderAiEndpoints();
+        await loadAiEndpointStats();
+      } catch (err) {
+        showAiEndpointNotice(`检测失败：${err.message}`, 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = '检测这个 AI';
+      }
+    }
+
+    async function testAllAiEndpoints() {
+      const button = $('#testAllAiEndpointsBtn');
+      button.disabled = true;
+      button.textContent = '检测中...';
+      try {
+        const result = await api('/api/settings/ai-endpoints/test-all', { method: 'POST' });
+        state.aiEndpointResults = Object.fromEntries((result.results || []).map((item) => [item.index, item]));
+        renderAiEndpoints();
+        await loadAiEndpointStats();
+        const successCount = (result.results || []).filter((item) => item.ok).length;
+        showAiEndpointNotice(`检测完成：${successCount}/${(result.results || []).length} 个接口工作正常。`, successCount === (result.results || []).length ? 'success' : 'error');
+      } catch (err) {
+        showAiEndpointNotice(`检测全部 AI 失败：${err.message}`, 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = '检测全部 AI';
+      }
+    }
+
     function renderOpportunityPosts(opportunity) {
       const posts = Array.isArray(opportunity.posts) ? opportunity.posts : [];
       if (!posts.length) {
@@ -1173,6 +1351,7 @@
         <div class="summary"><strong>证据：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
         <div class="meta">目标用户：${escapeHtml(opportunity.target_user || '-')}</div>
         <div class="meta">商业模式：${escapeHtml(opportunity.business_model || '-')} | 渠道：${escapeHtml(opportunity.traffic_channel || '-')}</div>
+        <div class="meta">生成 AI：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} | host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>
         <div class="meta">中国优势：${escapeHtml(opportunity.china_advantage || '-')}</div>
         <div class="skills">${skills.map((skill) => `<span class="skill">${escapeHtml(skill)}</span>`).join('')}</div>
         <div class="risk">${escapeHtml(opportunity.risk_points || '暂无风险描述')}</div>
@@ -2206,6 +2385,11 @@
     });
 
     $('#openResetDatabaseBtn').addEventListener('click', openResetDatabaseModal);
+    $('#reloadAiEndpointsBtn').addEventListener('click', () => {
+      loadAiEndpoints();
+      loadAiEndpointStats();
+    });
+    $('#testAllAiEndpointsBtn').addEventListener('click', testAllAiEndpoints);
     $('#cancelResetDatabaseBtn').addEventListener('click', closeResetDatabaseModal);
     $('#confirmResetDatabaseBtn').addEventListener('click', resetDatabase);
     $('#resetDatabasePhrase').addEventListener('input', (event) => {

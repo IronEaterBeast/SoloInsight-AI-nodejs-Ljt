@@ -1,12 +1,8 @@
 const OpenAI = require('openai');
 const config = require('./config');
 
-const client = new OpenAI({
-  apiKey: config.DEEPSEEK_API_KEY,
-  baseURL: config.DEEPSEEK_BASE_URL,
-});
-
 function stripJsonMarkdown(content) {
+  // 有些模型会把 JSON 包在 ```json ... ``` 代码块里，这里先做一层“去壳”。
   return (content || '')
     .trim()
     .replace(/^```json\s*/i, '')
@@ -16,6 +12,11 @@ function stripJsonMarkdown(content) {
 }
 
 function parseJsonResponse(content) {
+  // 解析策略：
+  // 1) 先尝试整段 JSON.parse；
+  // 2) 失败后再做“截取首尾大括号”的容错解析；
+  // 3) 最终失败返回 null（由上层按 parse_error 处理）。
+  // stripped: 去掉 markdown 外壳后的候选 JSON 文本。
   const stripped = stripJsonMarkdown(content);
 
   try {
@@ -25,6 +26,7 @@ function parseJsonResponse(content) {
   }
 
   try {
+    // start/end: 兜底提取 JSON 主体边界。
     const start = stripped.indexOf('{');
     const end = stripped.lastIndexOf('}');
     if (start >= 0 && end > start) {
@@ -39,10 +41,16 @@ function parseJsonResponse(content) {
 }
 
 function normalizeDirection(direction) {
+  // 把 AI 输出统一约束到系统可消费的结构：
+  // - 分数字段压到 0~10；
+  // - 文本字段做字符串化和长度限制；
+  // - 数组字段做类型校正与裁剪，避免脏数据污染数据库。
+  // normalized: 可变副本，用于原地纠正数值字段范围。
   const normalized = {
     ...direction,
   };
 
+  // numberFields: 需要做 0~10 裁剪的评分字段集合。
   const numberFields = [
     'solo_score',
     'sales_dependency',
@@ -83,6 +91,9 @@ function normalizeDirection(direction) {
 }
 
 function normalizeAnalysis(analysis) {
+  // 约定：
+  // - 无价值统一为 { is_valuable: false }
+  // - 有价值时统一补齐 directions，确保后续入库和向量流程稳定。
   if (!analysis || typeof analysis !== 'object') {
     return null;
   }
@@ -107,20 +118,263 @@ function normalizeAnalysis(analysis) {
   };
 }
 
-async function analyzePost(title, content, rejectedSummary, sourceType = 'unknown', signal = undefined) {
-  if (!config.DEEPSEEK_API_KEY) {
-    console.error('[AI] 未设置 DEEPSEEK_API_KEY，跳过分析');
+function parseBooleanLike(value, fallback = false) {
+  // 环境变量 JSON 中的布尔值可能写成字符串；这里避免 "false" 被 Boolean() 误判为 true。
+  if (value === true) return true;
+  if (value === false || value === null || value === undefined || value === '') return false;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'off', ''].includes(normalized)) return false;
+  return fallback;
+}
+
+function getBaseUrlHost(value) {
+  // 统计日志只保留 host（含显式端口），不落库路径、query 或任何凭据。
+  try {
+    return new URL(String(value || '').trim()).host;
+  } catch (err) {
+    return '';
+  }
+}
+
+function normalizeAiEndpoint(endpoint, index = 0) {
+  // 统一清洗单条 endpoint，防止配置字段缺失或类型不一致。
+  // 无 apiKey/baseURL/model 的条目会被丢弃，避免请求时才暴露错误。
+  if (!endpoint || typeof endpoint !== 'object') return null;
+
+  // provider: 供应商标识（仅用于日志与归因，不参与请求鉴权）。
+  const provider = String(endpoint.provider || `provider_${index + 1}`).trim();
+  // apiKey/baseURL/model: 发请求最小三要素，缺一不可。
+  const apiKey = String(endpoint.apiKey || '').trim();
+  const baseURL = String(endpoint.baseURL || '').trim();
+  const model = String(endpoint.model || '').trim();
+  // thinkingType: 思考模式，仅允许 enabled/disabled 两态。
+  const thinkingType = String(endpoint.thinkingType || 'disabled').trim();
+  // supportsThinking=false 时，禁止在请求体里发送 thinking 字段，
+  // 避免某些 OpenAI-compatible 接口因不支持该字段而报错。
+  const supportsThinking = parseBooleanLike(endpoint.supportsThinking, false);
+
+  if (!apiKey || !baseURL || !model) return null;
+
+  try {
+    // 地址格式非法时不进入可用池，设置页会按配置错误展示并阻止实际请求。
+    new URL(baseURL);
+  } catch (err) {
     return null;
   }
 
+  return {
+    index,
+    provider,
+    apiKey,
+    baseURL,
+    baseURLHost: getBaseUrlHost(baseURL),
+    model,
+    thinkingType: thinkingType === 'enabled' ? 'enabled' : 'disabled',
+    supportsThinking,
+  };
+}
+
+function getAiEndpoints() {
+  // 应用只有 config.AI_ENDPOINTS 这一条配置入口；每条会先 normalize 后再参与随机路由。
+  // raw: 来自配置层的原始 endpoint 列表（可能含脏数据）。
+  const raw = Array.isArray(config.AI_ENDPOINTS) ? config.AI_ENDPOINTS : [];
+  // list: 清洗后可用的 endpoint 列表。
+  return raw.map((item, index) => normalizeAiEndpoint(item, index)).filter(Boolean);
+}
+
+function sanitizeDisplayBaseUrl(value) {
+  // 设置页只展示连接地址本体；如果用户误把凭据或查询参数写进 URL，也不返回给浏览器。
+  const text = String(value || '').trim();
   try {
+    const parsed = new URL(text);
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.href.replace(/\/$/, '');
+  } catch (err) {
+    return text ? '配置的地址无法安全展示' : '';
+  }
+}
+
+function getSafeAiEndpointConfigs() {
+  // 返回给设置页的只读安全视图，不包含可用于鉴权的 apiKey 原文。
+  const raw = Array.isArray(config.AI_ENDPOINTS) ? config.AI_ENDPOINTS : [];
+  return raw.map((endpoint, index) => {
+    const item = endpoint && typeof endpoint === 'object' ? endpoint : {};
+    const normalized = normalizeAiEndpoint(item, index);
+
+    return {
+      index,
+      provider: String(item.provider || `provider_${index + 1}`).trim(),
+      baseURL: sanitizeDisplayBaseUrl(item.baseURL),
+      baseURLHost: getBaseUrlHost(item.baseURL),
+      model: String(item.model || '').trim(),
+      thinkingType: String(item.thinkingType || 'disabled').trim() === 'enabled' ? 'enabled' : 'disabled',
+      supportsThinking: parseBooleanLike(item.supportsThinking, false),
+      hasApiKey: Boolean(String(item.apiKey || '').trim()),
+      usable: Boolean(normalized),
+    };
+  });
+}
+
+async function testAiEndpoint(index, signal = undefined) {
+  // 设置页检测使用最小合法分析 JSON，同时验证连通性和输出格式。
+  const safeConfigs = getSafeAiEndpointConfigs();
+  const safeConfig = safeConfigs[index];
+  const raw = Array.isArray(config.AI_ENDPOINTS) ? config.AI_ENDPOINTS : [];
+  const endpoint = normalizeAiEndpoint(raw[index], index);
+  const startedAt = Date.now();
+
+  if (!safeConfig || !endpoint) {
+    return {
+      index,
+      ok: false,
+      status: 'config_error',
+      duration_ms: Date.now() - startedAt,
+      error_message: '接口配置不完整，请检查 apiKey、baseURL 和 model',
+    };
+  }
+
+  try {
+    const client = new OpenAI({
+      apiKey: endpoint.apiKey,
+      baseURL: endpoint.baseURL,
+    });
     const request = {
-      model: config.DEEPSEEK_CHAT_MODEL,
+      model: endpoint.model,
+      max_tokens: 40,
+      temperature: 0,
+      messages: [
+        {
+          role: 'system',
+          content: '你正在执行接口格式检测。只返回JSON，不要markdown或解释。',
+        },
+        {
+          role: 'user',
+          content: '请只返回这个最小合法JSON：{"is_valuable":false}',
+        },
+      ],
+    };
+    if (endpoint.supportsThinking) {
+      request.thinking = { type: endpoint.thinkingType };
+    }
+
+    const completion = await client.chat.completions.create(request, { signal });
+    const responseText = String(completion.choices?.[0]?.message?.content || '').trim();
+    const aiMeta = {
+      endpoint_index: endpoint.index,
+      base_url_host: endpoint.baseURLHost,
+      provider: endpoint.provider,
+      model: endpoint.model,
+      thinking_type: endpoint.thinkingType,
+    };
+    if (!responseText) {
+      return {
+        index,
+        aiMeta,
+        ok: false,
+        status: 'empty_response',
+        duration_ms: Date.now() - startedAt,
+        error_message: '接口已响应，但模型返回内容为空',
+      };
+    }
+
+    const parsed = parseJsonResponse(responseText);
+    if (!parsed) {
+      return {
+        index,
+        aiMeta,
+        ok: false,
+        status: 'parse_error',
+        duration_ms: Date.now() - startedAt,
+        error_message: '模型返回内容无法解析为 JSON',
+      };
+    }
+
+    const normalized = normalizeAnalysis(parsed);
+    return {
+      index,
+      aiMeta,
+      ok: Boolean(normalized),
+      status: normalized ? 'success' : 'format_error',
+      duration_ms: Date.now() - startedAt,
+      error_message: normalized ? '' : '模型返回 JSON 不符合系统分析格式',
+    };
+  } catch (err) {
+    return {
+      index,
+      aiMeta: endpoint ? {
+        endpoint_index: endpoint.index,
+        base_url_host: endpoint.baseURLHost,
+        provider: endpoint.provider,
+        model: endpoint.model,
+        thinking_type: endpoint.thinkingType,
+      } : null,
+      ok: false,
+      status: 'ai_error',
+      duration_ms: Date.now() - startedAt,
+      error_message: err?.message || String(err),
+    };
+  }
+}
+
+function pickRandomAiEndpoint(endpoints) {
+  // 每次请求随机选择一个 endpoint，实现不同模型/思考开关的轮询对比。
+  // index: 本次随机命中的配置下标。
+  const index = Math.floor(Math.random() * endpoints.length);
+  return endpoints[index];
+}
+
+async function analyzePost(title, content, rejectedSummary, sourceType = 'unknown', signal = undefined, onEndpointSelected = undefined) {
+  // analyzePost 统一返回结构：
+  // {
+  //   analysis: object|null,   // 归一化后的分析结果
+  //   aiMeta: object|null,     // 本次命中的 provider/model/thinking
+  //   error?: Error,           // 仅在异常场景携带
+  //   status: string           // success/ai_error/parse_error/empty_response/config_error
+  // }
+  // 这样 server.js 可以稳定做状态分流与日志入库，不再把失败误记成“无价值”。
+  // endpoints: 当前可用 AI 配置池（已过滤掉无效配置）。
+  const endpoints = getAiEndpoints();
+  if (endpoints.length === 0) {
+    console.error('[AI] 未设置可用AI接口配置，跳过分析');
+    return {
+      analysis: null,
+      aiMeta: null,
+      error: new Error('未设置可用AI接口配置'),
+      status: 'config_error',
+    };
+  }
+
+  // endpoint: 本次请求实际使用的单条配置。
+  const endpoint = pickRandomAiEndpoint(endpoints);
+  // 返回给上层的路由元信息：后续会写入日志表和 opportunities，便于质量评估。
+  // aiMeta: 写入日志和机会表的路由元信息。
+  const aiMeta = {
+    endpoint_index: endpoint.index,
+    base_url_host: endpoint.baseURLHost,
+    provider: endpoint.provider,
+    model: endpoint.model,
+    thinking_type: endpoint.thinkingType,
+  };
+  onEndpointSelected?.(aiMeta);
+
+  try {
+    // 注意：client 按“本次选中的 endpoint”动态创建，确保 provider/baseURL 能切换。
+    // client: 基于本次 endpoint 构造的 API 客户端。
+    const client = new OpenAI({
+      apiKey: endpoint.apiKey,
+      baseURL: endpoint.baseURL,
+    });
+
+    // request: 发送给 chat.completions.create 的请求体。
+    const request = {
+      // 默认只放通用字段，避免对非兼容 provider 发送额外参数造成失败。
+      model: endpoint.model,
       max_tokens: 2000,
       temperature: 0,
-      thinking: {
-        type: config.DEEPSEEK_THINKING_TYPE,
-      },
       messages: [
         {
           role: 'system',
@@ -302,21 +556,70 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
         },
       ],
     };
-
-    const completion = await client.chat.completions.create(request, { signal });
-
-    const rawContent = completion.choices?.[0]?.message?.content;
-    if (!rawContent) {
-      return null;
+    if (endpoint.supportsThinking) {
+      // 仅 provider 明确支持时发送 thinking；disabled 也允许显式传递。
+      request.thinking = {
+        type: endpoint.thinkingType,
+      };
     }
 
-    return normalizeAnalysis(parseJsonResponse(rawContent));
+    // completion: provider 的原始响应对象。
+    const completion = await client.chat.completions.create(request, { signal });
+    // rawContent: 模型主输出文本（期望为 JSON 字符串）。
+    const rawContent = completion.choices?.[0]?.message?.content;
+    if (!rawContent) {
+      // 空响应与“业务无价值”不同，状态单独标记 empty_response，便于质量统计。
+      return {
+        analysis: null,
+        aiMeta,
+        status: 'empty_response',
+      };
+    }
+
+    // parsed: JSON 解析后的对象结构（尚未做业务归一化）。
+    let parsed;
+    try {
+      // 单独拦截解析异常，避免落入外层 catch 被误记为 ai_error。
+      parsed = parseJsonResponse(rawContent);
+    } catch (err) {
+      return {
+        analysis: null,
+        aiMeta,
+        error: err,
+        status: 'parse_error',
+      };
+    }
+    if (!parsed) {
+      return {
+        analysis: null,
+        aiMeta,
+        status: 'parse_error',
+      };
+    }
+
+    // normalized: 满足系统字段约束的最终分析结果。
+    const normalized = normalizeAnalysis(parsed);
+    return {
+      analysis: normalized,
+      aiMeta,
+      // JSON 能解析但不符合业务结构时，单独标记 format_error。
+      status: normalized ? 'success' : 'format_error',
+    };
   } catch (err) {
+    // 失败时同样返回 aiMeta，方便上层将失败归因到具体 provider/model/thinking。
     console.error('[AI] 分析失败:', err);
-    return null;
+    return {
+      analysis: null,
+      aiMeta,
+      error: err,
+      status: 'ai_error',
+    };
   }
 }
 
 module.exports = {
   analyzePost,
+  getSafeAiEndpointConfigs,
+  testAiEndpoint,
+  parseBooleanLike,
 };

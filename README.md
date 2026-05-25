@@ -14,7 +14,7 @@
 - SQLite 本地数据库
 - Playwright 连接本机真实 Chrome
 - cheerio HTML 内容清洗
-- DeepSeek API，OpenAI 兼容格式，默认模型 `deepseek-chat`
+- DeepSeek / OpenAI-compatible API，支持多 endpoint 随机路由
 - 本地向量模型 `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
 - 原生 HTML/CSS/JS Web 界面
 
@@ -39,13 +39,99 @@
 npm install
 ```
 
-2. 设置 DeepSeek API Key。
+2. 配置 AI 接口（支持多 endpoint 随机路由）。
 
-打开 `config.js`，设置：
+最简单的配置方法是直接打开 `config.js`，修改 `configuredAiEndpoints` 数组。至少填写一个接口的 `apiKey`：
 
 ```js
-DEEPSEEK_API_KEY: '你的key',
+const configuredAiEndpoints = [
+  {
+    provider: 'deepseek',
+    apiKey: '你的key',
+    baseURL: 'https://api.deepseek.com',
+    model: 'deepseek-v4-flash',
+    thinkingType: 'disabled',
+    supportsThinking: true,
+  },
+];
 ```
+
+需要比较多个接口时，在数组里继续添加对象；程序每次分析会从所有有效对象中随机选择一个：
+
+```js
+const configuredAiEndpoints = [
+  {
+    provider: 'deepseek',
+    apiKey: '你的DeepSeek key',
+    baseURL: 'https://api.deepseek.com',
+    model: 'deepseek-v4-flash',
+    thinkingType: 'disabled',
+    supportsThinking: true,
+  },
+  {
+    provider: 'openai',
+    apiKey: '你的OpenAI key',
+    baseURL: 'https://api.openai.com/v1',
+    model: 'gpt-5.4',
+    thinkingType: 'disabled',
+    supportsThinking: false,
+  },
+];
+```
+
+每个接口字段的含义：
+
+| 字段 | 说明 |
+| --- | --- |
+| `provider` | 用于日志归因的提供方名称，例如 `deepseek`、`openai` |
+| `apiKey` | API 密钥；为空的对象会被忽略 |
+| `baseURL` | OpenAI-compatible API 根地址 |
+| `model` | 要调用的模型名称 |
+| `thinkingType` | `enabled` 或 `disabled`，用于记录思考状态 |
+| `supportsThinking` | 该接口是否接受 `thinking` 请求参数；不确定时填 `false` |
+
+配置规则：
+- 程序实际只读取 `config.js` 导出的 `AI_ENDPOINTS` 配置池。
+- `provider`、`apiKey`、`baseURL`、`model` 均不能为空，否则该项不会参与随机选择。
+- 只有 `supportsThinking: true` 时，程序才向该接口发送 `thinking: { type: thinkingType }`。
+- OpenAI 等不接受 `thinking` 字段的接口请配置 `supportsThinking: false`。
+
+可选：不直接修改 `config.js` 时，可在 PowerShell 中用单行 JSON 临时整体覆盖配置池：
+
+```powershell
+$env:AI_ENDPOINTS='[{"provider":"deepseek","apiKey":"你的key","baseURL":"https://api.deepseek.com","model":"deepseek-v4-flash","thinkingType":"disabled","supportsThinking":true}]'
+npm start
+```
+
+`AI_ENDPOINTS` 环境变量必须是 JSON 数组；设置后会整体替代 `config.js` 中的数组。Windows 下建议使用上面的单行写法，避免换行和引号转义问题。
+
+兼容说明：旧版本若已使用 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_CHAT_MODEL`、`DEEPSEEK_THINKING_TYPE` 环境变量，可以继续使用；它们仅用于生成 `configuredAiEndpoints` 中默认的第一条 DeepSeek 配置，不是另一套随机路由配置。
+
+AI 请求日志状态说明（`ai_request_logs`）：
+- `status = success`：拿到有效 `analysis`（包含有价值或无价值判断）。
+- `status = empty_response`：接口返回成功但内容为空。
+- `status = parse_error`：接口返回内容存在，但无法解析为 JSON。
+- `status = format_error`：能解析为 JSON，但不符合系统要求的分析结构。
+- `status = config_error`：没有可用 endpoint（例如 key/baseURL/model 缺失导致无可用配置）。
+- `status = ai_error`：接口调用错误（鉴权失败、网络异常、provider 报错等）。
+- `status = timeout`：服务端等待 AI 分析超时。
+- `status = unknown`：未命中以上分类的兜底状态。
+
+日志字段建议解读：
+- `request_type`：`analysis`=正式帖子分析，`test`=设置页 endpoint 检测。
+- `ai_endpoint_index`：该请求命中的 `configuredAiEndpoints` 数组下标，用于区分同模型的不同接口配置。
+- `ai_base_url_host`：接口 host，不包含 key、query 或完整路径。
+- `is_valuable`：`1`=有价值，`0`=无价值，`null`=请求失败或没有有效 analysis。
+- `duration_ms`：本次 AI 请求总耗时（毫秒）。
+- `opportunity_count`：本次产出的机会方向数量；明确无价值为 `0`，失败或检测请求为 `null`。
+
+设置页检测分为两层：接口能返回响应属于连通性通过；响应还能被 `parseJsonResponse` 和 `normalizeAnalysis` 接受，才算格式检测通过。检测请求也会记录到 `ai_request_logs` 以观察接口稳定性。
+
+设置页统计口径：
+- “请求数、成功率、有价值率、平均耗时、平均机会数”和错误分类只统计 `request_type = analysis` 的正式帖子分析。
+- “检测数、检测成功率”只统计 `request_type = test` 的设置页检测。
+- 这种分离可以防止人工检测请求影响模型质量与正式分析耗时判断。
+- 统计用于比较不同供应商、模型、thinking 配置和 API host 的长期表现。
 
 3. 双击 `start_chrome.bat` 启动独立 Chrome。已经有托盘程序可以在根目录下直接执行管理这一切了。
 
@@ -169,7 +255,7 @@ npm start
 | --- | --- |
 | 机会情报 | 机会列表，默认显示待查看机会，支持筛选、分页、标签管理 |
 | 采集管理 | 采集源、URL 规则、内容清洗规则、硬过滤关键词、人工确认和触发采集 |
-| 设置 | 数据库重置等全局设置 |
+| 设置 | 查看安全的 AI 接口配置、单独/全部检测 AI 连通性与格式、查看历史统计，以及数据库重置 |
 | 统计 | 总体统计和采集源命中率 |
 
 ### 机会情报
@@ -340,21 +426,20 @@ speed * 0.13 +
 
 ## 配置文件
 
-主要配置在 `config.js` 中。除 `DEEPSEEK_API_KEY` 外，其他配置也支持用系统环境变量临时覆盖。
+主要配置在 `config.js` 中。AI 只从 `AI_ENDPOINTS` 配置池随机选择接口；最常用的做法是直接修改文件中的 `configuredAiEndpoints` 数组。`DEEPSEEK_*` 仅为旧环境变量启动方式保留兼容，不需要与数组重复配置。
 
 | 配置项 | 说明 |
 | --- | --- |
-| `DEEPSEEK_API_KEY` | DeepSeek API Key |
-| `DEEPSEEK_BASE_URL` | DeepSeek API 地址，默认 `https://api.deepseek.com` |
-| `DEEPSEEK_CHAT_MODEL` | 模型名称，默认 `deepseek-chat` |
-| `DEEPSEEK_THINKING_TYPE` | DeepSeek 思考模式，`enabled` 或 `disabled`，默认 `disabled` |
+| `configuredAiEndpoints` | 直接写在 `config.js` 中的接口数组，推荐从这里开始配置 |
+| `AI_ENDPOINTS` 环境变量 | 可选的 JSON 数组；设置后整体覆盖 `configuredAiEndpoints` |
+| `DEEPSEEK_*` 环境变量 | 兼容旧启动方式，仅填充默认 DeepSeek 接口 |
 | `DB_PATH` | 数据库路径，默认 `./data/opportunity.db` |
 | `CHROME_DEBUG_URL` | Chrome 调试端口地址，默认 `http://localhost:9222` |
 | `PLAYWRIGHT_HEADLESS` | Playwright 是否无头运行，默认 `false` |
 | `CRAWL_DELAY_MIN` | 采集最小延迟，毫秒，默认 `2000` |
 | `CRAWL_DELAY_MAX` | 采集最大延迟，毫秒，默认 `5000` |
-| `MAX_CONTENT_CHARS` | 正文最大字符数，默认 `3000` |
-| `PORT` | Web 服务端口，默认 `3000` |
+| `MAX_CONTENT_CHARS` | 正文最大字符数，默认 `3500` |
+| `PORT` | Web 服务端口，默认 `4000` |
 
 ## 数据库表结构
 
@@ -368,11 +453,12 @@ speed * 0.13 +
 | `content_clean_rules` | 内容清洗规则 |
 | `seen_urls` | 已见 URL 记录，用于去重；通过 `status` 区分观察中和已处理，通过 `post_id` 表示是否已入库到 `posts` |
 | `posts` | 采集并入库的帖子元数据；不保存清洗正文和原始 HTML |
-| `opportunities` | 创业机会情报表 |
+| `opportunities` | 创业机会情报表，保存生成该机会的 AI endpoint index、host、provider、model 和 thinking 信息 |
 | `post_opportunities` | 帖子和机会的关联表，用于追溯每个机会来自哪些帖子 |
 | `opportunity_vectors` | 机会向量表，单独保存向量及其所属 `opportunity_id`，用于避免相似机会重复入库 |
 | `rejected_patterns` | 拒绝记录，保存拒绝标题和原因 |
 | `hard_reject_rules` | Web 可配置的硬过滤关键词 |
+| `ai_request_logs` | 每次 AI 分析或设置页检测的 `request_type`、endpoint、状态、耗时与结果统计日志 |
 
 ### opportunities 主要字段
 

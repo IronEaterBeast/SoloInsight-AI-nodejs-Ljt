@@ -8,7 +8,11 @@ const { filterUrls, testUrlRules } = require('./urlFilter');
 const { rewriteUrls, testUrlReplaceRules } = require('./urlRewriter');
 const { parseRegexPattern } = require('./regexPattern');
 const { debugCleanHtml, preprocess } = require('./cleaner');
-const { analyzePost } = require('./ai');
+const {
+  analyzePost,
+  getSafeAiEndpointConfigs,
+  testAiEndpoint,
+} = require('./ai');
 const {
   encode,
   findSimilarDirection,
@@ -57,6 +61,14 @@ class TaskCanceledError extends Error {
   constructor(message = '任务已取消') {
     super(message);
     this.name = 'TaskCanceledError';
+  }
+}
+
+class AiRequestTimeoutError extends Error {
+  constructor(message = 'AI分析超时') {
+    super(message);
+    this.name = 'AiRequestTimeoutError';
+    this.code = 'AI_TIMEOUT';
   }
 }
 
@@ -254,6 +266,35 @@ function withTimeout(promise, ms, message) {
   });
 
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function analyzePostWithTimeout(args, taskSignal, onEndpointSelected, timeoutMs = 60000) {
+  // 正式 AI 请求需要终止底层 HTTP 调用，不能只停止服务端等待。
+  const controller = new AbortController();
+  let timedOut = false;
+  const abortFromTask = () => controller.abort(taskSignal?.reason);
+  if (taskSignal?.aborted) {
+    abortFromTask();
+  } else {
+    taskSignal?.addEventListener('abort', abortFromTask, { once: true });
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const result = await analyzePost(...args, controller.signal, onEndpointSelected);
+    if (timedOut) throw new AiRequestTimeoutError();
+    return result;
+  } catch (err) {
+    if (timedOut) throw new AiRequestTimeoutError();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    taskSignal?.removeEventListener('abort', abortFromTask);
+  }
 }
 
 async function launchBrowserSession() {
@@ -581,26 +622,143 @@ async function analyzeDueSourcePosts(source, page, res, task) {
       url,
       content,
     });
+    // analysis: AI 归一化结果；null 表示失败或不可用。
     let analysis;
+    // aiMeta 记录本次实际命中的 provider/model/thinking，用于日志与入库归因。
+    let aiMeta = null;
+    // aiStatus 的生命周期：
+    // 1) 初始 unknown，避免默认写成 success 造成状态污染；
+    // 2) analyzePost 返回后，以 aiResult.status 为准；
+    // 3) 最终写 ai_request_logs 时，只有 analysis 存在才强制 success。
+    let aiStatus = 'unknown';
+    // duration_ms 从进入 analyzePost 前开始计时，覆盖网络调用与响应解析总耗时。
+    const aiStartedAt = Date.now();
     try {
       task?.throwIfCanceled();
-      analysis = await withTimeout(
-        analyzePost(post.title, content, rejectedSummary, sourceType, task?.abortController?.signal),
-        60000,
-        'AI分析超时',
+      // aiResult: analyzePost 的统一返回包（analysis/aiMeta/error/status）。
+      const aiResult = await analyzePostWithTimeout(
+        [
+          post.title,
+          content,
+          rejectedSummary,
+          sourceType,
+        ],
+        task?.abortController?.signal,
+        (selectedMeta) => {
+          // 请求超时时 analyzePost 来不及返回结果，回调仍能提供实际命中的 endpoint。
+          aiMeta = selectedMeta;
+        },
       );
+      analysis = aiResult?.analysis || null;
+      aiMeta = aiResult?.aiMeta || null;
+      aiStatus = aiResult?.status || 'unknown';
+      task?.throwIfCanceled();
+      if (aiResult?.error) {
+        // analyzePost 已区分 parse_error/config_error/ai_error，
+        // 这里优先沿用 aiStatus，避免把细分状态误覆盖成 ai_error。
+        // errorMessage: 可读错误信息，优先取 Error.message。
+        const errorMessage = aiResult.error?.message || String(aiResult.error);
+        stats.skipped += 1;
+        db.addAiRequestLog({
+          source_id: source.id,
+          post_url: url,
+          post_title: post.title || '',
+          ai_endpoint_index: aiMeta?.endpoint_index,
+          ai_base_url_host: aiMeta?.base_url_host || '',
+          ai_provider: aiMeta?.provider || '',
+          ai_model: aiMeta?.model || '',
+          ai_thinking_type: aiMeta?.thinking_type || '',
+          request_type: 'analysis',
+          // 失败场景明确记录 is_valuable=null，与“无价值(0)”做语义隔离。
+          is_valuable: null,
+          error_message: errorMessage,
+          status: aiStatus || 'ai_error',
+          duration_ms: Date.now() - aiStartedAt,
+          opportunity_count: null,
+        });
+        db.markObservedUrlRetry(url, errorMessage);
+        sendLog(res, `AI分析失败：${errorMessage}`);
+        continue;
+      }
       task?.throwIfCanceled();
     } catch (err) {
+      task?.throwIfCanceled();
       stats.skipped += 1;
-      db.markObservedUrlRetry(url, err.message);
-      sendLog(res, `AI分析失败：${err.message}`);
+      // AI请求异常也要落日志，避免只看到“失败数量”却不知道是哪套模型失败。
+      const errorMessage = err.message || String(err);
+      // status: 区分超时与普通接口错误，便于后续统计与重试策略分层。
+      const status = err?.code === 'AI_TIMEOUT' ? 'timeout' : 'ai_error';
+      db.addAiRequestLog({
+        source_id: source.id,
+        post_url: url,
+        post_title: post.title || '',
+        ai_endpoint_index: aiMeta?.endpoint_index,
+        ai_base_url_host: aiMeta?.base_url_host || '',
+        ai_provider: aiMeta?.provider || '',
+        ai_model: aiMeta?.model || '',
+        ai_thinking_type: aiMeta?.thinking_type || '',
+        request_type: 'analysis',
+        is_valuable: null,
+        error_message: errorMessage,
+        status,
+        duration_ms: Date.now() - aiStartedAt,
+        opportunity_count: null,
+      });
+      db.markObservedUrlRetry(url, errorMessage);
+      sendLog(res, `AI分析失败：${errorMessage}`);
       continue;
+    }
+
+    db.addAiRequestLog({
+      source_id: source.id,
+      post_url: url,
+      post_title: post.title || '',
+      ai_endpoint_index: aiMeta?.endpoint_index,
+      ai_base_url_host: aiMeta?.base_url_host || '',
+      ai_provider: aiMeta?.provider || '',
+      ai_model: aiMeta?.model || '',
+      ai_thinking_type: aiMeta?.thinking_type || '',
+      request_type: 'analysis',
+      // 三态语义：
+      // 1 = AI 明确有价值；0 = AI 明确无价值；null = 没拿到有效 analysis。
+      is_valuable: analysis ? (analysis.is_valuable ? 1 : 0) : null,
+      error_message: analysis
+        ? ''
+        : (aiStatus === 'empty_response'
+          ? 'AI响应为空'
+          : (aiStatus === 'parse_error'
+            ? 'AI返回内容解析失败'
+            : (aiStatus === 'format_error'
+              ? 'AI返回JSON不符合分析格式'
+              : (aiStatus === 'config_error' ? '未设置可用AI接口配置' : 'AI分析失败')))),
+      status: analysis ? 'success' : aiStatus,
+      duration_ms: Date.now() - aiStartedAt,
+      // opportunity_count 语义：
+      // - 有价值：记录 directions 数量（最少1）
+      // - 无价值：0
+      // - 无有效 analysis：null，不参与平均机会数统计
+      opportunity_count: analysis
+        ? (analysis.is_valuable ? (Array.isArray(analysis.directions) ? analysis.directions.length : 1) : 0)
+        : null,
+    });
+    if (aiMeta) {
+      // SSE 输出当前路由，便于实时观察随机分配是否符合预期。
+      sendLog(res, `AI路由：${aiMeta.provider}/${aiMeta.model} (thinking=${aiMeta.thinking_type})`);
     }
 
     if (!analysis) {
       stats.skipped += 1;
-      db.markObservedUrlRetry(url, 'AI分析失败');
-      sendLog(res, 'AI分析失败');
+      // seen_urls.last_error 也按状态写更可读的失败原因，便于后续重试排查。
+      // retryReason: 写入 seen_urls.last_error 的标准化失败文案。
+      const retryReason = aiStatus === 'empty_response'
+        ? 'AI响应为空'
+        : (aiStatus === 'parse_error'
+          ? 'AI返回内容解析失败'
+          : (aiStatus === 'format_error'
+            ? 'AI返回JSON不符合分析格式'
+            : (aiStatus === 'config_error' ? '未设置可用AI接口配置' : 'AI分析失败')));
+      db.markObservedUrlRetry(url, retryReason);
+      sendLog(res, `AI分析失败：${retryReason}`);
       continue;
     }
 
@@ -619,6 +777,12 @@ async function analyzeDueSourcePosts(source, page, res, task) {
       .map((opportunity) => ({
         ...opportunity,
         source_type: analysis.source_type || sourceType,
+        // 将 AI 路由写入机会记录，后续可按机会质量统计最佳 provider/model/thinking 组合。
+        ai_endpoint_index: aiMeta?.endpoint_index,
+        ai_base_url_host: aiMeta?.base_url_host || '',
+        ai_provider: aiMeta?.provider || '',
+        ai_model: aiMeta?.model || '',
+        ai_thinking_type: aiMeta?.thinking_type || '',
         overall_score: calculateOpportunityScore(opportunity),
         label: 'pending',
       }))
@@ -820,6 +984,89 @@ app.delete('/api/database/reset', (req, res) => {
 
   const result = db.resetDatabase();
   res.json({ ok: true, result });
+});
+
+async function testAiEndpointWithTimeout(index) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 60000);
+  let result;
+  try {
+    result = await testAiEndpoint(index, controller.signal);
+    if (timedOut) {
+      result = {
+        ...result,
+        ok: false,
+        status: 'timeout',
+        duration_ms: 60000,
+        error_message: 'AI接口检测超时',
+      };
+    }
+  } catch (err) {
+    result = {
+      index,
+      ok: false,
+      status: timedOut ? 'timeout' : 'ai_error',
+      duration_ms: timedOut ? 60000 : null,
+      error_message: err.message || String(err),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const endpoint = getSafeAiEndpointConfigs()[index] || {};
+  const aiMeta = result.aiMeta || {};
+  db.addAiRequestLog({
+    source_id: null,
+    post_url: '',
+    post_title: '[设置页 endpoint 检测]',
+    ai_endpoint_index: aiMeta.endpoint_index ?? endpoint.index,
+    ai_base_url_host: aiMeta.base_url_host || endpoint.baseURLHost || '',
+    ai_provider: aiMeta.provider || endpoint.provider || '',
+    ai_model: aiMeta.model || endpoint.model || '',
+    ai_thinking_type: aiMeta.thinking_type || endpoint.thinkingType || '',
+    request_type: 'test',
+    status: result.status,
+    is_valuable: null,
+    opportunity_count: null,
+    duration_ms: result.duration_ms,
+    error_message: result.error_message || '',
+  });
+  return result;
+}
+
+app.get('/api/settings/ai-endpoints', (req, res) => {
+  const endpoints = getSafeAiEndpointConfigs();
+  res.json({
+    listedCount: endpoints.length,
+    configuredCount: endpoints.filter((endpoint) => endpoint.usable).length,
+    endpoints,
+  });
+});
+
+app.post('/api/settings/ai-endpoints/:index/test', asyncHandler(async (req, res) => {
+  const index = Number(req.params.index);
+  if (!Number.isInteger(index) || index < 0 || index >= getSafeAiEndpointConfigs().length) {
+    return badRequest(res, 'invalid ai endpoint index');
+  }
+
+  res.json(await testAiEndpointWithTimeout(index));
+}));
+
+app.post('/api/settings/ai-endpoints/test-all', asyncHandler(async (req, res) => {
+  const endpoints = getSafeAiEndpointConfigs();
+  const results = [];
+  for (const endpoint of endpoints) {
+    results.push(await testAiEndpointWithTimeout(endpoint.index));
+  }
+  res.json({ results });
+}));
+
+app.get('/api/ai-endpoint-stats', (req, res) => {
+  res.json(db.getAiEndpointStats());
 });
 
 app.get('/api/sources/:id/collected-urls', (req, res) => {

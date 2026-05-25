@@ -83,6 +83,7 @@ function migrateTimestampColumns() {
     post_opportunities: ['created_at'],
     opportunity_vectors: ['created_at'],
     hard_reject_rules: ['created_at'],
+    ai_request_logs: ['created_at'],
   };
 
   for (const [table, columns] of Object.entries(columnsByTable)) {
@@ -106,6 +107,7 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
     post_opportunities: ['created_at'],
     opportunity_vectors: ['created_at'],
     hard_reject_rules: ['created_at'],
+    ai_request_logs: ['created_at'],
   };
 
   const updateColumn = db.transaction((table, column) => {
@@ -259,6 +261,11 @@ const timestampTableDefinitions = {
         overall_score REAL,
         risk_points TEXT,
         next_validation_steps TEXT,
+        ai_endpoint_index INTEGER,
+        ai_base_url_host TEXT,
+        ai_provider TEXT,
+        ai_model TEXT,
+        ai_thinking_type TEXT,
         rejection_reason TEXT,
         label TEXT DEFAULT 'pending',
         created_at INTEGER DEFAULT (unixepoch('now') * 1000)
@@ -299,6 +306,36 @@ const timestampTableDefinitions = {
         keyword TEXT NOT NULL,
         description TEXT,
         is_active INTEGER DEFAULT 1,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+      )
+    `,
+  },
+  ai_request_logs: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      -- 记录“每一次”AI请求的路由与结果（含失败），用于后续评估哪套模型组合质量更好。
+      -- 字段语义：
+      -- is_valuable: 1=有价值，0=无价值，NULL=失败/无有效analysis
+      -- status: success/ai_error/timeout/empty_response/parse_error/format_error/config_error/unknown
+      -- duration_ms: 从发起 AI 请求到得到最终状态的耗时（毫秒）
+      -- opportunity_count: 本次分析产出的机会方向数（无价值通常为0）
+      -- request_type: analysis=正式帖子分析，test=设置页 endpoint 检测
+      CREATE TABLE ai_request_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER,
+        post_url TEXT,
+        post_title TEXT,
+        ai_endpoint_index INTEGER,
+        ai_base_url_host TEXT,
+        ai_provider TEXT,
+        ai_model TEXT,
+        ai_thinking_type TEXT,
+        request_type TEXT,
+        is_valuable INTEGER,
+        error_message TEXT,
+        status TEXT,
+        duration_ms INTEGER,
+        opportunity_count INTEGER,
         created_at INTEGER DEFAULT (unixepoch('now') * 1000)
       )
     `,
@@ -496,6 +533,11 @@ function initDb() {
       overall_score REAL,
       risk_points TEXT,
       next_validation_steps TEXT,
+      ai_endpoint_index INTEGER,
+      ai_base_url_host TEXT,
+      ai_provider TEXT,
+      ai_model TEXT,
+      ai_thinking_type TEXT,
       rejection_reason TEXT,
       label TEXT DEFAULT 'pending',
       created_at INTEGER DEFAULT (unixepoch('now') * 1000)
@@ -524,6 +566,25 @@ function initDb() {
       keyword TEXT NOT NULL,
       description TEXT,
       is_active INTEGER DEFAULT 1,
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_request_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER,
+      post_url TEXT,
+      post_title TEXT,
+      ai_endpoint_index INTEGER,
+      ai_base_url_host TEXT,
+      ai_provider TEXT,
+      ai_model TEXT,
+      ai_thinking_type TEXT,
+      request_type TEXT,
+      is_valuable INTEGER,
+      error_message TEXT,
+      status TEXT,
+      duration_ms INTEGER,
+      opportunity_count INTEGER,
       created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
   `);
@@ -797,6 +858,12 @@ function initDb() {
     ['overall_score', 'REAL'],
     ['risk_points', 'TEXT'],
     ['next_validation_steps', 'TEXT'],
+    // 将 AI 路由信息固化到机会表，便于按机会质量直接回看来源模型。
+    ['ai_endpoint_index', 'INTEGER'],
+    ['ai_base_url_host', 'TEXT'],
+    ['ai_provider', 'TEXT'],
+    ['ai_model', 'TEXT'],
+    ['ai_thinking_type', 'TEXT'],
     ['rejection_reason', 'TEXT'],
     ['label', "TEXT DEFAULT 'pending'"],
     ['created_at', 'INTEGER'],
@@ -843,6 +910,39 @@ function initDb() {
       db.exec(`ALTER TABLE hard_reject_rules ADD COLUMN ${column} ${definition}`);
     }
   }
+
+  const aiRequestLogColumns = db.prepare('PRAGMA table_info(ai_request_logs)').all().map((column) => column.name);
+  const aiRequestLogMigrations = [
+    ['source_id', 'INTEGER'],
+    ['post_url', 'TEXT'],
+    ['post_title', 'TEXT'],
+    ['ai_endpoint_index', 'INTEGER'],
+    ['ai_base_url_host', 'TEXT'],
+    ['ai_provider', 'TEXT'],
+    ['ai_model', 'TEXT'],
+    ['ai_thinking_type', 'TEXT'],
+    ['request_type', 'TEXT'],
+    ['is_valuable', 'INTEGER'],
+    ['error_message', 'TEXT'],
+    ['status', 'TEXT'],
+    ['duration_ms', 'INTEGER'],
+    ['opportunity_count', 'INTEGER'],
+    ['created_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of aiRequestLogMigrations) {
+    // 兼容升级：旧库没有这些字段时自动补齐，避免手动迁移数据库。
+    if (!aiRequestLogColumns.includes(column)) {
+      db.exec(`ALTER TABLE ai_request_logs ADD COLUMN ${column} ${definition}`);
+    }
+  }
+  db.exec(`
+    UPDATE ai_request_logs
+    SET request_type = CASE
+      WHEN post_title = '[设置页 endpoint 检测]' THEN 'test'
+      ELSE 'analysis'
+    END
+    WHERE request_type IS NULL OR TRIM(request_type) = ''
+  `);
 
   migrateTimestampColumns();
   fixPreviouslyLocalParsedUtcTimestamps();
@@ -966,6 +1066,7 @@ function resetDatabase() {
   const reset = db.transaction(() => {
     const tables = [
       'opportunity_vectors',
+      'ai_request_logs',
       'post_opportunities',
       'posts',
       'opportunities',
@@ -1228,6 +1329,11 @@ function addOpportunity(opportunity) {
         overall_score,
         risk_points,
         next_validation_steps,
+        ai_endpoint_index,
+        ai_base_url_host,
+        ai_provider,
+        ai_model,
+        ai_thinking_type,
         label
       )
     VALUES
@@ -1255,6 +1361,11 @@ function addOpportunity(opportunity) {
         @overall_score,
         @risk_points,
         @next_validation_steps,
+        @ai_endpoint_index,
+        @ai_base_url_host,
+        @ai_provider,
+        @ai_model,
+        @ai_thinking_type,
         @label
       )
   `);
@@ -1283,6 +1394,11 @@ function addOpportunity(opportunity) {
     overall_score: Number(opportunity.overall_score || 0),
     risk_points: String(opportunity.risk_points || ''),
     next_validation_steps: JSON.stringify(Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : []),
+    ai_endpoint_index: nullableNumber(opportunity.ai_endpoint_index, true),
+    ai_base_url_host: String(opportunity.ai_base_url_host || ''),
+    ai_provider: String(opportunity.ai_provider || ''),
+    ai_model: String(opportunity.ai_model || ''),
+    ai_thinking_type: String(opportunity.ai_thinking_type || ''),
     label: String(opportunity.label || 'pending'),
   });
 
@@ -1433,6 +1549,11 @@ function getOpportunities(filters = {}) {
         overall_score,
         risk_points,
         next_validation_steps,
+        ai_endpoint_index,
+        ai_base_url_host,
+        ai_provider,
+        ai_model,
+        ai_thinking_type,
         label,
         created_at,
         CASE WHEN COALESCE(NULLIF(TRIM(rejection_reason), ''), '') = '' THEN 0 ELSE 1 END AS has_rejection_reason,
@@ -1492,6 +1613,127 @@ function updateOpportunityLabel(id, label, reason) {
   return db
     .prepare('UPDATE opportunities SET label = ?, rejection_reason = ? WHERE id = ?')
     .run(label, String(reason || ''), id);
+}
+
+function nullableNumber(value, integerOnly = false) {
+  // SQLite 日志字段中 null 表示“不适用/没有结果”；不能让 Number(null) 把它污染成 0。
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return integerOnly && !Number.isInteger(number) ? null : number;
+}
+
+function addAiRequestLog(log) {
+  // 设计目标：无论AI成功、无价值、还是报错，都写一条日志，保证“每次请求可追踪”。
+  // 兼容策略：
+  // - 新字段缺失时自动写空值/NULL，避免老调用方被破坏；
+  // - 所有文本字段都做 String() 归一，减少上游类型抖动导致的入库失败。
+  // log: 上层传入的 AI 请求日志对象（字段允许部分缺省）。
+  return db.prepare(`
+    INSERT INTO ai_request_logs
+      (
+        source_id,
+        post_url,
+        post_title,
+        ai_endpoint_index,
+        ai_base_url_host,
+        ai_provider,
+        ai_model,
+        ai_thinking_type,
+        request_type,
+        is_valuable,
+        error_message,
+        status,
+        duration_ms,
+        opportunity_count
+      )
+    VALUES
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    // source_id: 采集源 ID，无法解析为数字时落 NULL。
+    nullableNumber(log.source_id, true),
+    // post_url: 本次分析帖子 URL。
+    String(log.post_url || ''),
+    // post_title: 本次分析帖子标题。
+    String(log.post_title || ''),
+    // ai_endpoint_index: 配置池中的下标，用于区分相同模型的不同接口。
+    nullableNumber(log.ai_endpoint_index, true),
+    // ai_base_url_host: 仅保存 API host，避免完整路径或查询参数泄露。
+    String(log.ai_base_url_host || ''),
+    // ai_provider: 提供方标识（deepseek/openai/...）。
+    String(log.ai_provider || ''),
+    // ai_model: 本次调用模型名。
+    String(log.ai_model || ''),
+    // ai_thinking_type: thinking 开关（enabled/disabled）。
+    String(log.ai_thinking_type || ''),
+    // request_type: analysis=正式分析，test=设置页检测。
+    String(log.request_type || 'analysis'),
+    // is_valuable: 三态值（1/0/null）。
+    log.is_valuable === null || log.is_valuable === undefined ? null : (log.is_valuable ? 1 : 0),
+    // error_message: 失败原因或空字符串。
+    String(log.error_message || ''),
+    // status: 统一状态码（success/ai_error/...）。
+    String(log.status || ''),
+    // duration_ms: 请求总耗时，非数值则置 NULL。
+    nullableNumber(log.duration_ms),
+    // opportunity_count: 方向数量，非数值则置 NULL。
+    nullableNumber(log.opportunity_count),
+  );
+}
+
+function getAiEndpointStats() {
+  // 主指标仅统计正式分析；检测请求单独返回，不污染模型质量与耗时判断。
+  return db.prepare(`
+    SELECT
+      ai_endpoint_index,
+      ai_provider,
+      ai_model,
+      ai_thinking_type,
+      ai_base_url_host,
+      SUM(CASE WHEN request_type = 'analysis' THEN 1 ELSE 0 END) AS total_count,
+      SUM(CASE WHEN request_type = 'analysis' AND status = 'success' THEN 1 ELSE 0 END) AS success_count,
+      CASE
+        WHEN SUM(CASE WHEN request_type = 'analysis' THEN 1 ELSE 0 END) = 0 THEN NULL
+        ELSE ROUND(
+          CAST(SUM(CASE WHEN request_type = 'analysis' AND status = 'success' THEN 1 ELSE 0 END) AS REAL) /
+          SUM(CASE WHEN request_type = 'analysis' THEN 1 ELSE 0 END),
+          4
+        )
+      END AS success_rate,
+      SUM(CASE WHEN request_type = 'analysis' AND is_valuable = 1 THEN 1 ELSE 0 END) AS valuable_count,
+      CASE
+        WHEN SUM(CASE WHEN request_type = 'analysis' AND is_valuable IS NOT NULL THEN 1 ELSE 0 END) = 0 THEN NULL
+        ELSE ROUND(
+          CAST(SUM(CASE WHEN request_type = 'analysis' AND is_valuable = 1 THEN 1 ELSE 0 END) AS REAL) /
+          SUM(CASE WHEN request_type = 'analysis' AND is_valuable IS NOT NULL THEN 1 ELSE 0 END),
+          4
+        )
+      END AS valuable_rate,
+      ROUND(AVG(CASE WHEN request_type = 'analysis' THEN duration_ms END), 2) AS avg_duration_ms,
+      ROUND(AVG(CASE WHEN request_type = 'analysis' THEN opportunity_count END), 2) AS avg_opportunity_count,
+      SUM(CASE WHEN request_type = 'analysis' AND status = 'parse_error' THEN 1 ELSE 0 END) AS parse_error_count,
+      SUM(CASE WHEN request_type = 'analysis' AND status = 'format_error' THEN 1 ELSE 0 END) AS format_error_count,
+      SUM(CASE WHEN request_type = 'analysis' AND status = 'empty_response' THEN 1 ELSE 0 END) AS empty_response_count,
+      SUM(CASE WHEN request_type = 'analysis' AND status = 'ai_error' THEN 1 ELSE 0 END) AS ai_error_count,
+      SUM(CASE WHEN request_type = 'analysis' AND status = 'timeout' THEN 1 ELSE 0 END) AS timeout_count,
+      SUM(CASE WHEN request_type = 'analysis' AND status = 'config_error' THEN 1 ELSE 0 END) AS config_error_count,
+      SUM(CASE WHEN request_type = 'test' THEN 1 ELSE 0 END) AS test_count,
+      SUM(CASE WHEN request_type = 'test' AND status = 'success' THEN 1 ELSE 0 END) AS test_success_count,
+      CASE
+        WHEN SUM(CASE WHEN request_type = 'test' THEN 1 ELSE 0 END) = 0 THEN NULL
+        ELSE ROUND(
+          CAST(SUM(CASE WHEN request_type = 'test' AND status = 'success' THEN 1 ELSE 0 END) AS REAL) /
+          SUM(CASE WHEN request_type = 'test' THEN 1 ELSE 0 END),
+          4
+        )
+      END AS test_success_rate
+    FROM ai_request_logs
+    GROUP BY ai_endpoint_index, ai_provider, ai_model, ai_thinking_type, ai_base_url_host
+    HAVING
+      SUM(CASE WHEN request_type = 'analysis' THEN 1 ELSE 0 END) > 0
+      OR SUM(CASE WHEN request_type = 'test' THEN 1 ELSE 0 END) > 0
+    ORDER BY total_count DESC, success_rate DESC, valuable_rate DESC, avg_duration_ms ASC
+  `).all();
 }
 
 function getOpportunityById(id) {
@@ -1715,6 +1957,8 @@ module.exports = {
   postExists,
   addPost,
   addOpportunity,
+  addAiRequestLog,
+  getAiEndpointStats,
   addPostOpportunity,
   addOpportunityVector,
   getAllOpportunityVectors,

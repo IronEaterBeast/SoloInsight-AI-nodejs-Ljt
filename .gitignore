@@ -150,3 +150,6 @@ data/opportunity.db
 
 # Models cache
 data/models/
+
+# Local patch artifact
+my_changes.diff
