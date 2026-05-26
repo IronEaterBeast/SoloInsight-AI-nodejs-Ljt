@@ -1463,6 +1463,11 @@
       const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
       const label = opportunity.label || 'pending';
       const originType = opportunity.origin_type === 'manual' ? 'manual' : 'system';
+      const hasAiAttribution = opportunity.ai_endpoint_index != null
+        || String(opportunity.ai_provider || '').trim()
+        || String(opportunity.ai_model || '').trim()
+        || String(opportunity.ai_thinking_type || '').trim()
+        || String(opportunity.ai_base_url_host || '').trim();
       const labelButtons = [
         ['pending', '待查看', 'secondary'],
         ['focus', '重点关注', ''],
@@ -1483,9 +1488,11 @@
         <div class="summary"><strong>证据：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
         <div class="meta">目标用户：${escapeHtml(opportunity.target_user || '-')}</div>
         <div class="meta">商业模式：${escapeHtml(opportunity.business_model || '-')} | 渠道：${escapeHtml(opportunity.traffic_channel || '-')}</div>
-        ${originType === 'system'
+        ${originType === 'system' && hasAiAttribution
           ? `<div class="meta">生成 AI：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} | host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>`
-          : '<div class="meta">生成方式：手动录入</div>'}
+          : originType === 'manual'
+            ? '<div class="meta">生成方式：手动录入</div>'
+            : ''}
         <div class="meta">中国优势：${escapeHtml(opportunity.china_advantage || '-')}</div>
         ${opportunity.manual_notes ? `<div class="summary manual-note"><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</div>` : ''}
         <div class="skills">${skills.map((skill) => `<span class="skill">${escapeHtml(skill)}</span>`).join('')}</div>
