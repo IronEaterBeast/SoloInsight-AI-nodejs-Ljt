@@ -239,6 +239,7 @@ const timestampTableDefinitions = {
       CREATE TABLE opportunities (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title TEXT,
+        origin_type TEXT DEFAULT 'system',
         source_type TEXT,
         opportunity_type TEXT,
         target_user TEXT,
@@ -261,6 +262,7 @@ const timestampTableDefinitions = {
         overall_score REAL,
         risk_points TEXT,
         next_validation_steps TEXT,
+        manual_notes TEXT,
         ai_endpoint_index INTEGER,
         ai_base_url_host TEXT,
         ai_provider TEXT,
@@ -511,6 +513,7 @@ function initDb() {
     CREATE TABLE IF NOT EXISTS opportunities (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT,
+      origin_type TEXT DEFAULT 'system',
       source_type TEXT,
       opportunity_type TEXT,
       target_user TEXT,
@@ -533,6 +536,7 @@ function initDb() {
       overall_score REAL,
       risk_points TEXT,
       next_validation_steps TEXT,
+      manual_notes TEXT,
       ai_endpoint_index INTEGER,
       ai_base_url_host TEXT,
       ai_provider TEXT,
@@ -836,6 +840,8 @@ function initDb() {
   const opportunityColumns = db.prepare('PRAGMA table_info(opportunities)').all().map((column) => column.name);
   const opportunityMigrations = [
     ['title', 'TEXT'],
+    // origin_type: 机会来源归因，system=系统分析发现，manual=手动录入。
+    ['origin_type', "TEXT DEFAULT 'system'"],
     ['source_type', 'TEXT'],
     ['opportunity_type', 'TEXT'],
     ['target_user', 'TEXT'],
@@ -858,6 +864,8 @@ function initDb() {
     ['overall_score', 'REAL'],
     ['risk_points', 'TEXT'],
     ['next_validation_steps', 'TEXT'],
+    // manual_notes: 手动机会的长备注字段，系统机会默认留空。
+    ['manual_notes', 'TEXT'],
     // 将 AI 路由信息固化到机会表，便于按机会质量直接回看来源模型。
     ['ai_endpoint_index', 'INTEGER'],
     ['ai_base_url_host', 'TEXT'],
@@ -874,6 +882,11 @@ function initDb() {
       db.exec(`ALTER TABLE opportunities ADD COLUMN ${column} ${definition}`);
     }
   }
+  db.exec(`
+    UPDATE opportunities
+    SET origin_type = 'system'
+    WHERE origin_type IS NULL OR TRIM(origin_type) = ''
+  `);
 
   const migratedOpportunityColumns = db.prepare('PRAGMA table_info(opportunities)').all().map((column) => column.name);
   if (migratedOpportunityColumns.includes('status') && migratedOpportunityColumns.includes('label')) {
@@ -1307,6 +1320,7 @@ function addOpportunity(opportunity) {
     INSERT INTO opportunities
       (
         title,
+        origin_type,
         source_type,
         opportunity_type,
         target_user,
@@ -1329,6 +1343,7 @@ function addOpportunity(opportunity) {
         overall_score,
         risk_points,
         next_validation_steps,
+        manual_notes,
         ai_endpoint_index,
         ai_base_url_host,
         ai_provider,
@@ -1339,6 +1354,7 @@ function addOpportunity(opportunity) {
     VALUES
       (
         @title,
+        @origin_type,
         @source_type,
         @opportunity_type,
         @target_user,
@@ -1361,6 +1377,7 @@ function addOpportunity(opportunity) {
         @overall_score,
         @risk_points,
         @next_validation_steps,
+        @manual_notes,
         @ai_endpoint_index,
         @ai_base_url_host,
         @ai_provider,
@@ -1372,6 +1389,8 @@ function addOpportunity(opportunity) {
 
   const info = stmt.run({
     title: String(opportunity.title || ''),
+    // origin_type 默认走 system；手动新增接口会显式传 manual。
+    origin_type: String(opportunity.origin_type || 'system'),
     source_type: String(opportunity.source_type || 'unknown'),
     opportunity_type: String(opportunity.opportunity_type || ''),
     target_user: String(opportunity.target_user || ''),
@@ -1394,6 +1413,7 @@ function addOpportunity(opportunity) {
     overall_score: Number(opportunity.overall_score || 0),
     risk_points: String(opportunity.risk_points || ''),
     next_validation_steps: JSON.stringify(Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : []),
+    manual_notes: String(opportunity.manual_notes || ''),
     ai_endpoint_index: nullableNumber(opportunity.ai_endpoint_index, true),
     ai_base_url_host: String(opportunity.ai_base_url_host || ''),
     ai_provider: String(opportunity.ai_provider || ''),
@@ -1492,6 +1512,10 @@ function getOpportunities(filters = {}) {
     where.push('source_type = @sourceType');
     params.sourceType = String(filters.sourceType);
   }
+  if (filters.originType) {
+    where.push('origin_type = @originType');
+    params.originType = String(filters.originType);
+  }
   if (filters.opportunityType) {
     where.push('opportunity_type = @opportunityType');
     params.opportunityType = String(filters.opportunityType);
@@ -1527,6 +1551,7 @@ function getOpportunities(filters = {}) {
       SELECT
         id,
         title,
+        origin_type,
         source_type,
         opportunity_type,
         target_user,
@@ -1549,6 +1574,7 @@ function getOpportunities(filters = {}) {
         overall_score,
         risk_points,
         next_validation_steps,
+        manual_notes,
         ai_endpoint_index,
         ai_base_url_host,
         ai_provider,

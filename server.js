@@ -94,10 +94,11 @@ function buildOpportunityVectorText(opportunity) {
     opportunity.solution,
     opportunity.why_now,
     opportunity.business_model,
+    opportunity.manual_notes ? String(opportunity.manual_notes).slice(0, 3000) : '',
   ]
     .filter(Boolean)
     .join('\n')
-    .slice(0, 1200);
+    .slice(0, 8000);
 }
 
 function setupSse(req, res) {
@@ -141,9 +142,11 @@ function asyncHandler(fn) {
 }
 
 const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'trend', 'unknown']);
+const OPPORTUNITY_ORIGIN_TYPES = new Set(['system', 'manual']);
 const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'ai_rejected', 'rejected']);
 const URL_RULE_TYPES = new Set(['include', 'exclude']);
 const CLEAN_RULE_TYPES = new Set(['content_root', 'css_selector', 'keyword']);
+const MARKET_STAGES = new Set(['early', 'growing', 'crowded', 'unknown']);
 
 function badRequest(res, message) {
   return res.status(400).json({ error: message });
@@ -213,6 +216,129 @@ function normalizeSourceType(value) {
     throw new Error('invalid sourceType');
   }
   return sourceType;
+}
+
+function normalizeOpportunityOriginType(value, fallback = 'system') {
+  const originType = String(value || fallback).trim().toLowerCase();
+  if (!OPPORTUNITY_ORIGIN_TYPES.has(originType)) {
+    throw new Error('invalid originType');
+  }
+  return originType;
+}
+
+function normalizeMarketStage(value, fallback = 'unknown') {
+  const stage = String(value || fallback).trim().toLowerCase();
+  return MARKET_STAGES.has(stage) ? stage : fallback;
+}
+
+function normalizeScoreField(value, fieldName, fallback = 5) {
+  const number = value === undefined || value === null || value === '' ? fallback : Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 10) {
+    throw new Error(`${fieldName} must be a number between 0 and 10`);
+  }
+  return Math.round(number * 10) / 10;
+}
+
+function normalizeOptionalText(value, maxLength = 5000) {
+  return String(value || '').trim().slice(0, maxLength);
+}
+
+function parseTextList(value, maxItems = 20, maxLength = 200) {
+  return String(value || '')
+    .split(/\r?\n|,|，|;|；/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, maxItems)
+    .map((item) => item.slice(0, maxLength));
+}
+
+function buildManualOpportunityPayload(body = {}) {
+  const opportunity = {
+    title: requireString(body.title, 'title', 200),
+    origin_type: normalizeOpportunityOriginType('manual'),
+    source_type: normalizeSourceType(body.sourceType || body.source_type || 'unknown'),
+    opportunity_type: normalizeOptionalText(body.opportunityType || body.opportunity_type || '其他', 100) || '其他',
+    target_user: normalizeOptionalText(body.targetUser || body.target_user, 1000),
+    pain_point: normalizeOptionalText(body.painPoint || body.pain_point, 4000),
+    solution: normalizeOptionalText(body.solution, 4000),
+    why_now: normalizeOptionalText(body.whyNow || body.why_now, 3000),
+    evidence: normalizeOptionalText(body.evidence, 4000),
+    business_model: normalizeOptionalText(body.businessModel || body.business_model, 1000),
+    traffic_channel: normalizeOptionalText(body.trafficChannel || body.traffic_channel, 1000),
+    required_skills: parseTextList(body.requiredSkills || body.required_skills, 20, 100),
+    required_capital: normalizeOptionalText(body.requiredCapital || body.required_capital, 500),
+    market_stage: normalizeMarketStage(body.marketStage || body.market_stage || 'unknown'),
+    china_advantage: normalizeOptionalText(body.chinaAdvantage || body.china_advantage, 2000),
+    // 评分字段允许显式传 0，因此这里必须用 ?? 保留数字 0。
+    solo_score: normalizeScoreField(body.soloScore ?? body.solo_score, 'soloScore'),
+    sales_dependency: normalizeScoreField(body.salesDependency ?? body.sales_dependency, 'salesDependency'),
+    automation_potential: normalizeScoreField(body.automationPotential ?? body.automation_potential, 'automationPotential'),
+    asset_potential: normalizeScoreField(body.assetPotential ?? body.asset_potential, 'assetPotential'),
+    competition_risk: normalizeScoreField(body.competitionRisk ?? body.competition_risk, 'competitionRisk'),
+    speed_to_money: normalizeScoreField(body.speedToMoney ?? body.speed_to_money, 'speedToMoney'),
+    risk_points: normalizeOptionalText(body.riskPoints || body.risk_points, 4000),
+    next_validation_steps: parseTextList(body.nextValidationSteps || body.next_validation_steps, 20, 300),
+    // manual_notes 专门留给用户做长备注，不挤占 AI 结构化字段。
+    manual_notes: normalizeOptionalText(body.manualNotes || body.manual_notes, 20000),
+    label: 'pending',
+    ai_endpoint_index: null,
+    ai_base_url_host: '',
+    ai_provider: '',
+    ai_model: '',
+    ai_thinking_type: '',
+  };
+
+  opportunity.overall_score = calculateOpportunityScore(opportunity);
+  return opportunity;
+}
+
+async function saveOpportunityWithVector(opportunity, options = {}) {
+  const {
+    allowMerge = true,
+    task = null,
+    log = null,
+  } = options;
+
+  let opportunityId = null;
+  let vector = null;
+  let similarOpportunityId = null;
+
+  try {
+    if (!isModelLoaded()) {
+      log?.('正在加载本地向量模型，首次加载可能需要较长时间...');
+    }
+
+    log?.(`正在生成机会向量："${opportunity.title || '未命名机会'}"`);
+    vector = await encode(buildOpportunityVectorText(opportunity));
+    task?.throwIfCanceled?.();
+    log?.('机会向量生成完成，开始相似机会匹配');
+
+    similarOpportunityId = findSimilarDirection(
+      vector,
+      db.getAllOpportunityVectors(),
+      config.SIMILARITY_THRESHOLD,
+    );
+  } catch (err) {
+    log?.(`机会向量处理失败，将按新机会入库：${err.message}`);
+  }
+
+  if (allowMerge && similarOpportunityId) {
+    opportunityId = similarOpportunityId;
+    log?.(`合并至已有机会："${opportunity.title || '未命名机会'}"`);
+  } else {
+    task?.throwIfCanceled?.();
+    opportunityId = db.addOpportunity(opportunity);
+    if (vector) {
+      db.addOpportunityVector(opportunityId, vector);
+    }
+    log?.(allowMerge ? `新机会："${opportunity.title || '未命名机会'}"` : `手动机会已入库："${opportunity.title || '未命名机会'}"`);
+  }
+
+  return {
+    opportunityId,
+    merged: Boolean(allowMerge && similarOpportunityId),
+    similarOpportunityId: similarOpportunityId || null,
+  };
 }
 
 function inferSourceType(url) {
@@ -776,6 +902,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
     const opportunities = rawOpportunities
       .map((opportunity) => ({
         ...opportunity,
+        origin_type: 'system',
         source_type: analysis.source_type || sourceType,
         // 将 AI 路由写入机会记录，后续可按机会质量统计最佳 provider/model/thinking 组合。
         ai_endpoint_index: aiMeta?.endpoint_index,
@@ -808,39 +935,17 @@ async function analyzeDueSourcePosts(source, page, res, task) {
 
     for (const opportunity of opportunities) {
       task?.throwIfCanceled();
-      let opportunityId = null;
-      let vector = null;
+      const saveResult = await saveOpportunityWithVector(opportunity, {
+        allowMerge: true,
+        task,
+        log: (message) => sendLog(res, message),
+      });
+      const opportunityId = saveResult.opportunityId;
 
-      try {
-        if (!isModelLoaded()) {
-          sendLog(res, '正在加载本地向量模型，首次加载可能需要较长时间...');
-        }
-
-        sendLog(res, `正在生成机会向量："${opportunity.title}"`);
-        vector = await encode(buildOpportunityVectorText(opportunity));
-        task?.throwIfCanceled();
-        sendLog(res, '机会向量生成完成，开始相似机会匹配');
-
-        opportunityId = findSimilarDirection(
-          vector,
-          db.getAllOpportunityVectors(),
-          config.SIMILARITY_THRESHOLD,
-        );
-      } catch (err) {
-        sendLog(res, `机会向量处理失败，将按新机会入库：${err.message}`);
-      }
-
-      if (opportunityId) {
+      if (saveResult.merged) {
         stats.merged += 1;
-        sendLog(res, `合并至已有机会："${opportunity.title}"`);
       } else {
-        task?.throwIfCanceled();
-        opportunityId = db.addOpportunity(opportunity);
-        if (vector) {
-          db.addOpportunityVector(opportunityId, vector);
-        }
         stats.created += 1;
-        sendLog(res, `新机会："${opportunity.title}"`);
       }
       db.addPostOpportunity(postRecord.id, opportunityId);
       stats.opportunities += 1;
@@ -1643,6 +1748,7 @@ app.get('/api/opportunities', (req, res) => {
     pageSize: req.query.pageSize,
     titleKeyword: String(req.query.titleKeyword || '').trim().slice(0, 10),
     minScore: req.query.minScore,
+    originType: req.query.originType,
     sourceType: req.query.sourceType,
     opportunityType: req.query.opportunityType,
     marketStage: req.query.marketStage,
@@ -1652,6 +1758,26 @@ app.get('/api/opportunities', (req, res) => {
     minAssetPotential: req.query.minAssetPotential,
   }));
 });
+
+app.post('/api/opportunities', asyncHandler(async (req, res) => {
+  let opportunity;
+  try {
+    opportunity = buildManualOpportunityPayload(req.body);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+  const saveResult = await saveOpportunityWithVector(opportunity, {
+    // 手动机会先保留为独立记录，避免用户备注在自动合并时被静默吞掉。
+    allowMerge: false,
+  });
+
+  const record = db.getOpportunityById(saveResult.opportunityId);
+  res.json({
+    ok: true,
+    opportunity: record,
+    similarOpportunityId: saveResult.similarOpportunityId,
+  });
+}));
 
 app.get('/api/opportunities/:id/posts', (req, res) => {
   const id = Number(req.params.id);

@@ -356,6 +356,43 @@
       background: rgba(184, 92, 56, 0.12);
     }
 
+    .origin-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .origin-badge.system {
+      color: var(--moss);
+      background: rgba(96, 114, 79, 0.14);
+    }
+
+    .origin-badge.manual {
+      color: #8f4b1f;
+      background: rgba(201, 131, 55, 0.16);
+    }
+
+    .form-grid {
+      display: grid;
+      gap: 12px;
+    }
+
+    .form-grid.two {
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    }
+
+    .form-grid.three {
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    }
+
+    .manual-note {
+      white-space: pre-wrap;
+    }
+
     .log {
       resize: vertical;
       height: 240px;
@@ -607,11 +644,17 @@
       </div>
       <div id="opportunityBrowseMode">
       <div class="toolbar">
+        <button type="button" id="openManualOpportunityBtn">新增手动机会</button>
         <form id="opportunityFilterForm">
           <input name="titleKeyword" type="text" maxlength="10" placeholder="标题关键词（最多10字）">
           <input name="minScore" type="number" min="0" max="10" step="0.1" placeholder="最低总分">
+          <select name="originType">
+            <option value="">全部发现方式</option>
+            <option value="system">系统发现</option>
+            <option value="manual">手动发现</option>
+          </select>
           <select name="sourceType">
-            <option value="">全部来源</option>
+            <option value="">全部内容来源</option>
             <option value="forum">forum</option>
             <option value="job">job</option>
             <option value="product">product</option>
@@ -663,6 +706,7 @@
           <button type="button" class="secondary" id="resetOpportunityFiltersBtn">重置</button>
         </form>
       </div>
+      <div id="opportunityNotice" class="notice"></div>
       <div id="opportunityList" class="grid"></div>
       <div class="pagination">
         <button id="prevOpportunityBtn" class="secondary">上一页</button>
@@ -872,6 +916,75 @@
     </div>
   </div>
 
+  <div id="manualOpportunityModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="manualOpportunityTitle">
+    <div class="modal wide">
+      <h3 id="manualOpportunityTitle">新增手动机会</h3>
+      <p class="meta">手动录入的机会会进入同一个机会库。系统会复用评分和向量文本构建；当前先保留独立记录，不自动吞并你的备注。</p>
+      <form id="manualOpportunityForm" class="form-grid" style="margin-top: 14px;">
+        <div class="form-grid two">
+          <input name="title" placeholder="机会标题" required maxlength="200">
+          <select name="sourceType" title="内容来源类别">
+            <option value="unknown" selected>内容来源：unknown</option>
+            <option value="forum">内容来源：forum</option>
+            <option value="job">内容来源：job</option>
+            <option value="product">内容来源：product</option>
+            <option value="reddit">内容来源：reddit</option>
+            <option value="trend">内容来源：trend</option>
+          </select>
+          <select name="opportunityType">
+            <option value="其他" selected>机会类型：其他</option>
+            <option value="SaaS">SaaS</option>
+            <option value="内容站">内容站</option>
+            <option value="工具">工具</option>
+            <option value="AI自动化服务">AI自动化服务</option>
+            <option value="数据服务">数据服务</option>
+            <option value="affiliate">affiliate</option>
+            <option value="电商">电商</option>
+            <option value="咨询">咨询</option>
+            <option value="其他">其他</option>
+          </select>
+          <select name="marketStage">
+            <option value="unknown" selected>市场阶段：unknown</option>
+            <option value="early">市场阶段：early</option>
+            <option value="growing">市场阶段：growing</option>
+            <option value="crowded">市场阶段：crowded</option>
+          </select>
+        </div>
+        <div class="form-grid two">
+          <textarea name="targetUser" placeholder="目标用户"></textarea>
+          <textarea name="businessModel" placeholder="商业模式"></textarea>
+          <textarea name="trafficChannel" placeholder="获客渠道"></textarea>
+          <input name="requiredCapital" placeholder="启动资金需求">
+        </div>
+        <div class="form-grid two">
+          <textarea name="painPoint" placeholder="用户痛点"></textarea>
+          <textarea name="solution" placeholder="解决方案"></textarea>
+          <textarea name="whyNow" placeholder="为什么现在值得做"></textarea>
+          <textarea name="evidence" placeholder="你看到的证据、案例或线索"></textarea>
+        </div>
+        <div class="form-grid two">
+          <textarea name="chinaAdvantage" placeholder="中国优势或本地化优势"></textarea>
+          <textarea name="requiredSkills" placeholder="需要的技能。支持多行或逗号分隔"></textarea>
+          <textarea name="riskPoints" placeholder="风险点"></textarea>
+          <textarea name="nextValidationSteps" placeholder="下一步验证动作。支持多行或逗号分隔"></textarea>
+        </div>
+        <div class="form-grid three">
+          <input name="soloScore" type="number" min="0" max="10" step="1" value="5" placeholder="独立适配">
+          <input name="salesDependency" type="number" min="0" max="10" step="1" value="5" placeholder="销售依赖">
+          <input name="automationPotential" type="number" min="0" max="10" step="1" value="5" placeholder="自动化潜力">
+          <input name="assetPotential" type="number" min="0" max="10" step="1" value="5" placeholder="资产积累">
+          <input name="competitionRisk" type="number" min="0" max="10" step="1" value="5" placeholder="竞争风险">
+          <input name="speedToMoney" type="number" min="0" max="10" step="1" value="5" placeholder="变现速度">
+        </div>
+        <textarea name="manualNotes" placeholder="手动备注：这里可以写较长说明、自己的判断、来源背景、后续要观察的点、聊天记录摘要等。" style="min-height: 180px;"></textarea>
+        <div class="actions">
+          <button type="submit" id="submitManualOpportunityBtn">保存手动机会</button>
+          <button type="button" id="cancelManualOpportunityBtn" class="secondary">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="opportunityPostsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityPostsTitle">
     <div class="modal wide">
       <h3 id="opportunityPostsTitle">来源帖子</h3>
@@ -936,6 +1049,7 @@
       rejectOpportunityTarget: null,
       rejectModalMode: 'edit',
       opportunityValidationMode: localStorage.getItem('opportunityValidationMode') === '1',
+      manualOpportunitySimilarId: null,
       aiEndpoints: [],
       aiEndpointResults: {},
     };
@@ -1167,6 +1281,22 @@
       notice.style.display = 'block';
     }
 
+    function showOpportunityNotice(message, type = 'success') {
+      const notice = $('#opportunityNotice');
+      if (!notice) return;
+      notice.textContent = message;
+      notice.classList.toggle('error', type === 'error');
+      notice.style.display = 'block';
+    }
+
+    function formatOpportunityOrigin(originType) {
+      return originType === 'manual' ? '手动发现' : '系统发现';
+    }
+
+    function originBadgeClass(originType) {
+      return originType === 'manual' ? 'manual' : 'system';
+    }
+
     function aiEndpointStatusText(result) {
       if (!result) return '尚未检测';
       const statusText = {
@@ -1332,6 +1462,7 @@
       const skills = Array.isArray(opportunity.required_skills) ? opportunity.required_skills : [];
       const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
       const label = opportunity.label || 'pending';
+      const originType = opportunity.origin_type === 'manual' ? 'manual' : 'system';
       const labelButtons = [
         ['pending', '待查看', 'secondary'],
         ['focus', '重点关注', ''],
@@ -1344,6 +1475,7 @@
       return `<article class="card" id="opportunity-${opportunity.id}">
         <div class="meta">总分：<strong>${escapeHtml(opportunity.overall_score ?? '-')}</strong> | ${escapeHtml(opportunity.opportunity_type || '其他')} | ${escapeHtml(opportunity.market_stage || 'unknown')} | ${escapeHtml(opportunity.source_type || 'unknown')}</div>
         <h3>${escapeHtml(opportunity.title || '未命名机会')}</h3>
+        <div class="meta">来源类型：<span class="origin-badge ${originBadgeClass(originType)}">${escapeHtml(formatOpportunityOrigin(originType))}</span></div>
         <div class="meta">标签：${escapeHtml(opportunityLabelText[label] || label)} | 独立 ${escapeHtml(opportunity.solo_score ?? '-')} | 销售依赖 ${escapeHtml(opportunity.sales_dependency ?? '-')} | 自动化 ${escapeHtml(opportunity.automation_potential ?? '-')} | 资产 ${escapeHtml(opportunity.asset_potential ?? '-')}</div>
         <div class="summary"><strong>痛点：</strong>${escapeHtml(opportunity.pain_point || '-')}</div>
         <div class="summary"><strong>方案：</strong>${escapeHtml(opportunity.solution || '-')}</div>
@@ -1351,8 +1483,11 @@
         <div class="summary"><strong>证据：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
         <div class="meta">目标用户：${escapeHtml(opportunity.target_user || '-')}</div>
         <div class="meta">商业模式：${escapeHtml(opportunity.business_model || '-')} | 渠道：${escapeHtml(opportunity.traffic_channel || '-')}</div>
-        <div class="meta">生成 AI：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} | host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>
+        ${originType === 'system'
+          ? `<div class="meta">生成 AI：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} | host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>`
+          : '<div class="meta">生成方式：手动录入</div>'}
         <div class="meta">中国优势：${escapeHtml(opportunity.china_advantage || '-')}</div>
+        ${opportunity.manual_notes ? `<div class="summary manual-note"><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</div>` : ''}
         <div class="skills">${skills.map((skill) => `<span class="skill">${escapeHtml(skill)}</span>`).join('')}</div>
         <div class="risk">${escapeHtml(opportunity.risk_points || '暂无风险描述')}</div>
         <div class="summary"><strong>验证动作：</strong>${steps.length ? steps.map(escapeHtml).join('；') : '-'}</div>
@@ -1388,6 +1523,7 @@
         renderOpportunityMode();
         return;
       }
+      $('#opportunityNotice').style.display = 'none';
       const data = await api(`/api/opportunities?${opportunityFilterQuery(page).toString()}`);
       const list = data.items || [];
       $('#opportunityList').innerHTML = list.length
@@ -1403,6 +1539,47 @@
       const labelFilter = new FormData($('#opportunityFilterForm')).get('label');
       if (labelFilter === 'pending') {
         setText('#heroPending', data.total);
+      }
+    }
+
+    function openManualOpportunityModal() {
+      state.manualOpportunitySimilarId = null;
+      $('#manualOpportunityForm').reset();
+      $('#manualOpportunityModal').classList.add('active');
+      $('#manualOpportunityForm [name="title"]').focus();
+    }
+
+    function closeManualOpportunityModal() {
+      $('#manualOpportunityModal').classList.remove('active');
+      state.manualOpportunitySimilarId = null;
+    }
+
+    async function submitManualOpportunity(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = $('#submitManualOpportunityBtn');
+      const data = Object.fromEntries(new FormData(form));
+
+      button.disabled = true;
+      button.textContent = '保存中...';
+      try {
+        const result = await api('/api/opportunities', {
+          method: 'POST',
+          body: JSON.stringify(data),
+        });
+        state.manualOpportunitySimilarId = result.similarOpportunityId || null;
+        closeManualOpportunityModal();
+        await loadOpportunities(1);
+        showOpportunityNotice(
+          result.similarOpportunityId
+            ? `手动机会已保存。系统检测到相似机会 #${result.similarOpportunityId}，本次仍保留你的独立记录。`
+            : '手动机会已保存。',
+        );
+      } catch (err) {
+        showOpportunityNotice(`手动机会保存失败：${err.message}`, 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = '保存手动机会';
       }
     }
 
@@ -2203,8 +2380,14 @@
       $('#opportunityFilterForm').reset();
       loadOpportunities(1);
     });
+    $('#openManualOpportunityBtn').addEventListener('click', openManualOpportunityModal);
     $('#startValidationModeBtn').addEventListener('click', enterOpportunityValidationMode);
     $('#exitValidationModeBtn').addEventListener('click', exitOpportunityValidationMode);
+    $('#manualOpportunityForm').addEventListener('submit', submitManualOpportunity);
+    $('#cancelManualOpportunityBtn').addEventListener('click', closeManualOpportunityModal);
+    $('#manualOpportunityModal').addEventListener('click', (event) => {
+      if (event.target.id === 'manualOpportunityModal') closeManualOpportunityModal();
+    });
 
     $('#sourceForm').addEventListener('submit', async (event) => {
       event.preventDefault();
