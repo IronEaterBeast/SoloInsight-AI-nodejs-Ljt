@@ -443,11 +443,11 @@ speed * 0.13 +
 
 ## 数据库表结构
 
-数据库中的时间字段统一保存为 JavaScript 毫秒时间戳，例如 `created_at`、`seen_at`、`discovered_at`、`processed_at`、`crawled_at`。Web 显示时间时按浏览器所在 Windows 当前时区格式化。
+数据库中的时间字段统一保存为 JavaScript 毫秒时间戳，例如 `created_at`、`seen_at`、`discovered_at`、`processed_at`、`crawled_at`、`last_discovered_at`、`last_analyzed_at`。Web 显示时间时按浏览器所在 Windows 当前时区格式化。
 
 | 表名 | 说明 |
 | --- | --- |
-| `sources` | 采集源配置，包含 `source_type` 和复查小时数 |
+| `sources` | 采集源配置，包含 `source_type`、复查小时数、最后发现时间和最后分析时间 |
 | `url_rules` | URL 过滤规则；`pattern` 按 JavaScript 正则表达式匹配 |
 | `url_replace_rules` | URL 正则替换规则，用于在过滤和去重前规范化采集到的 URL |
 | `content_clean_rules` | 内容清洗规则 |

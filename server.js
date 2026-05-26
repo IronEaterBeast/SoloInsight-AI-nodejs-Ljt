@@ -536,7 +536,6 @@ async function discoverSourcePosts(source, page, res, task) {
 
   if (discoverLimit === 0) {
     sendLog(res, `采集源"${source.name}"发现帖子上限为0，跳过发现帖子`);
-    db.updateSourceStats(source.id, 0);
     return stats;
   }
 
@@ -571,6 +570,8 @@ async function discoverSourcePosts(source, page, res, task) {
   if (addedUrls.length > 0) {
     sendLog(res, `本次新增观察URL：\n${addedUrls.join('\n')}`);
   }
+
+  db.updateSourceDiscoveryTime(source.id);
 
   return stats;
 }
@@ -686,7 +687,6 @@ async function analyzeDueSourcePosts(source, page, res, task) {
 
   if (articleLimit === 0) {
     sendLog(res, `采集源"${source.name}"分析帖子上限为0，跳过分析到期帖子`);
-    db.updateSourceStats(source.id, 0);
     return stats;
   }
 
@@ -697,6 +697,11 @@ async function analyzeDueSourcePosts(source, page, res, task) {
   stats.newUrls = newUrls.length;
   stats.queuedUrls = newUrls.length;
   sendLog(res, `到期帖子${stats.dueUrls}个，本次按分析帖子上限处理${stats.queuedUrls}个`);
+
+  if (stats.queuedUrls === 0) {
+    sendLog(res, '没有到期帖子，跳过分析');
+    return stats;
+  }
 
   const rejectedSummary = db.getRejectedSummary();
 
@@ -958,8 +963,10 @@ async function analyzeDueSourcePosts(source, page, res, task) {
     stats.valuable += 1;
   }
 
-  const hitRate = stats.processed > 0 ? stats.valuable / stats.processed : 0;
-  db.updateSourceStats(source.id, hitRate);
+  if (stats.processed > 0) {
+    const hitRate = stats.valuable / stats.processed;
+    db.updateSourceAnalyzeStats(source.id, hitRate);
+  }
 
   return stats;
 }

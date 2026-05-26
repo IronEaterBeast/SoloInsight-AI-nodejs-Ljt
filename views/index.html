@@ -1751,7 +1751,7 @@
             <div class="meta">观察池：${escapeHtml(source.observed_url_count || 0)} | 到期：${escapeHtml(source.due_observed_url_count || 0)} | 已见URL：${escapeHtml(source.seen_url_count || 0)}</div>
             <div class="meta">入库帖子：${escapeHtml(source.post_count || 0)} | 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
             <div class="meta">来源类型：${escapeHtml(source.source_type || 'auto')} | 发现帖子上限：${escapeHtml(source.discover_page_limit ?? 1)} | 分析帖子上限：${escapeHtml(source.max_pages ?? 3)} | 复查小时数：${escapeHtml(source.observation_delay_hours ?? 24)}</div>
-            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% | 最后采集：${escapeHtml(formatDbTime(source.last_crawled_at))}</div>
+            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% | 最后发现：${escapeHtml(formatDbTime(source.last_discovered_at))} | 最后分析：${escapeHtml(formatDbTime(source.last_analyzed_at || source.last_crawled_at))}</div>
             <label class="row" onclick="event.stopPropagation()">
               <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)">
               <span>启用</span>
@@ -2316,7 +2316,7 @@
 
       $('#sourceStats').innerHTML = sources.length
         ? `<table>
-            <thead><tr><th>名称</th><th>URL</th><th>观察池</th><th>到期</th><th>已见URL</th><th>入库帖子</th><th>有价值</th><th>命中率</th><th>最后采集</th></tr></thead>
+            <thead><tr><th>名称</th><th>URL</th><th>观察池</th><th>到期</th><th>已见URL</th><th>入库帖子</th><th>有价值</th><th>命中率</th><th>最后发现</th><th>最后分析</th></tr></thead>
             <tbody>${sources.map((source) => `<tr>
               <td>${escapeHtml(source.name)}</td>
               <td><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></td>
@@ -2326,7 +2326,8 @@
               <td>${escapeHtml(source.post_count || 0)}</td>
               <td>${escapeHtml(source.valuable_post_count || 0)}</td>
               <td>${Math.round(Number(source.hit_rate || 0) * 100)}%</td>
-              <td>${escapeHtml(formatDbTime(source.last_crawled_at))}</td>
+              <td>${escapeHtml(formatDbTime(source.last_discovered_at))}</td>
+              <td>${escapeHtml(formatDbTime(source.last_analyzed_at || source.last_crawled_at))}</td>
             </tr>`).join('')}</tbody>
           </table>`
         : '<div class="empty">暂无采集源统计。</div>';

@@ -46,6 +46,12 @@ function getMeta(key) {
   return row?.value ?? null;
 }
 
+function tableExists(name) {
+  return Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name),
+  );
+}
+
 function setMeta(key, value) {
   db.prepare(`
     INSERT INTO app_metadata (key, value)
@@ -74,7 +80,7 @@ function migrateTimestampColumn(table, column) {
 
 function migrateTimestampColumns() {
   const columnsByTable = {
-    sources: ['last_crawled_at', 'deleted_at', 'created_at'],
+    sources: ['last_crawled_at', 'last_discovered_at', 'last_analyzed_at', 'deleted_at', 'created_at'],
     url_rules: ['created_at'],
     content_clean_rules: ['created_at'],
     seen_urls: ['seen_at', 'discovered_at', 'processed_at'],
@@ -98,7 +104,7 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
   if (getMeta(migrationKey) === 'done') return;
 
   const columnsByTable = {
-    sources: ['created_at'],
+    sources: ['last_crawled_at', 'last_discovered_at', 'last_analyzed_at', 'deleted_at', 'created_at'],
     url_rules: ['created_at'],
     content_clean_rules: ['created_at'],
     seen_urls: ['seen_at', 'discovered_at', 'processed_at'],
@@ -140,7 +146,7 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
 
 const timestampTableDefinitions = {
   sources: {
-    timestampColumns: ['last_crawled_at', 'deleted_at', 'created_at'],
+    timestampColumns: ['last_crawled_at', 'last_discovered_at', 'last_analyzed_at', 'deleted_at', 'created_at'],
     createSql: `
       CREATE TABLE sources (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -153,6 +159,8 @@ const timestampTableDefinitions = {
         observation_delay_hours REAL DEFAULT 24,
         source_type TEXT DEFAULT 'auto',
         last_crawled_at INTEGER,
+        last_discovered_at INTEGER,
+        last_analyzed_at INTEGER,
         deleted_at INTEGER,
         created_at INTEGER DEFAULT (unixepoch('now') * 1000)
       )
@@ -451,6 +459,8 @@ function initDb() {
       observation_delay_hours REAL DEFAULT 24,
       source_type TEXT DEFAULT 'auto',
       last_crawled_at INTEGER,
+      last_discovered_at INTEGER,
+      last_analyzed_at INTEGER,
       deleted_at INTEGER,
       created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
@@ -617,6 +627,12 @@ function initDb() {
   if (!sourceColumns.includes('last_crawled_at')) {
     db.exec('ALTER TABLE sources ADD COLUMN last_crawled_at INTEGER');
   }
+  if (!sourceColumns.includes('last_discovered_at')) {
+    db.exec('ALTER TABLE sources ADD COLUMN last_discovered_at INTEGER');
+  }
+  if (!sourceColumns.includes('last_analyzed_at')) {
+    db.exec('ALTER TABLE sources ADD COLUMN last_analyzed_at INTEGER');
+  }
   if (!sourceColumns.includes('deleted_at')) {
     db.exec('ALTER TABLE sources ADD COLUMN deleted_at INTEGER');
   }
@@ -624,62 +640,96 @@ function initDb() {
     db.exec('ALTER TABLE sources ADD COLUMN created_at INTEGER');
   }
 
-  const seenUrlColumns = db.prepare('PRAGMA table_info(seen_urls)').all().map((column) => column.name);
-  const seenUrlMigrations = [
-    ['status', "TEXT DEFAULT 'processed'"],
-    ['discovered_at', 'INTEGER'],
-    ['post_id', 'INTEGER'],
-    ['last_error', 'TEXT'],
-    ['processed_at', 'INTEGER'],
-  ];
+  if (tableExists('seen_urls')) {
+    const seenUrlColumns = db.prepare('PRAGMA table_info(seen_urls)').all().map((column) => column.name);
+    const seenUrlMigrations = [
+      ['status', "TEXT DEFAULT 'processed'"],
+      ['discovered_at', 'INTEGER'],
+      ['post_id', 'INTEGER'],
+      ['last_error', 'TEXT'],
+      ['processed_at', 'INTEGER'],
+    ];
 
-  for (const [column, definition] of seenUrlMigrations) {
-    if (!seenUrlColumns.includes(column)) {
-      db.exec(`ALTER TABLE seen_urls ADD COLUMN ${column} ${definition}`);
+    for (const [column, definition] of seenUrlMigrations) {
+      if (!seenUrlColumns.includes(column)) {
+        db.exec(`ALTER TABLE seen_urls ADD COLUMN ${column} ${definition}`);
+      }
+    }
+
+    db.exec(`
+      UPDATE seen_urls
+      SET
+        status = COALESCE(NULLIF(status, ''), 'processed'),
+        discovered_at = COALESCE(discovered_at, seen_at, unixepoch('now') * 1000),
+        processed_at = CASE
+          WHEN COALESCE(NULLIF(status, ''), 'processed') = 'processed'
+          THEN COALESCE(processed_at, seen_at, unixepoch('now') * 1000)
+          ELSE processed_at
+        END
+    `);
+
+    if (tableExists('posts')) {
+      db.exec(`
+        UPDATE seen_urls
+        SET post_id = (
+          SELECT p.id
+          FROM posts p
+          WHERE p.url = seen_urls.url
+          LIMIT 1
+        )
+        WHERE post_id IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM posts p
+            WHERE p.url = seen_urls.url
+          )
+      `);
     }
   }
 
-  db.exec(`
-    UPDATE seen_urls
-    SET
-      status = COALESCE(NULLIF(status, ''), 'processed'),
-      discovered_at = COALESCE(discovered_at, seen_at, unixepoch('now') * 1000),
-      processed_at = CASE
-        WHEN COALESCE(NULLIF(status, ''), 'processed') = 'processed'
-        THEN COALESCE(processed_at, seen_at, unixepoch('now') * 1000)
-        ELSE processed_at
-      END
-  `);
+  if (tableExists('seen_urls') && tableExists('posts')) {
+    db.exec(`
+      INSERT OR IGNORE INTO seen_urls
+        (url, source_id, seen_at, status, discovered_at, post_id, processed_at)
+      SELECT
+        url,
+        source_id,
+        COALESCE(crawled_at, unixepoch('now') * 1000),
+        'processed',
+        COALESCE(crawled_at, unixepoch('now') * 1000),
+        id,
+        COALESCE(crawled_at, unixepoch('now') * 1000)
+      FROM posts
+    `);
+  }
 
-  db.exec(`
-    UPDATE seen_urls
-    SET post_id = (
-      SELECT p.id
-      FROM posts p
-      WHERE p.url = seen_urls.url
-      LIMIT 1
-    )
-    WHERE post_id IS NULL
-      AND EXISTS (
-        SELECT 1
-        FROM posts p
-        WHERE p.url = seen_urls.url
+  if (tableExists('seen_urls')) {
+    db.exec(`
+      UPDATE sources
+      SET last_discovered_at = (
+        SELECT MAX(su.discovered_at)
+        FROM seen_urls su
+        WHERE su.source_id = sources.id
       )
-  `);
+      WHERE last_discovered_at IS NULL
+    `);
+  }
 
-  db.exec(`
-    INSERT OR IGNORE INTO seen_urls
-      (url, source_id, seen_at, status, discovered_at, post_id, processed_at)
-    SELECT
-      url,
-      source_id,
-      COALESCE(crawled_at, unixepoch('now') * 1000),
-      'processed',
-      COALESCE(crawled_at, unixepoch('now') * 1000),
-      id,
-      COALESCE(crawled_at, unixepoch('now') * 1000)
-    FROM posts
-  `);
+  if (tableExists('posts')) {
+    db.exec(`
+      UPDATE sources
+      SET last_analyzed_at = COALESCE(
+        last_analyzed_at,
+        last_crawled_at,
+        (
+          SELECT MAX(p.crawled_at)
+          FROM posts p
+          WHERE p.source_id = sources.id
+        )
+      )
+      WHERE last_analyzed_at IS NULL
+    `);
+  }
 
   const hasObservedUrls = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'observed_urls'")
@@ -1030,10 +1080,24 @@ function updateSourceCrawlSettings(id, analyzeLimit, observationDelayHours, disc
     .run(analyzeLimit, observationDelayHours, discoverPageLimit, id);
 }
 
-function updateSourceStats(id, hitRate) {
+function updateSourceDiscoveryTime(id) {
   return db
-    .prepare('UPDATE sources SET hit_rate = ?, last_crawled_at = ? WHERE id = ?')
-    .run(hitRate, nowTimestamp(), id);
+    .prepare('UPDATE sources SET last_discovered_at = ? WHERE id = ?')
+    .run(nowTimestamp(), id);
+}
+
+function updateSourceAnalyzeTime(id) {
+  const ts = nowTimestamp();
+  return db
+    .prepare('UPDATE sources SET last_analyzed_at = ?, last_crawled_at = ? WHERE id = ?')
+    .run(ts, ts, id);
+}
+
+function updateSourceAnalyzeStats(id, hitRate) {
+  const ts = nowTimestamp();
+  return db
+    .prepare('UPDATE sources SET hit_rate = ?, last_analyzed_at = ?, last_crawled_at = ? WHERE id = ?')
+    .run(hitRate, ts, ts, id);
 }
 
 function clearSourceCollectedData(sourceId) {
@@ -1051,7 +1115,7 @@ function clearSourceCollectedData(sourceId) {
     const deletedPosts = db.prepare('DELETE FROM posts WHERE source_id = ?').run(id).changes;
     const deletedSeenUrls = db.prepare('DELETE FROM seen_urls WHERE source_id = ?').run(id).changes;
 
-    db.prepare('UPDATE sources SET hit_rate = 0, last_crawled_at = NULL WHERE id = ?').run(id);
+    db.prepare('UPDATE sources SET hit_rate = 0, last_crawled_at = NULL, last_discovered_at = NULL, last_analyzed_at = NULL WHERE id = ?').run(id);
 
     return {
       deletedPosts,
@@ -1966,7 +2030,9 @@ module.exports = {
   toggleSource,
   updateSourceMaxPages,
   updateSourceCrawlSettings,
-  updateSourceStats,
+  updateSourceDiscoveryTime,
+  updateSourceAnalyzeTime,
+  updateSourceAnalyzeStats,
   clearSourceCollectedData,
   deleteSource,
   resetDatabase,
