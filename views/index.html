@@ -634,6 +634,7 @@
     <nav class="tabs">
       <button class="tab active" data-tab="opportunities">机会情报</button>
       <button class="tab" data-tab="manage">采集管理</button>
+      <button class="tab" data-tab="radar">垂直市场雷达</button>
       <button class="tab" data-tab="settings">设置</button>
       <button class="tab" data-tab="stats">统计</button>
     </nav>
@@ -837,6 +838,146 @@
       </div>
     </section>
 
+    <section id="panel-radar" class="panel">
+      <div class="section">
+        <h2>垂直市场雷达</h2>
+        <p class="meta">第一版支持项目配置、规则测试和手动采集；不支持定时任务，不自动归一化，不调用 AI。</p>
+        <div class="toolbar" id="radarProjectToolbar">
+          <button type="button" id="openRadarProjectBtn">新建项目</button>
+        </div>
+        <div id="radarNotice" class="notice"></div>
+        <div id="radarProjectListView">
+          <div id="radarProjectList" class="grid" style="margin-top: 14px;"></div>
+        </div>
+        <div id="radarProjectDetailView" style="display: none;">
+          <div class="section" style="margin-top: 14px;">
+            <div class="toolbar">
+              <button type="button" class="secondary" id="backToRadarProjectsBtn">返回项目列表</button>
+              <button type="button" id="runRadarProjectBtn">运行一次采集</button>
+            </div>
+            <h3>项目概览</h3>
+            <p class="meta">第一版为手动触发，不是定时任务。</p>
+            <p class="meta">当前为开发版手动采集，建议先测试规则；该接口暂未接入原有 preflight/SSE 流程，不支持定时任务。</p>
+            <div id="radarProjectOverview" class="card"></div>
+            <div id="radarRunResult" style="margin-top: 12px;"></div>
+          </div>
+
+          <div class="section" style="margin-top: 14px;">
+            <h3>采集源</h3>
+            <form id="radarSourceForm">
+              <input name="name" placeholder="采集源名称" required maxlength="200">
+              <input name="base_url" placeholder="base_url（可选）" maxlength="2000">
+              <input name="source_type" placeholder="source_type（默认 website）" maxlength="100">
+              <label class="row">
+                <input name="is_active" type="checkbox" checked>
+                <span>启用</span>
+              </label>
+              <button type="submit" id="submitRadarSourceBtn">保存采集源</button>
+              <button type="button" class="secondary" id="cancelRadarSourceEditBtn" style="display: none;">取消编辑</button>
+            </form>
+            <div id="radarSourceList" class="grid" style="margin-top: 14px;"></div>
+          </div>
+
+          <div class="section" style="margin-top: 14px;">
+            <h3>采集页面</h3>
+            <form id="radarPageForm">
+              <select name="source_id" required id="radarPageSourceSelect">
+                <option value="">选择采集源</option>
+              </select>
+              <input name="name" placeholder="页面名称" required maxlength="200">
+              <input name="url" placeholder="页面 URL" required maxlength="2000">
+              <input name="page_type" value="list" readonly>
+              <label class="row">
+                <input name="is_active" type="checkbox" checked>
+                <span>启用</span>
+              </label>
+              <button type="submit" id="submitRadarPageBtn">保存页面</button>
+              <button type="button" class="secondary" id="cancelRadarPageEditBtn" style="display: none;">取消编辑</button>
+            </form>
+            <div id="radarPageList" class="grid" style="margin-top: 14px;"></div>
+          </div>
+
+          <div class="section" style="margin-top: 14px;">
+            <h3>提取规则</h3>
+            <div class="help-box">
+              <div><strong>item_selector：</strong>列表项选择器。</div>
+              <div><strong>name_selector：</strong>列表项内部名称选择器。</div>
+              <div><strong>link_selector：</strong>列表项内部链接选择器。</div>
+              <div><strong>attr_name：</strong>从属性中取名称，例如 <code>title</code>、<code>aria-label</code>。</div>
+            </div>
+            <form id="radarRulePagePickerForm" style="margin-top: 12px;">
+              <select id="radarRulePageSelect" required>
+                <option value="">先选择页面</option>
+              </select>
+              <button type="submit" class="secondary">加载规则</button>
+              <button type="button" class="secondary" id="testRadarRuleBtn">测试规则</button>
+            </form>
+            <p class="meta" style="margin-top: 8px;">测试规则只做预览，不保存到数据库，不会触发正式采集。</p>
+            <form id="radarExtractRuleForm" style="margin-top: 12px;">
+              <input name="item_selector" placeholder="item_selector（必填）" required maxlength="2000">
+              <input name="name_selector" placeholder="name_selector（可选）" maxlength="2000">
+              <input name="link_selector" placeholder="link_selector（可选）" maxlength="2000">
+              <input name="attr_name" placeholder="attr_name（可选）" maxlength="200">
+              <label class="row">
+                <input name="is_active" type="checkbox" checked>
+                <span>启用</span>
+              </label>
+              <button type="submit" id="submitRadarRuleBtn">保存规则</button>
+              <button type="button" class="secondary" id="cancelRadarRuleEditBtn" style="display: none;">取消编辑</button>
+            </form>
+            <div id="radarExtractTestResult" style="margin-top: 12px;"></div>
+            <div id="radarExtractRuleList" class="grid" style="margin-top: 14px;"></div>
+          </div>
+
+          <div class="section" style="margin-top: 14px;">
+            <h3>待归一化条目</h3>
+            <div class="help-box">
+              <div><strong>说明：</strong>unique_name 由人工制定，系统不会自动判断别名。</div>
+              <div>统计以 unique_name 为准；不做相似名称推荐、不做自动归并。</div>
+              <div>取消映射不会删除 alias，已确认过的 alias 会保守保留。</div>
+              <div>如果之前把 raw_name 归错了，需要后续通过单独的 alias 重分配功能纠正。</div>
+            </div>
+            <form id="radarRawItemFilterForm" style="margin-top: 12px;">
+              <label class="row">
+                <input type="checkbox" id="radarOnlyUnmappedChk" checked>
+                <span>只看未归一化</span>
+              </label>
+              <input type="text" id="radarRawItemQueryInput" placeholder="搜索 raw_name" maxlength="200">
+              <button type="submit" class="secondary">筛选</button>
+              <button type="button" class="secondary" id="refreshRadarRawItemsBtn">刷新</button>
+            </form>
+            <div id="radarRawItemsList" style="margin-top: 12px;"></div>
+            <div class="pagination">
+              <button type="button" class="secondary" id="prevRadarRawItemsBtn">上一页</button>
+              <span class="meta" id="radarRawItemsPageInfo"></span>
+              <button type="button" class="secondary" id="nextRadarRawItemsBtn">下一页</button>
+            </div>
+          </div>
+
+          <div class="section" style="margin-top: 14px;">
+            <h3>新发现</h3>
+            <p class="meta">第一版的新发现以 raw item 首次出现时间（first_seen_at）为准。只有归一化后，才会进入正式 unique_name 统计。</p>
+            <div id="radarRecentRawItemsList" style="margin-top: 12px;"></div>
+          </div>
+
+          <div class="section" style="margin-top: 14px;">
+            <h3>跨站分布</h3>
+            <div class="help-box">
+              <div>跨站分布只统计已经人工归一化的 unique_name。</div>
+              <div>未归一化 raw item 不进入跨站统计。</div>
+              <div>系统不自动判断别名。</div>
+            </div>
+            <div class="toolbar" style="margin-top: 12px;">
+              <button type="button" class="secondary" id="radarDistFilterAllBtn">全部</button>
+              <button type="button" class="secondary" id="radarDistFilterMultiBtn">只看多站出现</button>
+              <button type="button" class="secondary" id="radarDistFilterSingleBtn">只看单站出现</button>
+            </div>
+            <div id="radarDistributionList" style="margin-top: 12px;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="panel-settings" class="panel">
       <div class="section">
         <h2>AI 接口配置</h2>
@@ -1023,6 +1164,31 @@
     </div>
   </div>
 
+  <div id="radarProjectModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="radarProjectModalTitle">
+    <div class="modal">
+      <h3 id="radarProjectModalTitle">新建雷达项目</h3>
+      <form id="radarProjectForm" class="form-grid" style="margin-top: 14px;">
+        <input name="name" placeholder="项目名称" required maxlength="200">
+        <select name="object_type">
+          <option value="item" selected>item</option>
+          <option value="game">game</option>
+          <option value="product">product</option>
+          <option value="book">book</option>
+          <option value="keyword">keyword</option>
+        </select>
+        <textarea name="description" placeholder="项目描述（可选）" style="min-height: 120px;"></textarea>
+        <label class="row">
+          <input name="is_active" type="checkbox" checked>
+          <span>启用项目</span>
+        </label>
+        <div class="actions">
+          <button type="submit" id="submitRadarProjectBtn">保存项目</button>
+          <button type="button" class="secondary" id="cancelRadarProjectBtn">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script>
     const state = {
       activeTab: 'opportunities',
@@ -1052,6 +1218,29 @@
       manualOpportunitySimilarId: null,
       aiEndpoints: [],
       aiEndpointResults: {},
+      radarProjects: [],
+      radarProjectEditId: null,
+      currentRadarProjectId: null,
+      radarSources: [],
+      radarPages: [],
+      radarExtractRules: [],
+      selectedRadarRulePageId: null,
+      radarSourceEditId: null,
+      radarPageEditId: null,
+      radarExtractRuleEditId: null,
+      currentRadarProject: null,
+      radarRawItems: [],
+      radarEntities: [],
+      radarRawItemPage: 1,
+      radarRawItemPageSize: 50,
+      radarRawItemTotal: 0,
+      radarRawItemTotalPages: 1,
+      radarRawItemOnlyUnmapped: true,
+      radarRawItemQuery: '',
+      radarRecentRawItems: [],
+      radarDistributionItems: [],
+      radarDistributionTotal: 0,
+      radarDistributionFilter: 'all',
     };
 
     const opportunityLabelText = {
@@ -1107,6 +1296,10 @@
       if (tab === 'manage') {
         loadSources();
         loadHardRejectRules();
+      }
+      if (tab === 'radar') {
+        $('#radarNotice').style.display = 'none';
+        loadRadarProjects();
       }
       if (tab === 'settings') {
         $('#settingsNotice').style.display = 'none';
@@ -1287,6 +1480,918 @@
       notice.textContent = message;
       notice.classList.toggle('error', type === 'error');
       notice.style.display = 'block';
+    }
+
+    function showRadarNotice(message, type = 'success') {
+      const notice = $('#radarNotice');
+      if (!notice) return;
+      notice.textContent = message;
+      notice.classList.toggle('error', type === 'error');
+      notice.style.display = 'block';
+    }
+
+    function radarObjectTypeText(value) {
+      const text = String(value || '').trim().toLowerCase();
+      return text || 'item';
+    }
+
+    function renderRadarProjects() {
+      const list = state.radarProjects || [];
+      $('#radarProjectList').innerHTML = list.length
+        ? list.map((project) => `
+            <div class="source-item">
+              <h3>${escapeHtml(project.name || '未命名项目')}</h3>
+              <div class="meta">对象类型：${escapeHtml(radarObjectTypeText(project.object_type))}</div>
+              <div class="meta">状态：${project.is_active === 0 ? '停用' : '启用'}</div>
+              <div class="meta">创建时间：${escapeHtml(formatDbTime(project.created_at))}</div>
+              <div class="summary">${escapeHtml(project.description || '（无描述）')}</div>
+              <div class="actions">
+                <button class="secondary" onclick="openRadarProjectModal(${project.id})">编辑</button>
+                <button class="danger" onclick="deleteRadarProject(${project.id})">删除</button>
+                <button onclick="enterRadarProject(${project.id})">进入项目</button>
+              </div>
+            </div>
+          `).join('')
+        : '<div class="empty">暂无雷达项目。</div>';
+    }
+
+    async function loadRadarProjects() {
+      state.radarProjects = await api('/api/radar/projects');
+      renderRadarProjects();
+    }
+
+    function openRadarProjectModal(id = null) {
+      const form = $('#radarProjectForm');
+      const submitBtn = $('#submitRadarProjectBtn');
+      state.radarProjectEditId = id;
+      form.reset();
+
+      if (id) {
+        const project = state.radarProjects.find((item) => item.id === id);
+        if (!project) return;
+        $('#radarProjectModalTitle').textContent = '编辑雷达项目';
+        submitBtn.textContent = '保存修改';
+        form.name.value = project.name || '';
+        form.object_type.value = radarObjectTypeText(project.object_type || 'item');
+        form.description.value = project.description || '';
+        form.is_active.checked = project.is_active !== 0;
+      } else {
+        $('#radarProjectModalTitle').textContent = '新建雷达项目';
+        submitBtn.textContent = '保存项目';
+        form.object_type.value = 'item';
+        form.is_active.checked = true;
+      }
+
+      $('#radarProjectModal').classList.add('active');
+      form.name.focus();
+    }
+
+    function closeRadarProjectModal() {
+      $('#radarProjectModal').classList.remove('active');
+      state.radarProjectEditId = null;
+    }
+
+    async function submitRadarProject(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const submitBtn = $('#submitRadarProjectBtn');
+      const data = Object.fromEntries(new FormData(form));
+      const payload = {
+        name: String(data.name || '').trim(),
+        object_type: String(data.object_type || 'item').trim() || 'item',
+        description: String(data.description || '').trim(),
+        is_active: data.is_active ? 1 : 0,
+      };
+
+      const editing = Boolean(state.radarProjectEditId);
+      submitBtn.disabled = true;
+      submitBtn.textContent = editing ? '保存中...' : '创建中...';
+      try {
+        if (editing) {
+          await api(`/api/radar/projects/${state.radarProjectEditId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+          showRadarNotice('项目已更新。');
+        } else {
+          await api('/api/radar/projects', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          showRadarNotice('项目已创建。');
+        }
+        closeRadarProjectModal();
+        await loadRadarProjects();
+      } catch (err) {
+        showRadarNotice(`保存项目失败：${err.message}`, 'error');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = editing ? '保存修改' : '保存项目';
+      }
+    }
+
+    async function deleteRadarProject(id) {
+      const project = state.radarProjects.find((item) => item.id === id);
+      if (!project) return;
+      if (!confirm(`确认删除雷达项目「${project.name}」？`)) return;
+
+      try {
+        await api(`/api/radar/projects/${id}`, { method: 'DELETE' });
+        if (state.currentRadarProjectId === id) {
+          backToRadarProjects();
+        }
+        showRadarNotice(`已删除项目：${project.name}`);
+        await loadRadarProjects();
+      } catch (err) {
+        showRadarNotice(`删除项目失败：${err.message}`, 'error');
+      }
+    }
+
+    function enterRadarProject(id) {
+      const project = state.radarProjects.find((item) => item.id === id);
+      if (!project) return;
+      state.currentRadarProjectId = id;
+      state.currentRadarProject = project;
+      $('#radarProjectListView').style.display = 'none';
+      $('#radarProjectDetailView').style.display = 'block';
+      $('#radarProjectToolbar').style.display = 'none';
+      renderRadarProjectOverview(project);
+      $('#radarRunResult').innerHTML = '';
+      loadRadarProjectConfig().catch((err) => showRadarNotice(`加载项目配置失败：${err.message}`, 'error'));
+    }
+
+    function backToRadarProjects() {
+      state.currentRadarProjectId = null;
+      state.currentRadarProject = null;
+      state.radarSources = [];
+      state.radarPages = [];
+      state.radarExtractRules = [];
+      state.radarRawItems = [];
+      state.radarEntities = [];
+      state.selectedRadarRulePageId = null;
+      state.radarSourceEditId = null;
+      state.radarPageEditId = null;
+      state.radarExtractRuleEditId = null;
+      state.radarRawItemPage = 1;
+      state.radarRawItemTotal = 0;
+      state.radarRawItemTotalPages = 1;
+      state.radarRawItemOnlyUnmapped = true;
+      state.radarRawItemQuery = '';
+      state.radarRecentRawItems = [];
+      state.radarDistributionItems = [];
+      state.radarDistributionTotal = 0;
+      state.radarDistributionFilter = 'all';
+      $('#radarOnlyUnmappedChk').checked = true;
+      $('#radarRawItemQueryInput').value = '';
+      $('#radarProjectListView').style.display = '';
+      $('#radarProjectDetailView').style.display = 'none';
+      $('#radarProjectToolbar').style.display = '';
+      $('#radarRunResult').innerHTML = '';
+      $('#radarRecentRawItemsList').innerHTML = '';
+      $('#radarDistributionList').innerHTML = '';
+      loadRadarProjects().catch((err) => showRadarNotice(`刷新项目失败：${err.message}`, 'error'));
+    }
+
+    function renderRadarProjectOverview(project) {
+      $('#radarProjectOverview').innerHTML = `
+        <div class="meta">名称：${escapeHtml(project.name || '-')}</div>
+        <div class="meta">对象类型：${escapeHtml(radarObjectTypeText(project.object_type))}</div>
+        <div class="meta">状态：${project.is_active === 0 ? '停用' : '启用'}</div>
+        <div class="meta">创建时间：${escapeHtml(formatDbTime(project.created_at))}</div>
+        <div class="summary">${escapeHtml(project.description || '（无描述）')}</div>
+      `;
+    }
+
+    async function loadRadarProjectConfig() {
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) return;
+      const [sources, pages, entities] = await Promise.all([
+        api(`/api/radar/projects/${projectId}/sources`),
+        api(`/api/radar/projects/${projectId}/pages`),
+        api(`/api/radar/projects/${projectId}/entities`),
+      ]);
+      state.radarSources = sources;
+      state.radarPages = pages;
+      state.radarEntities = Array.isArray(entities) ? entities : [];
+      renderRadarSources();
+      renderRadarPages();
+      renderRadarPageSelects();
+      await Promise.all([
+        loadRadarRawItems(1),
+        loadRadarRecentRawItems(),
+        loadRadarEntityDistribution(1),
+      ]);
+      if (state.selectedRadarRulePageId) {
+        await loadRadarExtractRules(state.selectedRadarRulePageId);
+      } else {
+        state.radarExtractRules = [];
+        renderRadarExtractRules();
+      }
+    }
+
+    function renderRadarSources() {
+      const list = state.radarSources || [];
+      $('#radarSourceList').innerHTML = list.length
+        ? list.map((item) => `
+            <div class="source-item">
+              <h3>${escapeHtml(item.name || '未命名采集源')}</h3>
+              <div class="meta">类型：${escapeHtml(item.source_type || 'website')}</div>
+              <div class="meta">状态：${item.is_active === 0 ? '停用' : '启用'}</div>
+              <div class="summary">${escapeHtml(item.base_url || '（无 base_url）')}</div>
+              <div class="actions">
+                <button class="secondary" onclick="editRadarSource(${item.id})">编辑</button>
+                <button class="danger" onclick="deleteRadarSource(${item.id})">删除</button>
+              </div>
+            </div>
+          `).join('')
+        : '<div class="empty">暂无采集源。</div>';
+    }
+
+    function renderRadarPages() {
+      const list = state.radarPages || [];
+      $('#radarPageList').innerHTML = list.length
+        ? list.map((item) => `
+            <div class="source-item">
+              <h3>${escapeHtml(item.name || '未命名页面')}</h3>
+              <div class="meta">来源：${escapeHtml(item.source_name || '-')}</div>
+              <div class="meta">类型：${escapeHtml(item.page_type || 'list')} | 状态：${item.is_active === 0 ? '停用' : '启用'}</div>
+              <div class="summary">${escapeHtml(item.url || '-')}</div>
+              <div class="actions">
+                <button class="secondary" onclick="editRadarPage(${item.id})">编辑</button>
+                <button class="danger" onclick="deleteRadarPage(${item.id})">删除</button>
+                <button onclick="selectRadarRulePage(${item.id})">选择规则页</button>
+              </div>
+            </div>
+          `).join('')
+        : '<div class="empty">暂无采集页面。</div>';
+    }
+
+    function renderRadarExtractRules() {
+      const list = state.radarExtractRules || [];
+      const selectedPage = state.radarPages.find((item) => item.id === state.selectedRadarRulePageId);
+      const title = selectedPage ? `当前页面：${selectedPage.name}` : '请先选择一个页面';
+      $('#radarExtractRuleList').innerHTML = `
+        <div class="meta">${escapeHtml(title)}</div>
+        ${list.length
+          ? list.map((item) => `
+            <div class="source-item" style="margin-top: 10px;">
+              <div class="meta">item_selector：${escapeHtml(item.item_selector || '-')}</div>
+              <div class="meta">name_selector：${escapeHtml(item.name_selector || '-')}</div>
+              <div class="meta">link_selector：${escapeHtml(item.link_selector || '-')}</div>
+              <div class="meta">attr_name：${escapeHtml(item.attr_name || '-')}</div>
+              <div class="meta">状态：${item.is_active === 0 ? '停用' : '启用'}</div>
+              <div class="actions">
+                <button class="secondary" onclick="editRadarExtractRule(${item.id})">编辑</button>
+                <button class="danger" onclick="deleteRadarExtractRule(${item.id})">删除</button>
+              </div>
+            </div>
+          `).join('')
+          : '<div class="empty" style="margin-top: 8px;">当前页面暂无提取规则。</div>'}
+      `;
+    }
+
+    function renderRadarPageSelects() {
+      const options = (state.radarPages || [])
+        .map((item) => `<option value="${item.id}">${escapeHtml(item.name)} (${escapeHtml(item.source_name || '-')})</option>`)
+        .join('');
+      const sourceOptions = (state.radarSources || [])
+        .map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`)
+        .join('');
+
+      $('#radarPageSourceSelect').innerHTML = `<option value="">选择采集源</option>${sourceOptions}`;
+      $('#radarRulePageSelect').innerHTML = `<option value="">先选择页面</option>${options}`;
+      if (state.selectedRadarRulePageId) {
+        $('#radarRulePageSelect').value = String(state.selectedRadarRulePageId);
+      }
+    }
+
+    async function submitRadarSource(event) {
+      event.preventDefault();
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) return;
+      const form = event.currentTarget;
+      const data = Object.fromEntries(new FormData(form));
+      const payload = {
+        name: String(data.name || '').trim(),
+        base_url: String(data.base_url || '').trim(),
+        source_type: String(data.source_type || '').trim() || 'website',
+        is_active: data.is_active ? 1 : 0,
+      };
+
+      try {
+        if (state.radarSourceEditId) {
+          await api(`/api/radar/sources/${state.radarSourceEditId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+          showRadarNotice('采集源已更新。');
+        } else {
+          await api(`/api/radar/projects/${projectId}/sources`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          showRadarNotice('采集源已创建。');
+        }
+        resetRadarSourceForm();
+        await loadRadarProjectConfig();
+      } catch (err) {
+        showRadarNotice(`保存采集源失败：${err.message}`, 'error');
+      }
+    }
+
+    function editRadarSource(id) {
+      const source = state.radarSources.find((item) => item.id === id);
+      if (!source) return;
+      state.radarSourceEditId = id;
+      const form = $('#radarSourceForm');
+      form.name.value = source.name || '';
+      form.base_url.value = source.base_url || '';
+      form.source_type.value = source.source_type || 'website';
+      form.is_active.checked = source.is_active !== 0;
+      $('#submitRadarSourceBtn').textContent = '保存修改';
+      $('#cancelRadarSourceEditBtn').style.display = '';
+    }
+
+    function resetRadarSourceForm() {
+      state.radarSourceEditId = null;
+      $('#radarSourceForm').reset();
+      $('#radarSourceForm').is_active.checked = true;
+      $('#submitRadarSourceBtn').textContent = '保存采集源';
+      $('#cancelRadarSourceEditBtn').style.display = 'none';
+    }
+
+    async function deleteRadarSource(id) {
+      const source = state.radarSources.find((item) => item.id === id);
+      if (!source) return;
+      if (!confirm(`确认删除采集源「${source.name}」？`)) return;
+      try {
+        await api(`/api/radar/sources/${id}`, { method: 'DELETE' });
+        showRadarNotice(`已删除采集源：${source.name}`);
+        await loadRadarProjectConfig();
+      } catch (err) {
+        showRadarNotice(`删除采集源失败：${err.message}`, 'error');
+      }
+    }
+
+    async function submitRadarPage(event) {
+      event.preventDefault();
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) return;
+      const form = event.currentTarget;
+      const data = Object.fromEntries(new FormData(form));
+      const payload = {
+        source_id: Number(data.source_id),
+        name: String(data.name || '').trim(),
+        url: String(data.url || '').trim(),
+        page_type: 'list',
+        is_active: data.is_active ? 1 : 0,
+      };
+
+      try {
+        if (state.radarPageEditId) {
+          await api(`/api/radar/pages/${state.radarPageEditId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+          showRadarNotice('采集页面已更新。');
+        } else {
+          await api(`/api/radar/projects/${projectId}/pages`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          showRadarNotice('采集页面已创建。');
+        }
+        resetRadarPageForm();
+        await loadRadarProjectConfig();
+      } catch (err) {
+        showRadarNotice(`保存采集页面失败：${err.message}`, 'error');
+      }
+    }
+
+    function editRadarPage(id) {
+      const page = state.radarPages.find((item) => item.id === id);
+      if (!page) return;
+      state.radarPageEditId = id;
+      const form = $('#radarPageForm');
+      form.source_id.value = String(page.source_id || '');
+      form.name.value = page.name || '';
+      form.url.value = page.url || '';
+      form.page_type.value = 'list';
+      form.is_active.checked = page.is_active !== 0;
+      $('#submitRadarPageBtn').textContent = '保存修改';
+      $('#cancelRadarPageEditBtn').style.display = '';
+    }
+
+    function resetRadarPageForm() {
+      state.radarPageEditId = null;
+      $('#radarPageForm').reset();
+      $('#radarPageForm').page_type.value = 'list';
+      $('#radarPageForm').is_active.checked = true;
+      $('#submitRadarPageBtn').textContent = '保存页面';
+      $('#cancelRadarPageEditBtn').style.display = 'none';
+    }
+
+    async function deleteRadarPage(id) {
+      const page = state.radarPages.find((item) => item.id === id);
+      if (!page) return;
+      if (!confirm(`确认删除采集页面「${page.name}」？`)) return;
+      try {
+        await api(`/api/radar/pages/${id}`, { method: 'DELETE' });
+        if (state.selectedRadarRulePageId === id) {
+          state.selectedRadarRulePageId = null;
+          state.radarExtractRules = [];
+        }
+        showRadarNotice(`已删除采集页面：${page.name}`);
+        await loadRadarProjectConfig();
+      } catch (err) {
+        showRadarNotice(`删除采集页面失败：${err.message}`, 'error');
+      }
+    }
+
+    function selectRadarRulePage(pageId) {
+      state.selectedRadarRulePageId = Number(pageId);
+      $('#radarRulePageSelect').value = String(pageId);
+      loadRadarExtractRules(pageId).catch((err) => showRadarNotice(`加载规则失败：${err.message}`, 'error'));
+    }
+
+    async function loadRadarExtractRules(pageId) {
+      const pid = Number(pageId);
+      if (!Number.isInteger(pid) || pid <= 0) {
+        state.radarExtractRules = [];
+        renderRadarExtractRules();
+        return;
+      }
+      state.selectedRadarRulePageId = pid;
+      state.radarExtractRules = await api(`/api/radar/pages/${pid}/extract-rules`);
+      renderRadarExtractRules();
+    }
+
+    async function submitRadarExtractRule(event) {
+      event.preventDefault();
+      const pageId = state.selectedRadarRulePageId;
+      if (!pageId) {
+        showRadarNotice('请先选择一个页面再配置规则。', 'error');
+        return;
+      }
+
+      const form = event.currentTarget;
+      const data = Object.fromEntries(new FormData(form));
+      const payload = {
+        item_selector: String(data.item_selector || '').trim(),
+        name_selector: String(data.name_selector || '').trim(),
+        link_selector: String(data.link_selector || '').trim(),
+        attr_name: String(data.attr_name || '').trim(),
+        is_active: data.is_active ? 1 : 0,
+      };
+
+      try {
+        if (state.radarExtractRuleEditId) {
+          await api(`/api/radar/extract-rules/${state.radarExtractRuleEditId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+          showRadarNotice('提取规则已更新。');
+        } else {
+          await api(`/api/radar/pages/${pageId}/extract-rules`, {
+            method: 'POST',
+            body: JSON.stringify({
+              ...payload,
+              project_id: state.currentRadarProjectId,
+            }),
+          });
+          showRadarNotice('提取规则已创建。');
+        }
+        resetRadarRuleForm();
+        await loadRadarExtractRules(pageId);
+      } catch (err) {
+        showRadarNotice(`保存提取规则失败：${err.message}`, 'error');
+      }
+    }
+
+    function editRadarExtractRule(id) {
+      const rule = state.radarExtractRules.find((item) => item.id === id);
+      if (!rule) return;
+      state.radarExtractRuleEditId = id;
+      const form = $('#radarExtractRuleForm');
+      form.item_selector.value = rule.item_selector || '';
+      form.name_selector.value = rule.name_selector || '';
+      form.link_selector.value = rule.link_selector || '';
+      form.attr_name.value = rule.attr_name || '';
+      form.is_active.checked = rule.is_active !== 0;
+      $('#submitRadarRuleBtn').textContent = '保存修改';
+      $('#cancelRadarRuleEditBtn').style.display = '';
+    }
+
+    function resetRadarRuleForm() {
+      state.radarExtractRuleEditId = null;
+      $('#radarExtractRuleForm').reset();
+      $('#radarExtractRuleForm').is_active.checked = true;
+      $('#submitRadarRuleBtn').textContent = '保存规则';
+      $('#cancelRadarRuleEditBtn').style.display = 'none';
+    }
+
+    async function deleteRadarExtractRule(id) {
+      const rule = state.radarExtractRules.find((item) => item.id === id);
+      if (!rule) return;
+      if (!confirm('确认删除该提取规则？')) return;
+      try {
+        await api(`/api/radar/extract-rules/${id}`, { method: 'DELETE' });
+        showRadarNotice('提取规则已删除。');
+        await loadRadarExtractRules(state.selectedRadarRulePageId);
+      } catch (err) {
+        showRadarNotice(`删除提取规则失败：${err.message}`, 'error');
+      }
+    }
+
+    function renderRadarRunResult(result) {
+      const status = String(result?.status || '').trim();
+      const errors = Array.isArray(result?.errors) ? result.errors : [];
+      const isErrorLike = status === 'partial_success' || status === 'failed';
+      const errorHtml = errors.length
+        ? `<div class="risk" style="margin-top: 10px;">${errors.map((err) => escapeHtml(String(err))).join('<br>')}</div>`
+        : '<div class="meta" style="margin-top: 10px;">无错误详情。</div>';
+
+      return `
+        <div class="card ${isErrorLike ? 'error' : ''}">
+          <h3>本次运行结果</h3>
+          <div class="meta">run_id：${escapeHtml(result?.run_id ?? '-')}</div>
+          <div class="meta">status：${escapeHtml(status || '-')}</div>
+          <div class="meta">total_pages：${escapeHtml(result?.total_pages ?? 0)}</div>
+          <div class="meta">total_raw_items：${escapeHtml(result?.total_raw_items ?? 0)}</div>
+          <div class="meta">new_raw_items：${escapeHtml(result?.new_raw_items ?? 0)}</div>
+          <div class="meta" style="margin-top: 8px;">errors：</div>
+          ${errorHtml}
+        </div>
+      `;
+    }
+
+    async function runRadarProjectOnce() {
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) {
+        showRadarNotice('请先进入一个雷达项目。', 'error');
+        return;
+      }
+
+      const confirmed = confirm('建议先对相关页面运行“测试规则”，确认 selector 能正确提取 raw_name 后再正式入库。是否继续运行一次采集？');
+      if (!confirmed) return;
+
+      const button = $('#runRadarProjectBtn');
+      button.disabled = true;
+      button.textContent = '采集中';
+      $('#radarRunResult').innerHTML = '<div class="empty">正在运行一次采集，请稍候...</div>';
+
+      try {
+        const result = await api(`/api/radar/projects/${projectId}/run`, {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+        $('#radarRunResult').innerHTML = renderRadarRunResult(result);
+        if (result.status === 'partial_success' || result.status === 'failed') {
+          showRadarNotice('本次采集存在错误，请查看下方运行结果。', 'error');
+        } else {
+          showRadarNotice('采集运行完成。');
+        }
+      } catch (err) {
+        $('#radarRunResult').innerHTML = `<div class="empty">运行失败：${escapeHtml(err.message)}</div>`;
+        showRadarNotice(`运行采集失败：${err.message}`, 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = '运行一次采集';
+        Promise.all([
+          loadRadarRawItems(state.radarRawItemPage),
+          loadRadarRecentRawItems(),
+          loadRadarEntityDistribution(1),
+        ]).catch((err) => showRadarNotice(`刷新雷达展示数据失败：${err.message}`, 'error'));
+      }
+    }
+
+    function getRadarEntityOptionsHtml(selectedEntityId = '') {
+      const currentValue = selectedEntityId === null || selectedEntityId === undefined ? '' : String(selectedEntityId);
+      return `<option value="">选择已有 unique_name</option>${(state.radarEntities || []).map((entity) => `
+        <option value="${entity.id}" ${currentValue === String(entity.id) ? 'selected' : ''}>
+          ${escapeHtml(entity.unique_name || `entity#${entity.id}`)}
+        </option>
+      `).join('')}`;
+    }
+
+    function renderRadarRawItems() {
+      const items = Array.isArray(state.radarRawItems) ? state.radarRawItems : [];
+      const currentProject = state.currentRadarProject || {};
+      const defaultEntityType = String(currentProject.object_type || 'item').trim() || 'item';
+
+      $('#radarRawItemsList').innerHTML = items.length
+        ? `<table>
+            <thead>
+              <tr>
+                <th>raw_name</th>
+                <th>source_name</th>
+                <th>page_name</th>
+                <th>first_seen_at</th>
+                <th>last_seen_at</th>
+                <th>seen_count</th>
+                <th>raw_url</th>
+                <th>unique_name</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items.map((item) => {
+                const isMapped = Number(item.entity_id) > 0;
+                const rowActions = isMapped
+                  ? `<button type="button" class="secondary" onclick="unmapRadarRawItem(${item.id})">取消映射</button>`
+                  : `<div style="display:flex; flex-direction:column; gap:8px; min-width: 260px;">
+                      <form onsubmit="mapRadarRawItemToExisting(event, ${item.id})" style="display:flex; gap:8px; align-items:center;">
+                        <select name="entity_id" required>${getRadarEntityOptionsHtml('')}</select>
+                        <button type="submit" class="secondary">归入已有</button>
+                      </form>
+                      <form onsubmit="mapRadarRawItemToNew(event, ${item.id})" style="display:flex; gap:8px; align-items:center;">
+                        <input name="unique_name" placeholder="新建 unique_name" required maxlength="200">
+                        <input name="entity_type" value="${escapeHtml(defaultEntityType)}" maxlength="100" style="max-width: 120px;">
+                        <button type="submit">新建并归入</button>
+                      </form>
+                    </div>`;
+                return `<tr>
+                  <td>${escapeHtml(item.raw_name || '-')}</td>
+                  <td>${escapeHtml(item.source_name || '-')}</td>
+                  <td>${escapeHtml(item.page_name || '-')}</td>
+                  <td>${escapeHtml(formatDbTime(item.first_seen_at))}</td>
+                  <td>${escapeHtml(formatDbTime(item.last_seen_at))}</td>
+                  <td>${escapeHtml(item.seen_count || 0)}</td>
+                  <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
+                  <td>${escapeHtml(isMapped ? (item.unique_name || '-') : '未归一化')}</td>
+                  <td>${rowActions}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>`
+        : '<div class="empty">暂无符合条件的条目。</div>';
+
+      $('#radarRawItemsPageInfo').textContent = `第 ${state.radarRawItemPage} / ${state.radarRawItemTotalPages} 页，共 ${state.radarRawItemTotal} 条`;
+      $('#prevRadarRawItemsBtn').disabled = state.radarRawItemPage <= 1;
+      $('#nextRadarRawItemsBtn').disabled = state.radarRawItemPage >= state.radarRawItemTotalPages;
+    }
+
+    async function loadRadarRawItems(page = 1) {
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) return;
+
+      const safePage = Math.max(1, Number(page) || 1);
+      const status = state.radarRawItemOnlyUnmapped ? 'unmapped' : 'all';
+      const query = String(state.radarRawItemQuery || '').trim();
+      const params = new URLSearchParams({
+        status,
+        page: String(safePage),
+        page_size: String(state.radarRawItemPageSize),
+      });
+      if (query) {
+        params.set('q', query);
+      }
+
+      const result = await api(`/api/radar/projects/${projectId}/raw-items?${params.toString()}`);
+      state.radarRawItems = Array.isArray(result.items) ? result.items : [];
+      state.radarRawItemPage = Number(result.page) || safePage;
+      state.radarRawItemPageSize = Number(result.page_size) || state.radarRawItemPageSize;
+      state.radarRawItemTotal = Number(result.total) || 0;
+      state.radarRawItemTotalPages = Math.max(1, Math.ceil(state.radarRawItemTotal / state.radarRawItemPageSize));
+      renderRadarRawItems();
+    }
+
+    async function mapRadarRawItemToExisting(event, rawItemId) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const entityId = Number(form.entity_id.value);
+      if (!Number.isInteger(entityId) || entityId <= 0) {
+        showRadarNotice('请先选择一个已有 unique_name。', 'error');
+        return;
+      }
+
+      try {
+        await api(`/api/radar/raw-items/${rawItemId}/map`, {
+          method: 'POST',
+          body: JSON.stringify({ entity_id: entityId }),
+        });
+        showRadarNotice('已归入已有 unique_name。');
+        await Promise.all([
+          loadRadarRawItems(state.radarRawItemPage),
+          loadRadarEntities(),
+        ]);
+      } catch (err) {
+        showRadarNotice(`映射失败：${err.message}`, 'error');
+      }
+    }
+
+    async function mapRadarRawItemToNew(event, rawItemId) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const uniqueName = String(form.unique_name.value || '').trim();
+      if (!uniqueName) {
+        showRadarNotice('请填写 unique_name。', 'error');
+        return;
+      }
+
+      const entityType = String(form.entity_type.value || '').trim()
+        || String(state.currentRadarProject?.object_type || 'item').trim()
+        || 'item';
+      try {
+        await api(`/api/radar/raw-items/${rawItemId}/map`, {
+          method: 'POST',
+          body: JSON.stringify({
+            unique_name: uniqueName,
+            entity_type: entityType,
+            note: '',
+          }),
+        });
+        showRadarNotice('已新建并归入 unique_name。');
+        await Promise.all([
+          loadRadarRawItems(state.radarRawItemPage),
+          loadRadarEntities(),
+        ]);
+      } catch (err) {
+        showRadarNotice(`新建并映射失败：${err.message}`, 'error');
+      }
+    }
+
+    async function unmapRadarRawItem(rawItemId) {
+      const confirmed = confirm('确认取消这个条目的映射吗？这不会删除 alias 映射关系。若此前映射错误，需后续通过单独的 alias 重分配功能纠正。');
+      if (!confirmed) return;
+
+      try {
+        await api(`/api/radar/raw-items/${rawItemId}/unmap`, {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+        showRadarNotice('已取消映射。');
+        await loadRadarRawItems(state.radarRawItemPage);
+      } catch (err) {
+        showRadarNotice(`取消映射失败：${err.message}`, 'error');
+      }
+    }
+
+    async function loadRadarEntities() {
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) return;
+      const entities = await api(`/api/radar/projects/${projectId}/entities`);
+      state.radarEntities = Array.isArray(entities) ? entities : [];
+      renderRadarRawItems();
+    }
+
+    function renderRadarRecentRawItems() {
+      const items = Array.isArray(state.radarRecentRawItems) ? state.radarRecentRawItems : [];
+      $('#radarRecentRawItemsList').innerHTML = items.length
+        ? `<table>
+            <thead>
+              <tr>
+                <th>raw_name</th>
+                <th>unique_name</th>
+                <th>source_name</th>
+                <th>first_seen_at</th>
+                <th>raw_url</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items.map((item) => `<tr>
+                <td>${escapeHtml(item.raw_name || '-')}</td>
+                <td>${escapeHtml(item.entity_id ? (item.unique_name || '-') : '未归一化')}</td>
+                <td>${escapeHtml(item.source_name || '-')}</td>
+                <td>${escapeHtml(formatDbTime(item.first_seen_at))}</td>
+                <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>`
+        : '<div class="empty">暂无新发现条目。</div>';
+    }
+
+    async function loadRadarRecentRawItems() {
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) return;
+
+      const result = await api(`/api/radar/projects/${projectId}/raw-items?status=all&sort=first_seen_desc&page=1&page_size=50`);
+      const items = Array.isArray(result.items) ? result.items : [];
+      state.radarRecentRawItems = items.slice(0, 50);
+      renderRadarRecentRawItems();
+    }
+
+    function renderRadarDistributionFilterButtons() {
+      const current = state.radarDistributionFilter || 'all';
+      $('#radarDistFilterAllBtn').classList.toggle('active', current === 'all');
+      $('#radarDistFilterMultiBtn').classList.toggle('active', current === 'multi');
+      $('#radarDistFilterSingleBtn').classList.toggle('active', current === 'single');
+    }
+
+    function renderRadarEntityDistribution() {
+      const items = Array.isArray(state.radarDistributionItems) ? state.radarDistributionItems : [];
+      renderRadarDistributionFilterButtons();
+
+      $('#radarDistributionList').innerHTML = items.length
+        ? `<div class="meta" style="margin-bottom: 10px;">共 ${state.radarDistributionTotal} 个已归一化对象</div>
+          ${items.map((item) => `
+            <div class="source-item" style="margin-bottom: 12px;">
+              <h3>${escapeHtml(item.unique_name || '-')}</h3>
+              <div class="meta">entity_type：${escapeHtml(item.entity_type || 'item')}</div>
+              <div class="meta">source_count：${escapeHtml(item.source_count || 0)} | total_seen_count：${escapeHtml(item.total_seen_count || 0)}</div>
+              <div class="meta">first_seen_at：${escapeHtml(formatDbTime(item.first_seen_at))}</div>
+              <div class="meta">last_seen_at：${escapeHtml(formatDbTime(item.last_seen_at))}</div>
+              <div class="meta" style="margin-top: 8px;">sources：</div>
+              ${(Array.isArray(item.sources) && item.sources.length)
+                ? `<table>
+                    <thead>
+                      <tr><th>source_name</th><th>seen_count</th><th>first_seen_at</th><th>last_seen_at</th></tr>
+                    </thead>
+                    <tbody>
+                      ${item.sources.map((source) => `<tr>
+                        <td>${escapeHtml(source.source_name || '-')}</td>
+                        <td>${escapeHtml(source.seen_count || 0)}</td>
+                        <td>${escapeHtml(formatDbTime(source.first_seen_at))}</td>
+                        <td>${escapeHtml(formatDbTime(source.last_seen_at))}</td>
+                      </tr>`).join('')}
+                    </tbody>
+                  </table>`
+                : '<div class="empty">暂无来源明细。</div>'}
+            </div>
+          `).join('')}`
+        : '<div class="empty">暂无跨站分布数据（仅统计已人工归一化条目）。</div>';
+    }
+
+    async function loadRadarEntityDistribution(page = 1) {
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) return;
+
+      const params = new URLSearchParams({
+        page: String(Math.max(1, Number(page) || 1)),
+        page_size: '50',
+      });
+      if (state.radarDistributionFilter === 'multi') {
+        params.set('min_sources', '2');
+      } else if (state.radarDistributionFilter === 'single') {
+        params.set('only_single_source', '1');
+      }
+
+      const result = await api(`/api/radar/projects/${projectId}/entities/distribution?${params.toString()}`);
+      state.radarDistributionItems = Array.isArray(result.items) ? result.items : [];
+      state.radarDistributionTotal = Number(result.total) || 0;
+      renderRadarEntityDistribution();
+    }
+
+    function renderRadarExtractTestResult(result) {
+      const items = Array.isArray(result?.items) ? result.items : [];
+      const rows = items.length
+        ? `<table>
+            <thead><tr><th>#</th><th>raw_name</th><th>raw_url</th></tr></thead>
+            <tbody>
+              ${items.map((item, index) => `<tr>
+                <td>${index + 1}</td>
+                <td>${escapeHtml(item.raw_name || '')}</td>
+                <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>`
+        : '<div class="empty">没有匹配到条目。</div>';
+
+      return `
+        <div class="card">
+          <h3>规则测试预览</h3>
+          <div class="meta">提取数量：${escapeHtml(result?.count ?? 0)}（仅展示前 50 条）</div>
+          ${result?.note ? `<div class="meta">${escapeHtml(result.note)}</div>` : ''}
+          ${rows}
+        </div>
+      `;
+    }
+
+    async function runRadarExtractTest() {
+      const pageId = Number(state.selectedRadarRulePageId || $('#radarRulePageSelect').value);
+      if (!Number.isInteger(pageId) || pageId <= 0) {
+        showRadarNotice('请先选择一个页面再测试规则。', 'error');
+        return;
+      }
+
+      const button = $('#testRadarRuleBtn');
+      const form = $('#radarExtractRuleForm');
+      const data = Object.fromEntries(new FormData(form));
+      const rule = {
+        item_selector: String(data.item_selector || '').trim(),
+        name_selector: String(data.name_selector || '').trim(),
+        link_selector: String(data.link_selector || '').trim(),
+        attr_name: String(data.attr_name || '').trim(),
+      };
+
+      const hasTemporaryRule = Boolean(rule.item_selector);
+      const payload = hasTemporaryRule ? { rule } : {};
+      $('#radarExtractTestResult').innerHTML = '<div class="empty">正在打开页面并提取预览...</div>';
+      button.disabled = true;
+      button.textContent = '测试中...';
+      try {
+        const result = await api(`/api/radar/pages/${pageId}/extract-test`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        $('#radarExtractTestResult').innerHTML = renderRadarExtractTestResult(result);
+      } catch (err) {
+        $('#radarExtractTestResult').innerHTML = `<div class="empty">测试失败：${escapeHtml(err.message)}</div>`;
+        showRadarNotice(`规则测试失败：${err.message}`, 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = '测试规则';
+      }
     }
 
     function formatOpportunityOrigin(originType) {
@@ -2395,6 +3500,72 @@
     $('#cancelManualOpportunityBtn').addEventListener('click', closeManualOpportunityModal);
     $('#manualOpportunityModal').addEventListener('click', (event) => {
       if (event.target.id === 'manualOpportunityModal') closeManualOpportunityModal();
+    });
+    $('#openRadarProjectBtn').addEventListener('click', () => openRadarProjectModal());
+    $('#radarProjectForm').addEventListener('submit', submitRadarProject);
+    $('#cancelRadarProjectBtn').addEventListener('click', closeRadarProjectModal);
+    $('#radarProjectModal').addEventListener('click', (event) => {
+      if (event.target.id === 'radarProjectModal') closeRadarProjectModal();
+    });
+    $('#backToRadarProjectsBtn').addEventListener('click', backToRadarProjects);
+    $('#runRadarProjectBtn').addEventListener('click', runRadarProjectOnce);
+    $('#radarSourceForm').addEventListener('submit', submitRadarSource);
+    $('#cancelRadarSourceEditBtn').addEventListener('click', resetRadarSourceForm);
+    $('#radarPageForm').addEventListener('submit', submitRadarPage);
+    $('#cancelRadarPageEditBtn').addEventListener('click', resetRadarPageForm);
+    $('#radarRulePagePickerForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const pageId = Number($('#radarRulePageSelect').value);
+      if (!pageId) {
+        showRadarNotice('请先选择页面。', 'error');
+        return;
+      }
+      selectRadarRulePage(pageId);
+    });
+    $('#testRadarRuleBtn').addEventListener('click', runRadarExtractTest);
+    $('#radarExtractRuleForm').addEventListener('submit', submitRadarExtractRule);
+    $('#cancelRadarRuleEditBtn').addEventListener('click', resetRadarRuleForm);
+    $('#radarRawItemFilterForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      state.radarRawItemOnlyUnmapped = $('#radarOnlyUnmappedChk').checked;
+      state.radarRawItemQuery = String($('#radarRawItemQueryInput').value || '').trim();
+      try {
+        await loadRadarRawItems(1);
+      } catch (err) {
+        showRadarNotice(`加载待归一化条目失败：${err.message}`, 'error');
+      }
+    });
+    $('#refreshRadarRawItemsBtn').addEventListener('click', async () => {
+      state.radarRawItemOnlyUnmapped = $('#radarOnlyUnmappedChk').checked;
+      state.radarRawItemQuery = String($('#radarRawItemQueryInput').value || '').trim();
+      try {
+        await Promise.all([
+          loadRadarEntities(),
+          loadRadarRawItems(1),
+        ]);
+      } catch (err) {
+        showRadarNotice(`刷新待归一化数据失败：${err.message}`, 'error');
+      }
+    });
+    $('#prevRadarRawItemsBtn').addEventListener('click', () => {
+      loadRadarRawItems(Math.max(1, state.radarRawItemPage - 1))
+        .catch((err) => showRadarNotice(`加载上一页失败：${err.message}`, 'error'));
+    });
+    $('#nextRadarRawItemsBtn').addEventListener('click', () => {
+      loadRadarRawItems(Math.min(state.radarRawItemTotalPages, state.radarRawItemPage + 1))
+        .catch((err) => showRadarNotice(`加载下一页失败：${err.message}`, 'error'));
+    });
+    $('#radarDistFilterAllBtn').addEventListener('click', () => {
+      state.radarDistributionFilter = 'all';
+      loadRadarEntityDistribution(1).catch((err) => showRadarNotice(`加载跨站分布失败：${err.message}`, 'error'));
+    });
+    $('#radarDistFilterMultiBtn').addEventListener('click', () => {
+      state.radarDistributionFilter = 'multi';
+      loadRadarEntityDistribution(1).catch((err) => showRadarNotice(`加载跨站分布失败：${err.message}`, 'error'));
+    });
+    $('#radarDistFilterSingleBtn').addEventListener('click', () => {
+      state.radarDistributionFilter = 'single';
+      loadRadarEntityDistribution(1).catch((err) => showRadarNotice(`加载跨站分布失败：${err.message}`, 'error'));
     });
 
     $('#sourceForm').addEventListener('submit', async (event) => {

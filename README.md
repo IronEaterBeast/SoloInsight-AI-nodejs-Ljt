@@ -1,6 +1,6 @@
 # 个人创业机会情报系统
 
-这是一个运行在 Windows 本机的个人创业机会情报工具。它通过 Web 界面手动采集网页内容，清洗正文后调用 AI 提炼创业机会，再执行程序评分、可配置硬过滤、入库和标签管理。
+这是一个运行在 Windows 本机的个人创业机会情报工具。它通过 Web 界面手动采集网页内容，清洗正文后调用 AI 提炼创业机会，再执行程序评分、可配置硬过滤、入库和标签管理。另有“垂直市场雷达”功能，用于手动采集列表型对象、人工统一名称并查看跨站分布。
 
 采集通过 Web 界面手动触发，不使用定时任务。
 
@@ -30,6 +30,8 @@
 8. 程序重新计算 `overall_score`，不完全相信 AI 返回的分数。
 9. 通过过滤的机会先生成本地向量，与历史机会向量比较；相似度超过 `SIMILARITY_THRESHOLD` 时复用已有机会，只新增 `post_opportunities` 来源关联，否则写入新 `opportunities` 并保存向量。
 10. 在“机会情报”页筛选、分页查看，并给机会打标签。
+
+“垂直市场雷达”是独立的轻量流程：配置项目、来源页面和 CSS 提取规则，手动执行页面采集得到 `raw item`，再由人工将名称归一化到 `unique_name`，最后查看新发现与跨站分布。该流程当前不调用 AI，不自动判断别名，也不进入上述帖子观察池和机会入库流程。
 
 ## 初次使用
 
@@ -189,7 +191,7 @@ http://localhost:4000
 7. 对机会打标签：待查看、重点关注、可以考虑、稍后再看、不适合。
 8. 对“不适合”的机会填写原因，作为后续 AI 判断的参考。
 
-如果需要反复测试，可以到“设置”tab 使用“重置数据库”。该操作需要输入 `RESET DATABASE` 二次确认，会清空业务数据但保留表结构。
+如果需要反复测试原有机会采集链路，可以到“设置”tab 使用“重置数据库”。该操作需要输入 `RESET DATABASE` 二次确认，会清空机会采集相关业务数据但保留表结构；当前实现不会清空 `radar_*` 雷达表，雷达测试数据不要依赖该按钮清理。
 
 ## 使用本地假网站测试
 
@@ -247,6 +249,33 @@ npm start
 | `fake-site/article-local-service.html` | 本地服务方向，通常不适合 |
 | `fake-site/article-niche-monitor.html` | 垂直行业价格监控与线索提醒工具 |
 
+### 测试垂直市场雷达
+
+假网站还提供一组稳定的列表页，用于“垂直市场雷达”tab 的手动闭环测试。完整说明见 `fake-site/RADAR_TEST_PAGES.md`。
+
+推荐配置：
+
+| 字段 | 值 |
+| --- | --- |
+| `item_selector` | `.game-card` |
+| `name_selector` | `.game-name` |
+| `link_selector` | `.game-name` |
+| `attr_name` | 留空 |
+
+| 页面 URL | 用途 |
+| --- | --- |
+| `http://localhost:3100/radar-game-list-a.html` | 首次采集、重复采集和新发现 |
+| `http://localhost:3100/radar-game-list-b.html` | 第二来源和跨站分布 |
+| `http://localhost:3100/radar-game-list-empty.html` | selector 无匹配时的错误处理 |
+| `http://localhost:3100/radar-login-like.html` | 登录/验证页启发式检测 |
+| `http://localhost:3100/radar-short-valid-list.html` | 短文本但有效列表不被误杀 |
+
+也可直接运行提取器的纯函数验证：
+
+```bat
+node scripts/test-radar-extractor.js
+```
+
 ## Web 界面
 
 主要 tab：
@@ -255,6 +284,7 @@ npm start
 | --- | --- |
 | 机会情报 | 机会列表，默认显示待查看机会，支持筛选、分页、标签管理 |
 | 采集管理 | 采集源、URL 规则、内容清洗规则、硬过滤关键词、人工确认和触发采集 |
+| 垂直市场雷达 | 项目/页面/提取规则配置、手动采集、人工归一化、新发现与跨站分布 |
 | 设置 | 查看安全的 AI 接口配置、单独/全部检测 AI 连通性与格式、查看历史统计，以及数据库重置 |
 | 统计 | 总体统计和采集源命中率 |
 
@@ -339,6 +369,25 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 “测试清洗”会展示分步结果：前几步显示用于规则匹配的 HTML，最后一步显示送入 AI 前的轻量 HTML。这样可以判断是页面采集、正文区域选择、CSS 删除、关键词删除还是最终截断出了问题。
 
 内容页清洗最终不再输出纯文本，而是输出轻量语义 HTML：删除高噪音标签及其内容，保留其它内容标签，移除所有属性并压缩空白。这样能保留标题、段落、列表和容器边界，避免多段内容粘连，同时减少样式和行为噪音。
+
+### 垂直市场雷达
+
+雷达面向游戏、产品、公司等“对象名称列表”的人工观察，不等同于 AI 机会分析：
+
+1. 创建项目，设置对象类型；在项目内新增采集源和一个或多个列表页面。
+2. 为页面保存 CSS 提取规则；可先点击“测试规则”预览，不写入数据库。
+3. 点击“运行一次采集”，系统通过真实 Chrome 打开已启用页面，提取 `raw_name` 与链接并写入 `radar_raw_items`。
+4. 在“待归一化条目”中将 raw item 映射到已有或新建的 `unique_name`。
+5. 在“新发现”和“跨站分布”中查看结果；跨站分布只统计已人工归一化条目。
+
+当前版本的边界：
+
+- 仅支持手动触发，不支持定时任务；运行接口返回 JSON，尚未接入“采集管理”的 preflight/SSE 人工确认流程。
+- 雷达采集不调用 AI，不使用机会评分、硬过滤或向量去重。
+- `radar_raw_items` 保留采集历史及首次/最近出现时间；重复采集会更新出现次数。
+- “取消映射”仅将 raw item 设为未归一化，保留已建立的 alias。
+- 删除 entity 是更强操作：会将指向它的 raw item 重新设为未归一化，并删除其 alias；历史运行和 observation 可以保留。
+- 页面没有提取到任何 item 时不会写入垃圾 raw item；登录/验证提示页会作为失败结果呈现。
 
 ## Source Type
 
@@ -459,6 +508,15 @@ speed * 0.13 +
 | `rejected_patterns` | 拒绝记录，保存拒绝标题和原因 |
 | `hard_reject_rules` | Web 可配置的硬过滤关键词 |
 | `ai_request_logs` | 每次 AI 分析或设置页检测的 `request_type`、endpoint、状态、耗时与结果统计日志 |
+| `radar_projects` | 垂直市场雷达项目及对象类型配置 |
+| `radar_sources` | 雷达项目内的采集来源配置 |
+| `radar_pages` | 雷达待采集页面 URL 配置 |
+| `radar_extract_rules` | 页面 CSS 提取规则，包括 item/name/link selector 与名称属性 |
+| `radar_runs` | 每次手动雷达运行的状态和提取数量 |
+| `radar_raw_items` | 提取出的原始对象名称、来源、出现次数与当前 entity 映射 |
+| `radar_entities` | 人工维护的规范对象 `unique_name`，支持软删除 |
+| `radar_entity_aliases` | raw name 到 entity 的人工 alias 映射 |
+| `radar_observations` | 映射后的历史辅助 observation；正式跨站分布以当前 raw item 映射为准 |
 
 ### opportunities 主要字段
 
@@ -537,6 +595,28 @@ speed * 0.13 +
 | POST | `/api/opportunities/:id/label` | 更新机会标签；标记为 `rejected` 时可传 `reason` |
 | GET | `/api/stats` | 获取统计数据 |
 
+### 垂直市场雷达 API
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/api/radar/projects` | 列出/创建雷达项目 |
+| GET/PUT/DELETE | `/api/radar/projects/:id` | 获取、更新或软删除雷达项目 |
+| GET/POST | `/api/radar/projects/:projectId/sources` | 列出/创建项目采集源 |
+| PUT/DELETE | `/api/radar/sources/:id` | 更新或软删除雷达采集源 |
+| GET/POST | `/api/radar/projects/:projectId/pages` | 列出/创建项目页面 |
+| PUT/DELETE | `/api/radar/pages/:id` | 更新或软删除雷达页面 |
+| GET/POST | `/api/radar/pages/:pageId/extract-rules` | 列出/创建页面提取规则 |
+| PUT/DELETE | `/api/radar/extract-rules/:id` | 更新或删除提取规则 |
+| POST | `/api/radar/pages/:pageId/extract-test` | 使用已保存或临时规则提取预览，不入库 |
+| POST | `/api/radar/projects/:projectId/run` | 手动运行启用页面采集，写入 run/raw items，返回 JSON |
+| GET | `/api/radar/projects/:projectId/raw-items` | 分页查询 raw items，支持未归一化筛选与关键词 |
+| GET/POST | `/api/radar/projects/:projectId/entities` | 列出/创建规范 entity |
+| PUT/DELETE | `/api/radar/entities/:id` | 更新或删除 entity；删除会解除 raw item 映射并清理 alias |
+| POST | `/api/radar/raw-items/:rawItemId/map` | 将 raw item 映射到已有或新建 entity |
+| POST | `/api/radar/raw-items/:rawItemId/unmap` | 取消当前映射，但保留 alias |
+| GET | `/api/radar/projects/:projectId/entities/distribution` | 查询已归一化对象的跨站分布 |
+| GET | `/api/radar/projects/:projectId/summary` | 查询项目汇总计数 |
+
 ## 注意事项
 
 - 向量模型首次运行会自动下载，缓存保存在项目目录 `data/models`；机会向量单独保存在 `opportunity_vectors` 表，用于相似机会合并。
@@ -544,6 +624,7 @@ speed * 0.13 +
 - `data/chrome-profile` 会保存登录状态，但网站仍可能要求重新登录或重新通过访问验证。
 - `test.js` 只用于验证采集模块，不写入数据库，也不会调用 AI。
 - 正式采集请使用 Web 界面中的“采集管理”，不要直接运行爬虫模块。
+- 垂直市场雷达目前使用独立的手动 JSON 运行接口；它不调用 AI，也没有接入原有 SSE/preflight 确认流程。
 - 列表页和内容页采集不再等待网络完全空闲，而是等待 DOM 可读和链接/正文内容短暂稳定，以兼容持续发起网络请求的现代网页。
 - 正文超过 `MAX_CONTENT_CHARS` 会自动截断，以控制 token 消耗。
 - AI 分析耗时会受正文长度、网络和 DeepSeek 服务端负载影响，几十秒并不罕见。
@@ -561,6 +642,7 @@ speed * 0.13 +
 | `vectorizer.js` | 本地向量模型模块 |
 | `db.js` | SQLite 数据库模块 |
 | `cleaner.js` | HTML 正文清洗模块 |
+| `radarExtractor.js` | 垂直市场雷达列表项提取与名称归一化模块 |
 | `urlFilter.js` | URL 过滤规则模块 |
 | `urlRewriter.js` | URL 正则替换规则模块 |
 | `config.js` | 项目配置文件 |
@@ -568,4 +650,6 @@ speed * 0.13 +
 | `start_chrome.bat` | 启动带调试端口的独立 Chrome |
 | `test.js` | 采集模块验证脚本 |
 | `fake-site-server.js` | 本地假网站服务 |
-| `fake-site/` | 假网站静态页面 |
+| `fake-site/` | 假网站静态页面，包含普通采集样例与雷达手测页面 |
+| `fake-site/RADAR_TEST_PAGES.md` | 垂直市场雷达 fake-site 手测说明 |
+| `scripts/test-radar-extractor.js` | 雷达提取器的本地断言脚本 |

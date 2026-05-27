@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-这是一个运行在 Windows 本机的个人创业机会情报系统。它用 Web 界面管理采集源，借助 Playwright 连接真实 Chrome 采集网页，清洗内容后调用 DeepSeek 兼容接口提炼创业机会，再把帖子、机会、标签、规则和向量去重结果写入本地 SQLite。
+这是一个运行在 Windows 本机的个人创业机会情报系统。它用 Web 界面管理采集源，借助 Playwright 连接真实 Chrome 采集网页，清洗内容后调用 DeepSeek 兼容接口提炼创业机会，再把帖子、机会、标签、规则和向量去重结果写入本地 SQLite。项目还包含独立的“垂直市场雷达”：手动采集列表型对象，由用户归一化名称后查看新发现和跨站分布，不调用 AI。
 
 开始任务前先按需阅读 `README.md`，再阅读与任务直接相关的模块。README 已包含完整使用说明、API 表、数据库表和采集流程，本文件只补充 AI 执行任务时最需要先知道的项目地图、行为准则和验证边界。
 
@@ -50,8 +50,10 @@ npm run test:crawler
 | `urlRewriter.js` | URL 正则替换 |
 | `urlFilter.js` | URL include/exclude 过滤 |
 | `regexPattern.js` | 正则配置解析 |
+| `radarExtractor.js` | 垂直市场雷达的列表项提取、名称规范化和链接转换 |
 | `views/index.html` | 页面样式、交互和 API 调用 |
-| `fake-site/` | 不依赖真实站点的采集测试页面 |
+| `fake-site/` | 不依赖真实站点的采集与雷达手测页面，雷达用法见 `fake-site/RADAR_TEST_PAGES.md` |
+| `scripts/test-radar-extractor.js` | 雷达提取器的无网络断言脚本 |
 | `config.js` | 运行配置和部分环境变量覆盖 |
 
 ## 业务流程不变量
@@ -67,6 +69,14 @@ npm run test:crawler
 7. `posts` 保存帖子元数据和价值判断，不保存清洗正文与原始 HTML。运行中需要排查内容时看清洗测试结果和运行日志。
 8. 采集任务带人工确认阶段和 SSE 取消语义。改动任务流程时同时留意 `preflightTasks`、连接关闭取消和运行日志。
 
+### 垂直市场雷达不变量
+
+1. 雷达是独立的手动采集流：`radar_projects` 下配置来源、页面与 CSS 提取规则，写入 `radar_raw_items` 后由人工映射到 `radar_entities`；不进入机会分析、向量去重或 AI 日志链路。
+2. 当前 `POST /api/radar/projects/:projectId/run` 返回普通 JSON，不接入原有 preflight/SSE；规则预览接口不入库，正式运行才写 `radar_runs` 与 raw items。
+3. `raw_name` 不等于规范对象名。跨站统计只基于当前已映射到有效 entity 的 `radar_raw_items.entity_id`，未归一化条目不能进入统计。
+4. `unmap` 只清空 raw item 当前映射，保留 alias；删除 entity 必须同步清空关联 raw item 映射并删除该 entity 的 alias，防止残留阻止重新归一化。
+5. `radar_observations` 可作为历史辅助记录保留，正式跨站统计不能改回依赖 observation 残留。
+
 ## 数据与配置边界
 
 - `config.js` 可能包含本机 API 凭据。把它当作秘密处理，不要在回复、日志摘录或新增文档中暴露真实 Key。
@@ -75,6 +85,7 @@ npm run test:crawler
 - `runtime-logs-delete-periodically/` 是运行日志目录。排查问题可以查看，改动时不要依赖它作为稳定业务存储。
 - 数据库时间字段统一按 JavaScript 毫秒时间戳处理。改表结构优先沿用 `db.js` 现有建表、兼容列补齐和迁移方式。
 - 重置数据库属于破坏性动作。即使 UI 有二次确认，代理也不要为了验证随手调用重置接口。
+- 当前 `resetDatabase()` 不清空 `radar_*` 表；验证雷达时优先使用隔离 `DB_PATH` 或明确控制测试数据，不要假设设置页重置会删除雷达记录。
 
 ## 改动准则
 
@@ -83,6 +94,7 @@ npm run test:crawler
 - 如果改 URL 规则、清洗规则或采集顺序，优先用 `fake-site/` 或清洗测试接口验证，不要直接拿真实站点做唯一回归样本。
 - 如果改 AI 输出结构，先检查 `ai.js` 的归一化逻辑，再检查 `server.js` 入库路径和 `opportunityRules.js` 的程序评分与过滤。
 - 如果改向量去重逻辑，确认 `opportunity_vectors` 与 `post_opportunities` 的关系仍然成立，避免把同一机会拆散或丢失来源关联。
+- 如果改雷达提取、归一化或统计，检查 `radarExtractor.js`、`server.js`、`db.js` 和 UI 契约，并守住 alias/delete/unmap 与跨站统计语义。
 - 保持现有 Windows 本地工作流可用。批处理脚本、Chrome 调试端口和托盘管理器不是主业务核心，但常是用户实际入口。
 - 仓库目前没有完整自动化测试套件。不要把“命令能启动”包装成“全流程已验证”。
 
@@ -92,6 +104,7 @@ npm run test:crawler
 
 - 普通 JavaScript 改动：对改过的 JS 文件运行 `node --check <file>`。
 - 采集模块改动：优先启动 `npm run fake-site`，再用相关服务流程或 `npm run test:crawler` 做针对性验证。
+- 雷达改动：运行 `node scripts/test-radar-extractor.js`；启动 `npm run fake-site` 后使用 `fake-site/RADAR_TEST_PAGES.md` 中页面验证提取、未归一化和跨站统计路径。
 - API、UI 或数据库改动：启动 `npm start`，检查相关接口或页面路径是否仍可工作。
 - 涉及真实采集、AI 分析、模型首次下载或登录态的验证，需要明确说明外部依赖是否实际具备。
 

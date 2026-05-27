@@ -8,6 +8,7 @@ const { filterUrls, testUrlRules } = require('./urlFilter');
 const { rewriteUrls, testUrlReplaceRules } = require('./urlRewriter');
 const { parseRegexPattern } = require('./regexPattern');
 const { debugCleanHtml, preprocess } = require('./cleaner');
+const { extractRadarItems, normalizeRadarName } = require('./radarExtractor');
 const {
   analyzePost,
   getSafeAiEndpointConfigs,
@@ -144,6 +145,7 @@ function asyncHandler(fn) {
 const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'trend', 'unknown']);
 const OPPORTUNITY_ORIGIN_TYPES = new Set(['system', 'manual']);
 const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'ai_rejected', 'rejected']);
+const RADAR_OBJECT_TYPES = new Set(['game', 'product', 'book', 'keyword', 'item']);
 const URL_RULE_TYPES = new Set(['include', 'exclude']);
 const CLEAN_RULE_TYPES = new Set(['content_root', 'css_selector', 'keyword']);
 const MARKET_STAGES = new Set(['early', 'growing', 'crowded', 'unknown']);
@@ -241,6 +243,15 @@ function normalizeScoreField(value, fieldName, fallback = 5) {
 
 function normalizeOptionalText(value, maxLength = 5000) {
   return String(value || '').trim().slice(0, maxLength);
+}
+
+function normalizeRadarObjectType(value, fallback = 'item') {
+  const objectType = String(value || '').trim().toLowerCase();
+  if (!objectType) return fallback;
+  if (!RADAR_OBJECT_TYPES.has(objectType)) {
+    throw new Error('invalid object_type');
+  }
+  return objectType;
 }
 
 function parseTextList(value, maxItems = 20, maxLength = 200) {
@@ -991,6 +1002,941 @@ app.get('/', (req, res) => {
 
 app.get('/api/sources', (req, res) => {
   res.json(db.getSources());
+});
+
+app.get('/api/radar/projects', (req, res) => {
+  res.json(db.listRadarProjects());
+});
+
+app.post('/api/radar/projects', (req, res) => {
+  try {
+    const project = db.createRadarProject({
+      name: requireString(req.body.name, 'name', 200),
+      description: normalizeOptionalText(req.body.description, 5000),
+      object_type: normalizeRadarObjectType(req.body.object_type, 'item'),
+    });
+    res.json({ ok: true, project });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.get('/api/radar/projects/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(id);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+  res.json(project);
+});
+
+app.put('/api/radar/projects/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const hasAnyField = ['name', 'description', 'object_type', 'is_active']
+    .some((key) => Object.prototype.hasOwnProperty.call(req.body || {}, key));
+  if (!hasAnyField) {
+    return badRequest(res, 'no updatable fields provided');
+  }
+
+  const payload = {};
+  try {
+    if (Object.prototype.hasOwnProperty.call(req.body, 'name')) {
+      payload.name = requireString(req.body.name, 'name', 200);
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'description')) {
+      payload.description = normalizeOptionalText(req.body.description, 5000);
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'object_type')) {
+      payload.object_type = normalizeRadarObjectType(req.body.object_type, 'item');
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'is_active')) {
+      payload.is_active = req.body.is_active;
+    }
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  try {
+    const project = db.updateRadarProject(id, payload);
+    if (!project) {
+      return res.status(404).json({ error: 'radar_project_not_found' });
+    }
+    res.json({ ok: true, project });
+  } catch (err) {
+    if (err.message === 'invalid radar project id' || err.message === 'radar project name is required') {
+      return badRequest(res, err.message);
+    }
+    throw err;
+  }
+});
+
+app.delete('/api/radar/projects/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(id);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  const result = db.softDeleteRadarProject(id);
+  res.json({ ok: true, result });
+});
+
+app.get('/api/radar/projects/:projectId/sources', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  res.json(db.listRadarSources(projectId));
+});
+
+app.post('/api/radar/projects/:projectId/sources', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  try {
+    const source = db.createRadarSource({
+      project_id: projectId,
+      name: requireString(req.body.name, 'name', 200),
+      base_url: normalizeOptionalText(req.body.base_url ?? req.body.baseUrl, 2000),
+      source_type: normalizeOptionalText(req.body.source_type ?? req.body.sourceType, 100) || 'website',
+      is_active: req.body.is_active,
+    });
+    res.json({ ok: true, source });
+  } catch (err) {
+    if (err.message === 'radar project not found') {
+      return res.status(404).json({ error: 'radar_project_not_found' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.put('/api/radar/sources/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar source id');
+  }
+
+  const hasAnyField = ['name', 'base_url', 'baseUrl', 'source_type', 'sourceType', 'is_active']
+    .some((key) => Object.prototype.hasOwnProperty.call(req.body || {}, key));
+  if (!hasAnyField) {
+    return badRequest(res, 'no updatable fields provided');
+  }
+
+  const payload = {};
+  if (Object.prototype.hasOwnProperty.call(req.body, 'name')) {
+    payload.name = requireString(req.body.name, 'name', 200);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'base_url') || Object.prototype.hasOwnProperty.call(req.body, 'baseUrl')) {
+    payload.base_url = normalizeOptionalText(req.body.base_url ?? req.body.baseUrl, 2000);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'source_type') || Object.prototype.hasOwnProperty.call(req.body, 'sourceType')) {
+    payload.source_type = normalizeOptionalText(req.body.source_type ?? req.body.sourceType, 100) || 'website';
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'is_active')) {
+    payload.is_active = req.body.is_active;
+  }
+
+  try {
+    const source = db.updateRadarSource(id, payload);
+    if (!source) {
+      return res.status(404).json({ error: 'radar_source_not_found' });
+    }
+    res.json({ ok: true, source });
+  } catch (err) {
+    if (err.message === 'radar source not found') {
+      return res.status(404).json({ error: 'radar_source_not_found' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.delete('/api/radar/sources/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar source id');
+  }
+
+  try {
+    const result = db.softDeleteRadarSource(id);
+    if (!result.ok) {
+      return res.status(404).json({ error: 'radar_source_not_found' });
+    }
+    res.json({ ok: true, result });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.get('/api/radar/projects/:projectId/pages', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  res.json(db.listRadarPages(projectId));
+});
+
+app.post('/api/radar/projects/:projectId/pages', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  try {
+    const page = db.createRadarPage({
+      project_id: projectId,
+      source_id: req.body.source_id,
+      name: requireString(req.body.name, 'name', 200),
+      url: normalizeHttpUrl(req.body.url),
+      page_type: normalizeOptionalText(req.body.page_type, 50) || 'list',
+      is_active: req.body.is_active,
+    });
+    res.json({ ok: true, page });
+  } catch (err) {
+    if (err.message === 'radar source not found') {
+      return res.status(404).json({ error: 'radar_source_not_found' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.put('/api/radar/pages/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar page id');
+  }
+
+  const hasAnyField = ['source_id', 'sourceId', 'name', 'url', 'page_type', 'pageType', 'is_active']
+    .some((key) => Object.prototype.hasOwnProperty.call(req.body || {}, key));
+  if (!hasAnyField) {
+    return badRequest(res, 'no updatable fields provided');
+  }
+
+  const payload = {};
+  if (Object.prototype.hasOwnProperty.call(req.body, 'source_id') || Object.prototype.hasOwnProperty.call(req.body, 'sourceId')) {
+    payload.source_id = req.body.source_id ?? req.body.sourceId;
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'name')) {
+    payload.name = requireString(req.body.name, 'name', 200);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'url')) {
+    payload.url = normalizeHttpUrl(req.body.url);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'page_type') || Object.prototype.hasOwnProperty.call(req.body, 'pageType')) {
+    payload.page_type = normalizeOptionalText(req.body.page_type ?? req.body.pageType, 50) || 'list';
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'is_active')) {
+    payload.is_active = req.body.is_active;
+  }
+
+  try {
+    const page = db.updateRadarPage(id, payload);
+    if (!page) {
+      return res.status(404).json({ error: 'radar_page_not_found' });
+    }
+    res.json({ ok: true, page });
+  } catch (err) {
+    if (err.message === 'radar source not found') {
+      return res.status(404).json({ error: 'radar_source_not_found' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.delete('/api/radar/pages/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar page id');
+  }
+
+  try {
+    const result = db.softDeleteRadarPage(id);
+    if (!result.ok) {
+      return res.status(404).json({ error: 'radar_page_not_found' });
+    }
+    res.json({ ok: true, result });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.get('/api/radar/pages/:pageId/extract-rules', (req, res) => {
+  const pageId = Number(req.params.pageId);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    return badRequest(res, 'invalid radar page id');
+  }
+
+  try {
+    res.json(db.listRadarExtractRules(pageId));
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.post('/api/radar/pages/:pageId/extract-rules', (req, res) => {
+  const pageId = Number(req.params.pageId);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    return badRequest(res, 'invalid radar page id');
+  }
+
+  try {
+    const rule = db.createRadarExtractRule({
+      page_id: pageId,
+      project_id: req.body.project_id,
+      item_selector: requireString(req.body.item_selector, 'item_selector', 2000),
+      name_selector: normalizeOptionalText(req.body.name_selector, 2000),
+      link_selector: normalizeOptionalText(req.body.link_selector, 2000),
+      attr_name: normalizeOptionalText(req.body.attr_name, 200),
+      is_active: req.body.is_active,
+    });
+    res.json({ ok: true, rule });
+  } catch (err) {
+    if (err.message === 'radar page not found') {
+      return res.status(404).json({ error: 'radar_page_not_found' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+/*
+  设计说明（extract-test 暂不复用 preflight）：
+  1) 本接口是单页规则预览工具，目的是快速验证 selector，不是批量采集任务；
+     为了保持低交互成本，这里不进入人工确认暂停流程。
+  2) 本接口严格只做“打开页面 -> 提取预览 -> 返回结果”，不会写数据库、
+     不会创建 radar_runs / radar_raw_items，也不会调用 AI。
+  3) 正式采集任务的人工确认和取消语义，仍应由采集编排链路保障（runPreflight + SSE 取消）。
+  4) 不得把本接口扩展成正式入库采集逻辑；入库能力应在独立的正式任务接口实现。
+*/
+app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) => {
+  const pageId = Number(req.params.pageId);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    return badRequest(res, 'invalid radar page id');
+  }
+
+  let pageRecord;
+  try {
+    pageRecord = db.getRadarPageById(pageId);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+  if (!pageRecord) {
+    return res.status(404).json({ error: 'radar_page_not_found' });
+  }
+
+  const hasRuleInBody = req.body && typeof req.body.rule === 'object' && req.body.rule !== null;
+  let rule;
+  if (hasRuleInBody) {
+    rule = {
+      item_selector: requireString(req.body.rule.item_selector, 'rule.item_selector', 2000),
+      name_selector: normalizeOptionalText(req.body.rule.name_selector, 2000),
+      link_selector: normalizeOptionalText(req.body.rule.link_selector, 2000),
+      attr_name: normalizeOptionalText(req.body.rule.attr_name, 200),
+      is_active: 1,
+    };
+  } else {
+    const activeRule = db.getFirstActiveRadarExtractRuleByPageId(pageId);
+    if (!activeRule) {
+      return res.status(404).json({ error: 'radar_extract_rule_not_found' });
+    }
+    rule = activeRule;
+  }
+
+  let session = null;
+  try {
+    session = await launchBrowserSession();
+    const page = session.page;
+    if (!page) {
+      return res.status(500).json({ error: 'radar_extract_test_browser_page_unavailable' });
+    }
+
+    try {
+      await withTimeout(
+        page.goto(pageRecord.url, {
+          waitUntil: 'domcontentloaded',
+          timeout: 30000,
+        }),
+        45000,
+        '打开测试页面超时',
+      );
+      await page.waitForSelector('body', { timeout: 10000 });
+    } catch (err) {
+      return res.status(502).json({
+        error: 'radar_extract_test_open_page_failed',
+        message: err.message,
+      });
+    }
+
+    const rawHtml = await page.$eval('body', (el) => el.innerHTML).catch(() => '');
+    if (!String(rawHtml || '').trim()) {
+      return res.status(422).json({
+        error: 'radar_extract_test_empty_content',
+        message: '页面 body 内容为空，无法提取',
+      });
+    }
+
+    const items = extractRadarItems(rawHtml, pageRecord.url, rule);
+    const previewItems = items.slice(0, 50);
+    res.json({
+      page: pageRecord,
+      rule,
+      count: items.length,
+      items: previewItems,
+      note: items.length === 0 ? '没有匹配到条目，请检查 selector 规则。' : '',
+    });
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}));
+
+app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  // 当前是开发版手动采集入口：
+  // 1) 不做定时任务，不做无人值守循环；
+  // 2) 同步 JSON 请求，仅在本请求生命周期内运行，不会在响应后继续后台执行；
+  // 3) 暂未接入原有 preflight / SSE 可取消流程，后续正式版应升级为 SSE + preflight + 可取消任务状态。
+  // TODO(radar-run-v2): 升级为 SSE + preflight + 显式可取消任务状态。
+  let clientDisconnected = false;
+  req.on('aborted', () => {
+    clientDisconnected = true;
+  });
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientDisconnected = true;
+    }
+  });
+
+  const run = db.createRadarRun(projectId);
+  const errors = [];
+  let totalPages = 0;
+  let totalRawItems = 0;
+  let newRawItems = 0;
+  let successPages = 0;
+  let failedPages = 0;
+
+  const sources = db.listEnabledRadarSources(projectId);
+  const sourceIdSet = new Set(sources.map((item) => Number(item.id)));
+  let pages = db.listEnabledRadarPages(projectId);
+  pages = pages.filter((page) => sourceIdSet.has(Number(page.source_id)));
+
+  const detectionKeywords = [
+    'login', 'sign in', 'captcha', 'verify', 'verification', 'cloudflare', 'access denied',
+    '请登录', '登录', '验证码', '人机验证',
+  ];
+
+  let session = null;
+  try {
+    session = await launchBrowserSession();
+    const browserPage = session.page;
+    if (!browserPage) {
+      throw new Error('radar run browser page unavailable');
+    }
+
+    for (const page of pages) {
+      if (clientDisconnected) {
+        errors.push('客户端连接断开，已停止后续页面处理');
+        break;
+      }
+
+      totalPages += 1;
+      try {
+        const rule = db.getFirstActiveRadarExtractRuleByPageId(page.id);
+        if (!rule) {
+          failedPages += 1;
+          errors.push(`page#${page.id} 缺少启用的提取规则`);
+          continue;
+        }
+
+        await withTimeout(
+          browserPage.goto(page.url, {
+            waitUntil: 'domcontentloaded',
+            timeout: 30000,
+          }),
+          45000,
+          '打开页面超时',
+        );
+        await browserPage.waitForSelector('body', { timeout: 10000 });
+
+        const rawHtml = await browserPage.$eval('body', (el) => el.innerHTML).catch(() => '');
+        if (!String(rawHtml || '').trim()) {
+          failedPages += 1;
+          errors.push(`page#${page.id} body 为空`);
+          continue;
+        }
+
+        const bodyText = await browserPage.evaluate(() => (document.body?.innerText || '')).catch(() => '');
+        const normalizedBodyText = String(bodyText || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const extractedItems = extractRadarItems(rawHtml, page.url, rule);
+        if (!Array.isArray(extractedItems) || extractedItems.length === 0) {
+          const isSuspiciousLoginOrCaptcha = normalizedBodyText.length < 80
+            || detectionKeywords.some((keyword) => normalizedBodyText.includes(keyword));
+          failedPages += 1;
+          if (isSuspiciousLoginOrCaptcha) {
+            errors.push(`page#${page.id} 疑似登录页/验证页或内容过短`);
+          } else {
+            errors.push(`page#${page.id} 提取结果为空，可能 selector 无匹配`);
+          }
+          continue;
+        }
+
+        let pageCreated = 0;
+        let pageTotal = 0;
+        const seenAt = Date.now();
+        for (const item of extractedItems) {
+          const rawName = String(item.raw_name || '').trim();
+          const normalizedRawName = normalizeRadarName(rawName);
+          if (!rawName || !normalizedRawName) continue;
+          const upsert = db.upsertRadarRawItem({
+            project_id: projectId,
+            source_id: page.source_id,
+            page_id: page.id,
+            run_id: run.id,
+            raw_name: rawName,
+            raw_url: String(item.raw_url || '').trim(),
+            normalized_raw_name: normalizedRawName,
+            seen_at: seenAt,
+          });
+          pageTotal += 1;
+          if (upsert.created) {
+            pageCreated += 1;
+          }
+        }
+
+        if (pageTotal === 0) {
+          failedPages += 1;
+          errors.push(`page#${page.id} 提取项有效名称为空，未写入 raw item`);
+          continue;
+        }
+
+        successPages += 1;
+        totalRawItems += pageTotal;
+        newRawItems += pageCreated;
+      } catch (err) {
+        failedPages += 1;
+        errors.push(`page#${page.id} 处理失败：${err.message}`);
+      }
+    }
+  } catch (err) {
+    errors.push(`run 启动失败：${err.message}`);
+  } finally {
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+
+  const status = successPages === 0
+    ? 'failed'
+    : (failedPages > 0 || clientDisconnected ? 'partial_success' : 'success');
+  const errorMessage = errors.slice(0, 20).join(' | ').slice(0, 4000);
+  db.updateRadarRun(run.id, {
+    status,
+    finished_at: Date.now(),
+    total_pages: totalPages,
+    total_raw_items: totalRawItems,
+    new_raw_items: newRawItems,
+    error_message: errorMessage,
+  });
+
+  res.json({
+    run_id: run.id,
+    status,
+    total_pages: totalPages,
+    total_raw_items: totalRawItems,
+    new_raw_items: newRawItems,
+    errors,
+  });
+}));
+
+app.get('/api/radar/projects/:projectId/raw-items', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    const result = db.getRadarRawItems(projectId, {
+      status: req.query.status,
+      source_id: req.query.source_id,
+      q: req.query.q,
+      sort: req.query.sort,
+      page: req.query.page,
+      page_size: req.query.page_size,
+    });
+    res.json(result);
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.get('/api/radar/projects/:projectId/entities', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    res.json(db.listRadarEntities(projectId, req.query.q));
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.get('/api/radar/projects/:projectId/entities/distribution', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    const result = db.getRadarEntityDistribution(projectId, {
+      q: req.query.q,
+      min_sources: req.query.min_sources,
+      only_single_source: req.query.only_single_source,
+      page: req.query.page,
+      page_size: req.query.page_size,
+    });
+    res.json(result);
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.get('/api/radar/projects/:projectId/summary', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    res.json(db.getRadarProjectSummary(projectId));
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.post('/api/radar/projects/:projectId/entities', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  let uniqueName;
+  try {
+    uniqueName = requireString(req.body.unique_name, 'unique_name', 200);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+
+  try {
+    const entity = db.createRadarEntity({
+      project_id: projectId,
+      unique_name: uniqueName,
+      entity_type: normalizeOptionalText(req.body.entity_type, 100) || 'item',
+      note: normalizeOptionalText(req.body.note, 5000),
+    });
+    res.json({ ok: true, entity });
+  } catch (err) {
+    if (err.message === 'radar entity unique_name already exists') {
+      return res.status(409).json({ error: 'radar_entity_unique_name_exists' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.put('/api/radar/entities/:id', (req, res) => {
+  const entityId = Number(req.params.id);
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    return badRequest(res, 'invalid radar entity id');
+  }
+
+  const hasAnyField = ['unique_name', 'entity_type', 'note']
+    .some((key) => Object.prototype.hasOwnProperty.call(req.body || {}, key));
+  if (!hasAnyField) {
+    return badRequest(res, 'no updatable fields provided');
+  }
+
+  const payload = {};
+  if (Object.prototype.hasOwnProperty.call(req.body, 'unique_name')) {
+    try {
+      payload.unique_name = requireString(req.body.unique_name, 'unique_name', 200);
+    } catch (err) {
+      return badRequest(res, err.message);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'entity_type')) {
+    payload.entity_type = normalizeOptionalText(req.body.entity_type, 100) || 'item';
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'note')) {
+    payload.note = normalizeOptionalText(req.body.note, 5000);
+  }
+
+  try {
+    const entity = db.updateRadarEntity(entityId, payload);
+    if (!entity) {
+      return res.status(404).json({ error: 'radar_entity_not_found' });
+    }
+    res.json({ ok: true, entity });
+  } catch (err) {
+    if (err.message === 'radar entity unique_name already exists') {
+      return res.status(409).json({ error: 'radar_entity_unique_name_exists' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.delete('/api/radar/entities/:id', (req, res) => {
+  const entityId = Number(req.params.id);
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    return badRequest(res, 'invalid radar entity id');
+  }
+
+  try {
+    const result = db.softDeleteRadarEntity(entityId);
+    if (!result.ok) {
+      return res.status(404).json({ error: 'radar_entity_not_found' });
+    }
+    res.json({ ok: true, result });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.post('/api/radar/raw-items/:rawItemId/map', (req, res) => {
+  const rawItemId = Number(req.params.rawItemId);
+  if (!Number.isInteger(rawItemId) || rawItemId <= 0) {
+    return badRequest(res, 'invalid radar raw item id');
+  }
+
+  let rawItem;
+  try {
+    rawItem = db.getRadarRawItemById(rawItemId);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+  if (!rawItem) {
+    return res.status(404).json({ error: 'radar_raw_item_not_found' });
+  }
+
+  const hasEntityId = Object.prototype.hasOwnProperty.call(req.body || {}, 'entity_id');
+  const hasUniqueName = Object.prototype.hasOwnProperty.call(req.body || {}, 'unique_name');
+  if (!hasEntityId && !hasUniqueName) {
+    return badRequest(res, 'entity_id or unique_name is required');
+  }
+  if (hasEntityId && hasUniqueName) {
+    return badRequest(res, 'entity_id and unique_name are mutually exclusive');
+  }
+
+  let entity = null;
+  try {
+    if (hasEntityId) {
+      const entityId = Number(req.body.entity_id);
+      if (!Number.isInteger(entityId) || entityId <= 0) {
+        return badRequest(res, 'invalid radar entity id');
+      }
+      entity = db.getRadarEntityById(entityId);
+      if (!entity) {
+        return res.status(404).json({ error: 'radar_entity_not_found' });
+      }
+      if (Number(entity.project_id) !== Number(rawItem.project_id)) {
+        return res.status(400).json({ error: 'radar_entity_project_mismatch' });
+      }
+    } else {
+      const uniqueName = requireString(req.body.unique_name, 'unique_name', 200);
+      entity = db.createRadarEntity({
+        project_id: rawItem.project_id,
+        unique_name: uniqueName,
+        entity_type: normalizeOptionalText(req.body.entity_type, 100) || 'item',
+        note: normalizeOptionalText(req.body.note, 5000),
+      });
+    }
+
+    const normalizedRawName = String(rawItem.normalized_raw_name || '').trim() || normalizeRadarName(rawItem.raw_name || '');
+    if (!normalizedRawName) {
+      return badRequest(res, 'radar raw item normalized_raw_name is required');
+    }
+
+    const alias = db.upsertRadarEntityAlias({
+      project_id: rawItem.project_id,
+      entity_id: entity.id,
+      raw_name: rawItem.raw_name,
+      normalized_raw_name: normalizedRawName,
+    });
+
+    db.setRadarRawItemEntity(rawItem.id, entity.id);
+    const observation = db.upsertRadarObservation({
+      project_id: rawItem.project_id,
+      entity_id: entity.id,
+      source_id: rawItem.source_id,
+      page_id: rawItem.page_id,
+      raw_item_id: rawItem.id,
+      first_seen_at: rawItem.first_seen_at,
+      last_seen_at: rawItem.last_seen_at,
+      seen_count: rawItem.seen_count,
+    });
+
+    const mappedRawItem = db.getRadarRawItemById(rawItem.id);
+    res.json({
+      ok: true,
+      raw_item: mappedRawItem,
+      entity,
+      alias,
+      observation,
+    });
+  } catch (err) {
+    if (err.message === 'radar entity unique_name already exists') {
+      return res.status(409).json({ error: 'radar_entity_unique_name_exists' });
+    }
+    if (err.message === 'radar alias conflict') {
+      return res.status(409).json({ error: 'radar_alias_conflict' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.post('/api/radar/raw-items/:rawItemId/unmap', (req, res) => {
+  const rawItemId = Number(req.params.rawItemId);
+  if (!Number.isInteger(rawItemId) || rawItemId <= 0) {
+    return badRequest(res, 'invalid radar raw item id');
+  }
+
+  let rawItem;
+  try {
+    rawItem = db.getRadarRawItemById(rawItemId);
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+  if (!rawItem) {
+    return res.status(404).json({ error: 'radar_raw_item_not_found' });
+  }
+
+  try {
+    db.setRadarRawItemEntity(rawItem.id, null);
+    // 注意：按约定 unmap 不删除 alias，保留人工确认过的映射关系。
+    const unmappedRawItem = db.getRadarRawItemById(rawItem.id);
+    res.json({ ok: true, raw_item: unmappedRawItem });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.put('/api/radar/extract-rules/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar extract rule id');
+  }
+
+  const hasAnyField = ['item_selector', 'name_selector', 'link_selector', 'attr_name', 'is_active']
+    .some((key) => Object.prototype.hasOwnProperty.call(req.body || {}, key));
+  if (!hasAnyField) {
+    return badRequest(res, 'no updatable fields provided');
+  }
+
+  const payload = {};
+  if (Object.prototype.hasOwnProperty.call(req.body, 'item_selector')) {
+    payload.item_selector = requireString(req.body.item_selector, 'item_selector', 2000);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'name_selector')) {
+    payload.name_selector = normalizeOptionalText(req.body.name_selector, 2000);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'link_selector')) {
+    payload.link_selector = normalizeOptionalText(req.body.link_selector, 2000);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'attr_name')) {
+    payload.attr_name = normalizeOptionalText(req.body.attr_name, 200);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'is_active')) {
+    payload.is_active = req.body.is_active;
+  }
+
+  try {
+    const rule = db.updateRadarExtractRule(id, payload);
+    if (!rule) {
+      return res.status(404).json({ error: 'radar_extract_rule_not_found' });
+    }
+    res.json({ ok: true, rule });
+  } catch (err) {
+    if (err.message === 'radar page not found') {
+      return res.status(404).json({ error: 'radar_page_not_found' });
+    }
+    badRequest(res, err.message);
+  }
+});
+
+app.delete('/api/radar/extract-rules/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return badRequest(res, 'invalid radar extract rule id');
+  }
+
+  try {
+    const result = db.deleteRadarExtractRule(id);
+    if (result.changes === 0) {
+      return res.status(404).json({ error: 'radar_extract_rule_not_found' });
+    }
+    res.json({ ok: true, deleted: result.changes });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
 });
 
 app.post('/api/preflight/:id/continue', (req, res) => {

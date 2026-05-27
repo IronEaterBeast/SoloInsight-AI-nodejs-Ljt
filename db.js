@@ -90,6 +90,15 @@ function migrateTimestampColumns() {
     opportunity_vectors: ['created_at'],
     hard_reject_rules: ['created_at'],
     ai_request_logs: ['created_at'],
+    radar_projects: ['created_at', 'updated_at', 'deleted_at'],
+    radar_sources: ['created_at', 'updated_at', 'deleted_at'],
+    radar_pages: ['created_at', 'updated_at', 'deleted_at'],
+    radar_extract_rules: ['created_at', 'updated_at'],
+    radar_runs: ['started_at', 'finished_at'],
+    radar_raw_items: ['first_seen_at', 'last_seen_at'],
+    radar_entities: ['created_at', 'updated_at', 'deleted_at'],
+    radar_entity_aliases: ['created_at'],
+    radar_observations: ['first_seen_at', 'last_seen_at'],
   };
 
   for (const [table, columns] of Object.entries(columnsByTable)) {
@@ -114,6 +123,15 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
     opportunity_vectors: ['created_at'],
     hard_reject_rules: ['created_at'],
     ai_request_logs: ['created_at'],
+    radar_projects: ['created_at', 'updated_at', 'deleted_at'],
+    radar_sources: ['created_at', 'updated_at', 'deleted_at'],
+    radar_pages: ['created_at', 'updated_at', 'deleted_at'],
+    radar_extract_rules: ['created_at', 'updated_at'],
+    radar_runs: ['started_at', 'finished_at'],
+    radar_raw_items: ['first_seen_at', 'last_seen_at'],
+    radar_entities: ['created_at', 'updated_at', 'deleted_at'],
+    radar_entity_aliases: ['created_at'],
+    radar_observations: ['first_seen_at', 'last_seen_at'],
   };
 
   const updateColumn = db.transaction((table, column) => {
@@ -347,6 +365,169 @@ const timestampTableDefinitions = {
         duration_ms INTEGER,
         opportunity_count INTEGER,
         created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+      )
+    `,
+  },
+  radar_projects: {
+    timestampColumns: ['created_at', 'updated_at', 'deleted_at'],
+    createSql: `
+      CREATE TABLE radar_projects (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        object_type TEXT DEFAULT 'item',
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+      )
+    `,
+  },
+  radar_sources: {
+    timestampColumns: ['created_at', 'updated_at', 'deleted_at'],
+    createSql: `
+      CREATE TABLE radar_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        base_url TEXT DEFAULT '',
+        source_type TEXT DEFAULT 'website',
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id)
+      )
+    `,
+  },
+  radar_pages: {
+    timestampColumns: ['created_at', 'updated_at', 'deleted_at'],
+    createSql: `
+      CREATE TABLE radar_pages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        source_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        page_type TEXT DEFAULT 'list',
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+        FOREIGN KEY (source_id) REFERENCES radar_sources(id)
+      )
+    `,
+  },
+  radar_extract_rules: {
+    timestampColumns: ['created_at', 'updated_at'],
+    createSql: `
+      CREATE TABLE radar_extract_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        page_id INTEGER NOT NULL,
+        item_selector TEXT NOT NULL,
+        name_selector TEXT DEFAULT '',
+        link_selector TEXT DEFAULT '',
+        attr_name TEXT DEFAULT '',
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+        FOREIGN KEY (page_id) REFERENCES radar_pages(id)
+      )
+    `,
+  },
+  radar_runs: {
+    timestampColumns: ['started_at', 'finished_at'],
+    createSql: `
+      CREATE TABLE radar_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        status TEXT DEFAULT 'running',
+        total_pages INTEGER DEFAULT 0,
+        total_raw_items INTEGER DEFAULT 0,
+        new_raw_items INTEGER DEFAULT 0,
+        error_message TEXT DEFAULT '',
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id)
+      )
+    `,
+  },
+  radar_raw_items: {
+    timestampColumns: ['first_seen_at', 'last_seen_at'],
+    createSql: `
+      CREATE TABLE radar_raw_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        source_id INTEGER NOT NULL,
+        page_id INTEGER NOT NULL,
+        run_id INTEGER,
+        raw_name TEXT NOT NULL,
+        raw_url TEXT DEFAULT '',
+        normalized_raw_name TEXT DEFAULT '',
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        seen_count INTEGER DEFAULT 1,
+        entity_id INTEGER,
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+        FOREIGN KEY (source_id) REFERENCES radar_sources(id),
+        FOREIGN KEY (page_id) REFERENCES radar_pages(id),
+        FOREIGN KEY (run_id) REFERENCES radar_runs(id),
+        FOREIGN KEY (entity_id) REFERENCES radar_entities(id)
+      )
+    `,
+  },
+  radar_entities: {
+    timestampColumns: ['created_at', 'updated_at', 'deleted_at'],
+    createSql: `
+      CREATE TABLE radar_entities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        unique_name TEXT NOT NULL,
+        entity_type TEXT DEFAULT 'item',
+        note TEXT DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id)
+      )
+    `,
+  },
+  radar_entity_aliases: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE radar_entity_aliases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        entity_id INTEGER NOT NULL,
+        raw_name TEXT NOT NULL,
+        normalized_raw_name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+        FOREIGN KEY (entity_id) REFERENCES radar_entities(id)
+      )
+    `,
+  },
+  radar_observations: {
+    timestampColumns: ['first_seen_at', 'last_seen_at'],
+    createSql: `
+      CREATE TABLE radar_observations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        entity_id INTEGER NOT NULL,
+        source_id INTEGER NOT NULL,
+        page_id INTEGER NOT NULL,
+        raw_item_id INTEGER,
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        seen_count INTEGER DEFAULT 1,
+        FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+        FOREIGN KEY (entity_id) REFERENCES radar_entities(id),
+        FOREIGN KEY (source_id) REFERENCES radar_sources(id),
+        FOREIGN KEY (page_id) REFERENCES radar_pages(id),
+        FOREIGN KEY (raw_item_id) REFERENCES radar_raw_items(id)
       )
     `,
   },
@@ -600,6 +781,133 @@ function initDb() {
       duration_ms INTEGER,
       opportunity_count INTEGER,
       created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_projects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      object_type TEXT DEFAULT 'item',
+      is_active INTEGER DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      base_url TEXT DEFAULT '',
+      source_type TEXT DEFAULT 'website',
+      is_active INTEGER DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER,
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_pages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      source_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      page_type TEXT DEFAULT 'list',
+      is_active INTEGER DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER,
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+      FOREIGN KEY (source_id) REFERENCES radar_sources(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_extract_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      page_id INTEGER NOT NULL,
+      item_selector TEXT NOT NULL,
+      name_selector TEXT DEFAULT '',
+      link_selector TEXT DEFAULT '',
+      attr_name TEXT DEFAULT '',
+      is_active INTEGER DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+      FOREIGN KEY (page_id) REFERENCES radar_pages(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      started_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      status TEXT DEFAULT 'running',
+      total_pages INTEGER DEFAULT 0,
+      total_raw_items INTEGER DEFAULT 0,
+      new_raw_items INTEGER DEFAULT 0,
+      error_message TEXT DEFAULT '',
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_entities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      unique_name TEXT NOT NULL,
+      entity_type TEXT DEFAULT 'item',
+      note TEXT DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER,
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_raw_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      source_id INTEGER NOT NULL,
+      page_id INTEGER NOT NULL,
+      run_id INTEGER,
+      raw_name TEXT NOT NULL,
+      raw_url TEXT DEFAULT '',
+      normalized_raw_name TEXT DEFAULT '',
+      first_seen_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      seen_count INTEGER DEFAULT 1,
+      entity_id INTEGER,
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+      FOREIGN KEY (source_id) REFERENCES radar_sources(id),
+      FOREIGN KEY (page_id) REFERENCES radar_pages(id),
+      FOREIGN KEY (run_id) REFERENCES radar_runs(id),
+      FOREIGN KEY (entity_id) REFERENCES radar_entities(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_entity_aliases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      entity_id INTEGER NOT NULL,
+      raw_name TEXT NOT NULL,
+      normalized_raw_name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+      FOREIGN KEY (entity_id) REFERENCES radar_entities(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS radar_observations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      entity_id INTEGER NOT NULL,
+      source_id INTEGER NOT NULL,
+      page_id INTEGER NOT NULL,
+      raw_item_id INTEGER,
+      first_seen_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      seen_count INTEGER DEFAULT 1,
+      FOREIGN KEY (project_id) REFERENCES radar_projects(id),
+      FOREIGN KEY (entity_id) REFERENCES radar_entities(id),
+      FOREIGN KEY (source_id) REFERENCES radar_sources(id),
+      FOREIGN KEY (page_id) REFERENCES radar_pages(id),
+      FOREIGN KEY (raw_item_id) REFERENCES radar_raw_items(id)
     );
   `);
 
@@ -1006,6 +1314,175 @@ function initDb() {
     END
     WHERE request_type IS NULL OR TRIM(request_type) = ''
   `);
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_radar_sources_project ON radar_sources(project_id);
+    CREATE INDEX IF NOT EXISTS idx_radar_pages_project ON radar_pages(project_id);
+    CREATE INDEX IF NOT EXISTS idx_radar_pages_source ON radar_pages(source_id);
+    CREATE INDEX IF NOT EXISTS idx_radar_extract_rules_page ON radar_extract_rules(page_id);
+    CREATE INDEX IF NOT EXISTS idx_radar_runs_project ON radar_runs(project_id);
+    CREATE INDEX IF NOT EXISTS idx_radar_raw_items_lookup ON radar_raw_items(project_id, source_id, page_id, normalized_raw_name);
+    CREATE INDEX IF NOT EXISTS idx_radar_entities_project ON radar_entities(project_id);
+    CREATE INDEX IF NOT EXISTS idx_radar_observations_lookup ON radar_observations(project_id, entity_id, source_id, page_id);
+    DROP INDEX IF EXISTS uniq_radar_entities_project_unique_name;
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_radar_entities_project_unique_name_active
+      ON radar_entities(project_id, unique_name)
+      WHERE deleted_at IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_radar_entity_aliases_project_normalized_name ON radar_entity_aliases(project_id, normalized_raw_name);
+  `);
+
+  const radarProjectColumns = db.prepare('PRAGMA table_info(radar_projects)').all().map((column) => column.name);
+  const radarProjectMigrations = [
+    ['name', 'TEXT'],
+    ['description', "TEXT DEFAULT ''"],
+    ['object_type', "TEXT DEFAULT 'item'"],
+    ['is_active', 'INTEGER DEFAULT 1'],
+    ['created_at', 'INTEGER'],
+    ['updated_at', 'INTEGER'],
+    ['deleted_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of radarProjectMigrations) {
+    if (!radarProjectColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_projects ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarSourceColumns = db.prepare('PRAGMA table_info(radar_sources)').all().map((column) => column.name);
+  const radarSourceMigrations = [
+    ['project_id', 'INTEGER'],
+    ['name', 'TEXT'],
+    ['base_url', "TEXT DEFAULT ''"],
+    ['source_type', "TEXT DEFAULT 'website'"],
+    ['is_active', 'INTEGER DEFAULT 1'],
+    ['created_at', 'INTEGER'],
+    ['updated_at', 'INTEGER'],
+    ['deleted_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of radarSourceMigrations) {
+    if (!radarSourceColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_sources ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarPageColumns = db.prepare('PRAGMA table_info(radar_pages)').all().map((column) => column.name);
+  const radarPageMigrations = [
+    ['project_id', 'INTEGER'],
+    ['source_id', 'INTEGER'],
+    ['name', 'TEXT'],
+    ['url', 'TEXT'],
+    ['page_type', "TEXT DEFAULT 'list'"],
+    ['is_active', 'INTEGER DEFAULT 1'],
+    ['created_at', 'INTEGER'],
+    ['updated_at', 'INTEGER'],
+    ['deleted_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of radarPageMigrations) {
+    if (!radarPageColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_pages ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarExtractRuleColumns = db.prepare('PRAGMA table_info(radar_extract_rules)').all().map((column) => column.name);
+  const radarExtractRuleMigrations = [
+    ['project_id', 'INTEGER'],
+    ['page_id', 'INTEGER'],
+    ['item_selector', 'TEXT'],
+    ['name_selector', "TEXT DEFAULT ''"],
+    ['link_selector', "TEXT DEFAULT ''"],
+    ['attr_name', "TEXT DEFAULT ''"],
+    ['is_active', 'INTEGER DEFAULT 1'],
+    ['created_at', 'INTEGER'],
+    ['updated_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of radarExtractRuleMigrations) {
+    if (!radarExtractRuleColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_extract_rules ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarRunColumns = db.prepare('PRAGMA table_info(radar_runs)').all().map((column) => column.name);
+  const radarRunMigrations = [
+    ['project_id', 'INTEGER'],
+    ['started_at', 'INTEGER'],
+    ['finished_at', 'INTEGER'],
+    ['status', "TEXT DEFAULT 'running'"],
+    ['total_pages', 'INTEGER DEFAULT 0'],
+    ['total_raw_items', 'INTEGER DEFAULT 0'],
+    ['new_raw_items', 'INTEGER DEFAULT 0'],
+    ['error_message', "TEXT DEFAULT ''"],
+  ];
+  for (const [column, definition] of radarRunMigrations) {
+    if (!radarRunColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_runs ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarRawItemColumns = db.prepare('PRAGMA table_info(radar_raw_items)').all().map((column) => column.name);
+  const radarRawItemMigrations = [
+    ['project_id', 'INTEGER'],
+    ['source_id', 'INTEGER'],
+    ['page_id', 'INTEGER'],
+    ['run_id', 'INTEGER'],
+    ['raw_name', 'TEXT'],
+    ['raw_url', "TEXT DEFAULT ''"],
+    ['normalized_raw_name', "TEXT DEFAULT ''"],
+    ['first_seen_at', 'INTEGER'],
+    ['last_seen_at', 'INTEGER'],
+    ['seen_count', 'INTEGER DEFAULT 1'],
+    ['entity_id', 'INTEGER'],
+  ];
+  for (const [column, definition] of radarRawItemMigrations) {
+    if (!radarRawItemColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_raw_items ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarEntityColumns = db.prepare('PRAGMA table_info(radar_entities)').all().map((column) => column.name);
+  const radarEntityMigrations = [
+    ['project_id', 'INTEGER'],
+    ['unique_name', 'TEXT'],
+    ['entity_type', "TEXT DEFAULT 'item'"],
+    ['note', "TEXT DEFAULT ''"],
+    ['created_at', 'INTEGER'],
+    ['updated_at', 'INTEGER'],
+    ['deleted_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of radarEntityMigrations) {
+    if (!radarEntityColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_entities ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarAliasColumns = db.prepare('PRAGMA table_info(radar_entity_aliases)').all().map((column) => column.name);
+  const radarAliasMigrations = [
+    ['project_id', 'INTEGER'],
+    ['entity_id', 'INTEGER'],
+    ['raw_name', 'TEXT'],
+    ['normalized_raw_name', 'TEXT'],
+    ['created_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of radarAliasMigrations) {
+    if (!radarAliasColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_entity_aliases ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const radarObservationColumns = db.prepare('PRAGMA table_info(radar_observations)').all().map((column) => column.name);
+  const radarObservationMigrations = [
+    ['project_id', 'INTEGER'],
+    ['entity_id', 'INTEGER'],
+    ['source_id', 'INTEGER'],
+    ['page_id', 'INTEGER'],
+    ['raw_item_id', 'INTEGER'],
+    ['first_seen_at', 'INTEGER'],
+    ['last_seen_at', 'INTEGER'],
+    ['seen_count', 'INTEGER DEFAULT 1'],
+  ];
+  for (const [column, definition] of radarObservationMigrations) {
+    if (!radarObservationColumns.includes(column)) {
+      db.exec(`ALTER TABLE radar_observations ADD COLUMN ${column} ${definition}`);
+    }
+  }
 
   migrateTimestampColumns();
   fixPreviouslyLocalParsedUtcTimestamps();
@@ -2022,6 +2499,1273 @@ function deleteCleanRule(id) {
   return db.prepare('DELETE FROM content_clean_rules WHERE id = ?').run(id);
 }
 
+function createRadarProject(data = {}) {
+  const name = String(data.name || '').trim();
+  if (!name) {
+    throw new Error('radar project name is required');
+  }
+
+  const now = nowTimestamp();
+  const info = db.prepare(`
+    INSERT INTO radar_projects
+      (name, description, object_type, is_active, created_at, updated_at, deleted_at)
+    VALUES
+      (?, ?, ?, ?, ?, ?, NULL)
+  `).run(
+    name,
+    String(data.description || ''),
+    String(data.object_type || data.objectType || 'item') || 'item',
+    data.is_active === undefined ? 1 : (data.is_active ? 1 : 0),
+    now,
+    now,
+  );
+
+  return getRadarProject(info.lastInsertRowid);
+}
+
+function listRadarProjects() {
+  return db.prepare(`
+    SELECT *
+    FROM radar_projects
+    WHERE deleted_at IS NULL
+    ORDER BY created_at DESC, id DESC
+  `).all();
+}
+
+function getRadarProject(id) {
+  return db
+    .prepare('SELECT * FROM radar_projects WHERE id = ? AND deleted_at IS NULL')
+    .get(Number(id));
+}
+
+function updateRadarProject(id, data = {}) {
+  const projectId = Number(id);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const existing = getRadarProject(projectId);
+  if (!existing) return null;
+
+  const nextName = data.name === undefined ? existing.name : String(data.name || '').trim();
+  if (!nextName) {
+    throw new Error('radar project name is required');
+  }
+
+  db.prepare(`
+    UPDATE radar_projects
+    SET
+      name = ?,
+      description = ?,
+      object_type = ?,
+      is_active = ?,
+      updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL
+  `).run(
+    nextName,
+    data.description === undefined ? String(existing.description || '') : String(data.description || ''),
+    data.object_type === undefined && data.objectType === undefined
+      ? String(existing.object_type || 'item')
+      : (String(data.object_type || data.objectType || 'item') || 'item'),
+    data.is_active === undefined ? Number(existing.is_active || 0) : (data.is_active ? 1 : 0),
+    nowTimestamp(),
+    projectId,
+  );
+
+  return getRadarProject(projectId);
+}
+
+function softDeleteRadarProject(id) {
+  const projectId = Number(id);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const deletedAt = nowTimestamp();
+  const result = db.prepare(`
+    UPDATE radar_projects
+    SET deleted_at = ?, updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL
+  `).run(deletedAt, deletedAt, projectId);
+
+  return {
+    ok: result.changes > 0,
+    deletedAt: result.changes > 0 ? deletedAt : null,
+  };
+}
+
+function createRadarSource(data = {}) {
+  const projectId = Number(data.project_id ?? data.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('radar source project_id is required');
+  }
+
+  const project = getRadarProject(projectId);
+  if (!project) {
+    throw new Error('radar project not found');
+  }
+
+  const name = String(data.name || '').trim();
+  if (!name) {
+    throw new Error('radar source name is required');
+  }
+
+  const now = nowTimestamp();
+  const info = db.prepare(`
+    INSERT INTO radar_sources
+      (project_id, name, base_url, source_type, is_active, created_at, updated_at, deleted_at)
+    VALUES
+      (?, ?, ?, ?, ?, ?, ?, NULL)
+  `).run(
+    projectId,
+    name,
+    String(data.base_url || data.baseUrl || ''),
+    String(data.source_type || data.sourceType || 'website') || 'website',
+    data.is_active === undefined ? 1 : (data.is_active ? 1 : 0),
+    now,
+    now,
+  );
+
+  return db.prepare('SELECT * FROM radar_sources WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function listRadarSources(projectId) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  return db.prepare(`
+    SELECT *
+    FROM radar_sources
+    WHERE project_id = ? AND deleted_at IS NULL
+    ORDER BY created_at DESC, id DESC
+  `).all(pid);
+}
+
+function listEnabledRadarSources(projectId) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  return db.prepare(`
+    SELECT *
+    FROM radar_sources
+    WHERE project_id = ?
+      AND deleted_at IS NULL
+      AND is_active = 1
+    ORDER BY created_at ASC, id ASC
+  `).all(pid);
+}
+
+function updateRadarSource(id, data = {}) {
+  const sourceId = Number(id);
+  if (!Number.isInteger(sourceId) || sourceId <= 0) {
+    throw new Error('invalid radar source id');
+  }
+
+  const existing = db
+    .prepare('SELECT * FROM radar_sources WHERE id = ? AND deleted_at IS NULL')
+    .get(sourceId);
+  if (!existing) return null;
+
+  const nextName = data.name === undefined ? existing.name : String(data.name || '').trim();
+  if (!nextName) {
+    throw new Error('radar source name is required');
+  }
+
+  db.prepare(`
+    UPDATE radar_sources
+    SET
+      name = ?,
+      base_url = ?,
+      source_type = ?,
+      is_active = ?,
+      updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL
+  `).run(
+    nextName,
+    data.base_url === undefined && data.baseUrl === undefined
+      ? String(existing.base_url || '')
+      : String(data.base_url || data.baseUrl || ''),
+    data.source_type === undefined && data.sourceType === undefined
+      ? String(existing.source_type || 'website')
+      : (String(data.source_type || data.sourceType || 'website') || 'website'),
+    data.is_active === undefined ? Number(existing.is_active || 0) : (data.is_active ? 1 : 0),
+    nowTimestamp(),
+    sourceId,
+  );
+
+  return db.prepare('SELECT * FROM radar_sources WHERE id = ?').get(sourceId);
+}
+
+function softDeleteRadarSource(id) {
+  const sourceId = Number(id);
+  if (!Number.isInteger(sourceId) || sourceId <= 0) {
+    throw new Error('invalid radar source id');
+  }
+
+  const deletedAt = nowTimestamp();
+  const result = db.prepare(`
+    UPDATE radar_sources
+    SET deleted_at = ?, updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL
+  `).run(deletedAt, deletedAt, sourceId);
+
+  return {
+    ok: result.changes > 0,
+    deletedAt: result.changes > 0 ? deletedAt : null,
+  };
+}
+
+function createRadarPage(data = {}) {
+  const projectId = Number(data.project_id ?? data.projectId);
+  const sourceId = Number(data.source_id ?? data.sourceId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('radar page project_id is required');
+  }
+  if (!Number.isInteger(sourceId) || sourceId <= 0) {
+    throw new Error('radar page source_id is required');
+  }
+
+  const source = db
+    .prepare('SELECT * FROM radar_sources WHERE id = ? AND project_id = ? AND deleted_at IS NULL')
+    .get(sourceId, projectId);
+  if (!source) {
+    throw new Error('radar source not found');
+  }
+
+  const name = String(data.name || '').trim();
+  const url = String(data.url || '').trim();
+  if (!name) throw new Error('radar page name is required');
+  if (!url) throw new Error('radar page url is required');
+
+  const now = nowTimestamp();
+  const info = db.prepare(`
+    INSERT INTO radar_pages
+      (project_id, source_id, name, url, page_type, is_active, created_at, updated_at, deleted_at)
+    VALUES
+      (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+  `).run(
+    projectId,
+    sourceId,
+    name,
+    url,
+    String(data.page_type || data.pageType || 'list') || 'list',
+    data.is_active === undefined ? 1 : (data.is_active ? 1 : 0),
+    now,
+    now,
+  );
+
+  return db.prepare('SELECT * FROM radar_pages WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function listRadarPages(projectId) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  return db.prepare(`
+    SELECT
+      p.*,
+      s.name AS source_name
+    FROM radar_pages p
+    LEFT JOIN radar_sources s ON s.id = p.source_id
+    WHERE p.project_id = ?
+      AND p.deleted_at IS NULL
+    ORDER BY p.created_at DESC, p.id DESC
+  `).all(pid);
+}
+
+function listEnabledRadarPages(projectId) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  return db.prepare(`
+    SELECT
+      p.*,
+      s.name AS source_name
+    FROM radar_pages p
+    JOIN radar_sources s ON s.id = p.source_id
+    WHERE p.project_id = ?
+      AND p.deleted_at IS NULL
+      AND p.is_active = 1
+      AND s.deleted_at IS NULL
+      AND s.is_active = 1
+    ORDER BY p.created_at ASC, p.id ASC
+  `).all(pid);
+}
+
+function getRadarPageById(id) {
+  const pageId = Number(id);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    throw new Error('invalid radar page id');
+  }
+
+  return db
+    .prepare('SELECT * FROM radar_pages WHERE id = ? AND deleted_at IS NULL')
+    .get(pageId);
+}
+
+function updateRadarPage(id, data = {}) {
+  const pageId = Number(id);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    throw new Error('invalid radar page id');
+  }
+
+  const existing = db
+    .prepare('SELECT * FROM radar_pages WHERE id = ? AND deleted_at IS NULL')
+    .get(pageId);
+  if (!existing) return null;
+
+  const nextSourceId = data.source_id === undefined && data.sourceId === undefined
+    ? Number(existing.source_id)
+    : Number(data.source_id ?? data.sourceId);
+  if (!Number.isInteger(nextSourceId) || nextSourceId <= 0) {
+    throw new Error('radar page source_id is required');
+  }
+
+  const source = db
+    .prepare('SELECT * FROM radar_sources WHERE id = ? AND project_id = ? AND deleted_at IS NULL')
+    .get(nextSourceId, existing.project_id);
+  if (!source) {
+    throw new Error('radar source not found');
+  }
+
+  const nextName = data.name === undefined ? existing.name : String(data.name || '').trim();
+  const nextUrl = data.url === undefined ? existing.url : String(data.url || '').trim();
+  if (!nextName) throw new Error('radar page name is required');
+  if (!nextUrl) throw new Error('radar page url is required');
+
+  db.prepare(`
+    UPDATE radar_pages
+    SET
+      source_id = ?,
+      name = ?,
+      url = ?,
+      page_type = ?,
+      is_active = ?,
+      updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL
+  `).run(
+    nextSourceId,
+    nextName,
+    nextUrl,
+    data.page_type === undefined && data.pageType === undefined
+      ? String(existing.page_type || 'list')
+      : (String(data.page_type || data.pageType || 'list') || 'list'),
+    data.is_active === undefined ? Number(existing.is_active || 0) : (data.is_active ? 1 : 0),
+    nowTimestamp(),
+    pageId,
+  );
+
+  return db.prepare('SELECT * FROM radar_pages WHERE id = ?').get(pageId);
+}
+
+function softDeleteRadarPage(id) {
+  const pageId = Number(id);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    throw new Error('invalid radar page id');
+  }
+
+  const deletedAt = nowTimestamp();
+  const result = db.prepare(`
+    UPDATE radar_pages
+    SET deleted_at = ?, updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL
+  `).run(deletedAt, deletedAt, pageId);
+
+  return {
+    ok: result.changes > 0,
+    deletedAt: result.changes > 0 ? deletedAt : null,
+  };
+}
+
+function createRadarExtractRule(data = {}) {
+  const pageId = Number(data.page_id ?? data.pageId);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    throw new Error('radar extract rule page_id is required');
+  }
+
+  const providedProjectId = Number(data.project_id ?? data.projectId);
+  const page = Number.isInteger(providedProjectId) && providedProjectId > 0
+    ? db
+      .prepare('SELECT * FROM radar_pages WHERE id = ? AND project_id = ? AND deleted_at IS NULL')
+      .get(pageId, providedProjectId)
+    : db
+      .prepare('SELECT * FROM radar_pages WHERE id = ? AND deleted_at IS NULL')
+      .get(pageId);
+  if (!page) {
+    throw new Error('radar page not found');
+  }
+  const projectId = Number(page.project_id);
+
+  const itemSelector = String(data.item_selector || data.itemSelector || '').trim();
+  if (!itemSelector) {
+    throw new Error('radar extract rule item_selector is required');
+  }
+
+  const now = nowTimestamp();
+  const info = db.prepare(`
+    INSERT INTO radar_extract_rules
+      (project_id, page_id, item_selector, name_selector, link_selector, attr_name, is_active, created_at, updated_at)
+    VALUES
+      (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    projectId,
+    pageId,
+    itemSelector,
+    String(data.name_selector || data.nameSelector || ''),
+    String(data.link_selector || data.linkSelector || ''),
+    String(data.attr_name || data.attrName || ''),
+    data.is_active === undefined ? 1 : (data.is_active ? 1 : 0),
+    now,
+    now,
+  );
+
+  return db.prepare('SELECT * FROM radar_extract_rules WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function listRadarExtractRules(pageId) {
+  const pid = Number(pageId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar page id');
+  }
+
+  return db.prepare(`
+    SELECT *
+    FROM radar_extract_rules
+    WHERE page_id = ?
+    ORDER BY created_at DESC, id DESC
+  `).all(pid);
+}
+
+function getFirstActiveRadarExtractRuleByPageId(pageId) {
+  const pid = Number(pageId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar page id');
+  }
+
+  return db.prepare(`
+    SELECT *
+    FROM radar_extract_rules
+    WHERE page_id = ?
+      AND is_active = 1
+    ORDER BY created_at ASC, id ASC
+    LIMIT 1
+  `).get(pid);
+}
+
+function updateRadarExtractRule(id, data = {}) {
+  const ruleId = Number(id);
+  if (!Number.isInteger(ruleId) || ruleId <= 0) {
+    throw new Error('invalid radar extract rule id');
+  }
+
+  const existing = db.prepare('SELECT * FROM radar_extract_rules WHERE id = ?').get(ruleId);
+  if (!existing) return null;
+
+  const page = db
+    .prepare('SELECT * FROM radar_pages WHERE id = ? AND project_id = ? AND deleted_at IS NULL')
+    .get(existing.page_id, existing.project_id);
+  if (!page) {
+    throw new Error('radar page not found');
+  }
+
+  const nextItemSelector = data.item_selector === undefined && data.itemSelector === undefined
+    ? String(existing.item_selector || '').trim()
+    : String(data.item_selector || data.itemSelector || '').trim();
+  if (!nextItemSelector) {
+    throw new Error('radar extract rule item_selector is required');
+  }
+
+  db.prepare(`
+    UPDATE radar_extract_rules
+    SET
+      item_selector = ?,
+      name_selector = ?,
+      link_selector = ?,
+      attr_name = ?,
+      is_active = ?,
+      updated_at = ?
+    WHERE id = ?
+  `).run(
+    nextItemSelector,
+    data.name_selector === undefined && data.nameSelector === undefined
+      ? String(existing.name_selector || '')
+      : String(data.name_selector || data.nameSelector || ''),
+    data.link_selector === undefined && data.linkSelector === undefined
+      ? String(existing.link_selector || '')
+      : String(data.link_selector || data.linkSelector || ''),
+    data.attr_name === undefined && data.attrName === undefined
+      ? String(existing.attr_name || '')
+      : String(data.attr_name || data.attrName || ''),
+    data.is_active === undefined ? Number(existing.is_active || 0) : (data.is_active ? 1 : 0),
+    nowTimestamp(),
+    ruleId,
+  );
+
+  return db.prepare('SELECT * FROM radar_extract_rules WHERE id = ?').get(ruleId);
+}
+
+function deleteRadarExtractRule(id) {
+  const ruleId = Number(id);
+  if (!Number.isInteger(ruleId) || ruleId <= 0) {
+    throw new Error('invalid radar extract rule id');
+  }
+  return db.prepare('DELETE FROM radar_extract_rules WHERE id = ?').run(ruleId);
+}
+
+function createRadarRun(projectId) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const startedAt = nowTimestamp();
+  const info = db.prepare(`
+    INSERT INTO radar_runs
+      (project_id, started_at, finished_at, status, total_pages, total_raw_items, new_raw_items, error_message)
+    VALUES
+      (?, ?, NULL, 'running', 0, 0, 0, '')
+  `).run(pid, startedAt);
+
+  return db.prepare('SELECT * FROM radar_runs WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function updateRadarRun(id, data = {}) {
+  const runId = Number(id);
+  if (!Number.isInteger(runId) || runId <= 0) {
+    throw new Error('invalid radar run id');
+  }
+
+  const existing = db.prepare('SELECT * FROM radar_runs WHERE id = ?').get(runId);
+  if (!existing) return null;
+
+  db.prepare(`
+    UPDATE radar_runs
+    SET
+      finished_at = ?,
+      status = ?,
+      total_pages = ?,
+      total_raw_items = ?,
+      new_raw_items = ?,
+      error_message = ?
+    WHERE id = ?
+  `).run(
+    data.finished_at === undefined ? existing.finished_at : data.finished_at,
+    data.status === undefined ? existing.status : String(data.status || existing.status),
+    data.total_pages === undefined ? existing.total_pages : Number(data.total_pages || 0),
+    data.total_raw_items === undefined ? existing.total_raw_items : Number(data.total_raw_items || 0),
+    data.new_raw_items === undefined ? existing.new_raw_items : Number(data.new_raw_items || 0),
+    data.error_message === undefined ? String(existing.error_message || '') : String(data.error_message || ''),
+    runId,
+  );
+
+  return db.prepare('SELECT * FROM radar_runs WHERE id = ?').get(runId);
+}
+
+function upsertRadarRawItem(data = {}) {
+  const projectId = Number(data.project_id);
+  const sourceId = Number(data.source_id);
+  const pageId = Number(data.page_id);
+  const runId = data.run_id === null || data.run_id === undefined || data.run_id === ''
+    ? null
+    : Number(data.run_id);
+  const rawName = String(data.raw_name || '').trim();
+  const rawUrl = String(data.raw_url || '').trim();
+  const normalizedName = String(data.normalized_raw_name || '').trim();
+  const now = Number(data.seen_at) || nowTimestamp();
+
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('invalid radar raw item project_id');
+  }
+  if (!Number.isInteger(sourceId) || sourceId <= 0) {
+    throw new Error('invalid radar raw item source_id');
+  }
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    throw new Error('invalid radar raw item page_id');
+  }
+  if (!rawName) {
+    throw new Error('radar raw item raw_name is required');
+  }
+  if (!normalizedName) {
+    throw new Error('radar raw item normalized_raw_name is required');
+  }
+
+  const existing = db.prepare(`
+    SELECT *
+    FROM radar_raw_items
+    WHERE project_id = ?
+      AND source_id = ?
+      AND page_id = ?
+      AND normalized_raw_name = ?
+    LIMIT 1
+  `).get(projectId, sourceId, pageId, normalizedName);
+
+  if (existing) {
+    db.prepare(`
+      UPDATE radar_raw_items
+      SET
+        run_id = ?,
+        raw_name = ?,
+        raw_url = ?,
+        last_seen_at = ?,
+        seen_count = COALESCE(seen_count, 0) + 1
+      WHERE id = ?
+    `).run(runId, rawName, rawUrl, now, existing.id);
+    return {
+      id: existing.id,
+      created: false,
+    };
+  }
+
+  const info = db.prepare(`
+    INSERT INTO radar_raw_items
+      (
+        project_id,
+        source_id,
+        page_id,
+        run_id,
+        raw_name,
+        raw_url,
+        normalized_raw_name,
+        first_seen_at,
+        last_seen_at,
+        seen_count,
+        entity_id
+      )
+    VALUES
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+  `).run(
+    projectId,
+    sourceId,
+    pageId,
+    runId,
+    rawName,
+    rawUrl,
+    normalizedName,
+    now,
+    now,
+  );
+
+  return {
+    id: Number(info.lastInsertRowid),
+    created: true,
+  };
+}
+
+function getRadarRawItems(projectId, filters = {}) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const safePage = Math.max(1, Number(filters.page) || 1);
+  const safePageSize = Math.min(200, Math.max(1, Number(filters.page_size || filters.pageSize) || 50));
+  const offset = (safePage - 1) * safePageSize;
+  const where = ['ri.project_id = @projectId'];
+  const params = {
+    projectId: pid,
+    limit: safePageSize,
+    offset,
+  };
+
+  const status = String(filters.status || 'unmapped').trim().toLowerCase();
+  if (status !== 'all') {
+    where.push('(ri.entity_id IS NULL OR re.id IS NULL)');
+  }
+
+  if (filters.source_id !== undefined && filters.source_id !== null && filters.source_id !== '') {
+    const sourceId = Number(filters.source_id);
+    if (!Number.isInteger(sourceId) || sourceId <= 0) {
+      throw new Error('invalid source_id');
+    }
+    where.push('ri.source_id = @sourceId');
+    params.sourceId = sourceId;
+  }
+
+  const q = String(filters.q || '').trim();
+  if (q) {
+    const escaped = q
+      .replace(/\\/g, '\\\\')
+      .replace(/%/g, '\\%')
+      .replace(/_/g, '\\_');
+    where.push("ri.raw_name LIKE @q ESCAPE '\\'");
+    params.q = `%${escaped}%`;
+  }
+
+  const sort = String(filters.sort || 'last_seen_desc').trim().toLowerCase();
+  let orderBySql = 'ri.last_seen_at DESC, ri.id DESC';
+  if (sort === 'first_seen_desc') {
+    orderBySql = 'ri.first_seen_at DESC, ri.id DESC';
+  }
+
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const baseFromSql = `
+    FROM radar_raw_items ri
+    LEFT JOIN radar_sources rs ON rs.id = ri.source_id
+    LEFT JOIN radar_pages rp ON rp.id = ri.page_id
+    LEFT JOIN radar_entities re
+      ON re.id = ri.entity_id
+     AND re.deleted_at IS NULL
+  `;
+
+  const total = db.prepare(`SELECT COUNT(*) AS count ${baseFromSql} ${whereSql}`).get(params).count;
+
+  const items = db.prepare(`
+    SELECT
+      ri.id,
+      ri.project_id,
+      ri.source_id,
+      COALESCE(rs.name, '') AS source_name,
+      ri.page_id,
+      COALESCE(rp.name, '') AS page_name,
+      ri.raw_name,
+      ri.normalized_raw_name,
+      ri.raw_url,
+      ri.first_seen_at,
+      ri.last_seen_at,
+      ri.seen_count,
+      ri.entity_id,
+      COALESCE(re.unique_name, '') AS unique_name
+    ${baseFromSql}
+    ${whereSql}
+    ORDER BY ${orderBySql}
+    LIMIT @limit OFFSET @offset
+  `).all(params);
+
+  return {
+    items,
+    total,
+    page: safePage,
+    page_size: safePageSize,
+  };
+}
+
+function getRadarRawItemById(id) {
+  const rawItemId = Number(id);
+  if (!Number.isInteger(rawItemId) || rawItemId <= 0) {
+    throw new Error('invalid radar raw item id');
+  }
+
+  return db.prepare(`
+    SELECT *
+    FROM radar_raw_items
+    WHERE id = ?
+  `).get(rawItemId);
+}
+
+function createRadarEntity(data = {}) {
+  const projectId = Number(data.project_id ?? data.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const project = getRadarProject(projectId);
+  if (!project) {
+    throw new Error('radar project not found');
+  }
+
+  const uniqueName = String(data.unique_name ?? data.uniqueName ?? '').trim();
+  if (!uniqueName) {
+    throw new Error('radar entity unique_name is required');
+  }
+
+  const existing = db.prepare(`
+    SELECT id
+    FROM radar_entities
+    WHERE project_id = ?
+      AND unique_name = ?
+      AND deleted_at IS NULL
+    LIMIT 1
+  `).get(projectId, uniqueName);
+  if (existing) {
+    throw new Error('radar entity unique_name already exists');
+  }
+
+  const now = nowTimestamp();
+  const info = db.prepare(`
+    INSERT INTO radar_entities
+      (project_id, unique_name, entity_type, note, created_at, updated_at, deleted_at)
+    VALUES
+      (?, ?, ?, ?, ?, ?, NULL)
+  `).run(
+    projectId,
+    uniqueName,
+    String(data.entity_type ?? data.entityType ?? 'item').trim() || 'item',
+    String(data.note ?? '').trim(),
+    now,
+    now,
+  );
+
+  return db.prepare('SELECT * FROM radar_entities WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function getRadarEntityById(id) {
+  const entityId = Number(id);
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    throw new Error('invalid radar entity id');
+  }
+
+  return db.prepare(`
+    SELECT *
+    FROM radar_entities
+    WHERE id = ?
+      AND deleted_at IS NULL
+  `).get(entityId);
+}
+
+function updateRadarEntity(id, data = {}) {
+  const entityId = Number(id);
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    throw new Error('invalid radar entity id');
+  }
+
+  const existing = getRadarEntityById(entityId);
+  if (!existing) return null;
+
+  const nextUniqueName = data.unique_name === undefined && data.uniqueName === undefined
+    ? String(existing.unique_name || '').trim()
+    : String(data.unique_name ?? data.uniqueName ?? '').trim();
+  if (!nextUniqueName) {
+    throw new Error('radar entity unique_name is required');
+  }
+
+  const duplicate = db.prepare(`
+    SELECT id
+    FROM radar_entities
+    WHERE project_id = ?
+      AND unique_name = ?
+      AND deleted_at IS NULL
+      AND id != ?
+    LIMIT 1
+  `).get(existing.project_id, nextUniqueName, entityId);
+  if (duplicate) {
+    throw new Error('radar entity unique_name already exists');
+  }
+
+  db.prepare(`
+    UPDATE radar_entities
+    SET
+      unique_name = ?,
+      entity_type = ?,
+      note = ?,
+      updated_at = ?
+    WHERE id = ?
+      AND deleted_at IS NULL
+  `).run(
+    nextUniqueName,
+    data.entity_type === undefined && data.entityType === undefined
+      ? String(existing.entity_type || 'item')
+      : (String(data.entity_type ?? data.entityType ?? 'item').trim() || 'item'),
+    data.note === undefined ? String(existing.note || '') : String(data.note || '').trim(),
+    nowTimestamp(),
+    entityId,
+  );
+
+  return getRadarEntityById(entityId);
+}
+
+function softDeleteRadarEntity(id) {
+  const entityId = Number(id);
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    throw new Error('invalid radar entity id');
+  }
+
+  const deletedAt = nowTimestamp();
+  const removeEntityMappings = db.transaction((targetEntityId, targetDeletedAt) => {
+    const result = db.prepare(`
+      UPDATE radar_entities
+      SET deleted_at = ?, updated_at = ?
+      WHERE id = ?
+        AND deleted_at IS NULL
+    `).run(targetDeletedAt, targetDeletedAt, targetEntityId);
+
+    if (result.changes > 0) {
+      db.prepare(`
+        UPDATE radar_raw_items
+        SET entity_id = NULL
+        WHERE entity_id = ?
+      `).run(targetEntityId);
+      db.prepare(`
+        DELETE FROM radar_entity_aliases
+        WHERE entity_id = ?
+      `).run(targetEntityId);
+    }
+
+    return result;
+  });
+  const result = removeEntityMappings(entityId, deletedAt);
+
+  return {
+    ok: result.changes > 0,
+    deletedAt: result.changes > 0 ? deletedAt : null,
+  };
+}
+
+function setRadarRawItemEntity(rawItemId, entityId) {
+  const rid = Number(rawItemId);
+  if (!Number.isInteger(rid) || rid <= 0) {
+    throw new Error('invalid radar raw item id');
+  }
+
+  const normalizedEntityId = entityId === null || entityId === undefined || entityId === ''
+    ? null
+    : Number(entityId);
+  if (normalizedEntityId !== null && (!Number.isInteger(normalizedEntityId) || normalizedEntityId <= 0)) {
+    throw new Error('invalid radar entity id');
+  }
+
+  const result = db.prepare(`
+    UPDATE radar_raw_items
+    SET entity_id = ?
+    WHERE id = ?
+  `).run(normalizedEntityId, rid);
+
+  return {
+    ok: result.changes > 0,
+  };
+}
+
+function upsertRadarEntityAlias(data = {}) {
+  const projectId = Number(data.project_id ?? data.projectId);
+  const entityId = Number(data.entity_id ?? data.entityId);
+  const rawName = String(data.raw_name ?? data.rawName ?? '').trim();
+  const normalizedRawName = String(data.normalized_raw_name ?? data.normalizedRawName ?? '').trim();
+  const now = Number(data.created_at) || nowTimestamp();
+
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('invalid radar project id');
+  }
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    throw new Error('invalid radar entity id');
+  }
+  if (!rawName) {
+    throw new Error('radar alias raw_name is required');
+  }
+  if (!normalizedRawName) {
+    throw new Error('radar alias normalized_raw_name is required');
+  }
+
+  const existing = db.prepare(`
+    SELECT *
+    FROM radar_entity_aliases
+    WHERE project_id = ?
+      AND normalized_raw_name = ?
+    LIMIT 1
+  `).get(projectId, normalizedRawName);
+
+  if (existing && Number(existing.entity_id) !== entityId) {
+    throw new Error('radar alias conflict');
+  }
+
+  if (existing) {
+    db.prepare(`
+      UPDATE radar_entity_aliases
+      SET
+        entity_id = ?,
+        raw_name = ?
+      WHERE id = ?
+    `).run(entityId, rawName, existing.id);
+
+    return db.prepare('SELECT * FROM radar_entity_aliases WHERE id = ?').get(existing.id);
+  }
+
+  const info = db.prepare(`
+    INSERT INTO radar_entity_aliases
+      (project_id, entity_id, raw_name, normalized_raw_name, created_at)
+    VALUES
+      (?, ?, ?, ?, ?)
+  `).run(projectId, entityId, rawName, normalizedRawName, now);
+
+  return db.prepare('SELECT * FROM radar_entity_aliases WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function upsertRadarObservation(data = {}) {
+  const projectId = Number(data.project_id ?? data.projectId);
+  const entityId = Number(data.entity_id ?? data.entityId);
+  const sourceId = Number(data.source_id ?? data.sourceId);
+  const pageId = Number(data.page_id ?? data.pageId);
+  const rawItemId = data.raw_item_id === null || data.rawItemId === null || data.raw_item_id === undefined || data.rawItemId === undefined
+    ? null
+    : Number(data.raw_item_id ?? data.rawItemId);
+  const firstSeenAt = Number(data.first_seen_at ?? data.firstSeenAt) || nowTimestamp();
+  const lastSeenAt = Number(data.last_seen_at ?? data.lastSeenAt) || nowTimestamp();
+  const seenCount = Math.max(1, Number(data.seen_count ?? data.seenCount) || 1);
+
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('invalid radar project id');
+  }
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    throw new Error('invalid radar entity id');
+  }
+  if (!Number.isInteger(sourceId) || sourceId <= 0) {
+    throw new Error('invalid radar source id');
+  }
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    throw new Error('invalid radar page id');
+  }
+  if (rawItemId !== null && (!Number.isInteger(rawItemId) || rawItemId <= 0)) {
+    throw new Error('invalid radar raw item id');
+  }
+
+  const existing = db.prepare(`
+    SELECT *
+    FROM radar_observations
+    WHERE project_id = ?
+      AND entity_id = ?
+      AND source_id = ?
+      AND page_id = ?
+    LIMIT 1
+  `).get(projectId, entityId, sourceId, pageId);
+
+  if (existing) {
+    db.prepare(`
+      UPDATE radar_observations
+      SET
+        raw_item_id = ?,
+        first_seen_at = ?,
+        last_seen_at = ?,
+        seen_count = ?
+      WHERE id = ?
+    `).run(rawItemId, firstSeenAt, lastSeenAt, seenCount, existing.id);
+
+    return db.prepare('SELECT * FROM radar_observations WHERE id = ?').get(existing.id);
+  }
+
+  const info = db.prepare(`
+    INSERT INTO radar_observations
+      (project_id, entity_id, source_id, page_id, raw_item_id, first_seen_at, last_seen_at, seen_count)
+    VALUES
+      (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(projectId, entityId, sourceId, pageId, rawItemId, firstSeenAt, lastSeenAt, seenCount);
+
+  return db.prepare('SELECT * FROM radar_observations WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function listRadarEntities(projectId, q = '') {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const keyword = String(q || '').trim();
+  if (!keyword) {
+    return db.prepare(`
+      SELECT *
+      FROM radar_entities
+      WHERE project_id = ?
+        AND deleted_at IS NULL
+      ORDER BY created_at DESC, id DESC
+    `).all(pid);
+  }
+
+  const escaped = keyword
+    .replace(/\\/g, '\\\\')
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_');
+  return db.prepare(`
+    SELECT *
+    FROM radar_entities
+    WHERE project_id = @projectId
+      AND deleted_at IS NULL
+      AND unique_name LIKE @q ESCAPE '\\'
+    ORDER BY created_at DESC, id DESC
+  `).all({
+    projectId: pid,
+    q: `%${escaped}%`,
+  });
+}
+
+function getRadarEntityDistribution(projectId, filters = {}) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const safePage = Math.max(1, Number(filters.page) || 1);
+  const safePageSize = Math.min(200, Math.max(1, Number(filters.page_size || filters.pageSize) || 50));
+  const offset = (safePage - 1) * safePageSize;
+
+  const where = [
+    'e.project_id = @projectId',
+    'e.deleted_at IS NULL',
+    'ri.project_id = @projectId',
+    'ri.entity_id IS NOT NULL',
+  ];
+  const params = {
+    projectId: pid,
+    limit: safePageSize,
+    offset,
+  };
+
+  const q = String(filters.q || '').trim();
+  if (q) {
+    const escaped = q
+      .replace(/\\/g, '\\\\')
+      .replace(/%/g, '\\%')
+      .replace(/_/g, '\\_');
+    where.push("e.unique_name LIKE @q ESCAPE '\\'");
+    params.q = `%${escaped}%`;
+  }
+
+  const having = [];
+  if (filters.min_sources !== undefined && filters.min_sources !== null && filters.min_sources !== '') {
+    const minSources = Number(filters.min_sources);
+    if (!Number.isInteger(minSources) || minSources < 1) {
+      throw new Error('invalid min_sources');
+    }
+    having.push('COUNT(DISTINCT ri.source_id) >= @minSources');
+    params.minSources = minSources;
+  }
+
+  if (String(filters.only_single_source || '').trim() === '1') {
+    having.push('COUNT(DISTINCT ri.source_id) = 1');
+  }
+
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const havingSql = having.length ? `HAVING ${having.join(' AND ')}` : '';
+  const groupedSql = `
+    SELECT
+      e.id AS entity_id,
+      e.unique_name,
+      e.entity_type,
+      COUNT(DISTINCT ri.source_id) AS source_count,
+      SUM(COALESCE(ri.seen_count, 0)) AS total_seen_count,
+      MIN(ri.first_seen_at) AS first_seen_at,
+      MAX(ri.last_seen_at) AS last_seen_at
+    FROM radar_entities e
+    JOIN radar_raw_items ri ON ri.entity_id = e.id
+    ${whereSql}
+    GROUP BY e.id
+    ${havingSql}
+  `;
+
+  const total = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM (${groupedSql}) t
+  `).get(params).count;
+
+  const entityRows = db.prepare(`
+    ${groupedSql}
+    ORDER BY last_seen_at DESC, entity_id DESC
+    LIMIT @limit OFFSET @offset
+  `).all(params);
+
+  if (entityRows.length === 0) {
+    return {
+      items: [],
+      total,
+      page: safePage,
+      page_size: safePageSize,
+    };
+  }
+
+  // 第一版跨站统计以 radar_raw_items 的当前 entity_id 映射状态为准，
+  // 避免 unmap 后 radar_observations 历史残留导致统计不一致。
+  const placeholders = entityRows.map(() => '?').join(', ');
+  const sourceRows = db.prepare(`
+    SELECT
+      ri.entity_id,
+      ri.source_id,
+      COALESCE(s.name, '') AS source_name,
+      MIN(ri.first_seen_at) AS first_seen_at,
+      MAX(ri.last_seen_at) AS last_seen_at,
+      SUM(COALESCE(ri.seen_count, 0)) AS seen_count
+    FROM radar_raw_items ri
+    LEFT JOIN radar_sources s ON s.id = ri.source_id
+    WHERE ri.project_id = ?
+      AND ri.entity_id IN (${placeholders})
+      AND ri.entity_id IS NOT NULL
+    GROUP BY ri.entity_id, ri.source_id
+    ORDER BY ri.entity_id ASC, seen_count DESC, ri.source_id ASC
+  `).all(pid, ...entityRows.map((row) => row.entity_id));
+
+  const sourcesByEntityId = new Map();
+  for (const row of sourceRows) {
+    const entityId = Number(row.entity_id);
+    const list = sourcesByEntityId.get(entityId) || [];
+    list.push({
+      source_id: row.source_id,
+      source_name: row.source_name,
+      first_seen_at: row.first_seen_at,
+      last_seen_at: row.last_seen_at,
+      seen_count: row.seen_count,
+    });
+    sourcesByEntityId.set(entityId, list);
+  }
+
+  return {
+    items: entityRows.map((row) => ({
+      entity_id: row.entity_id,
+      unique_name: row.unique_name,
+      entity_type: row.entity_type,
+      source_count: row.source_count,
+      total_seen_count: row.total_seen_count,
+      first_seen_at: row.first_seen_at,
+      last_seen_at: row.last_seen_at,
+      sources: sourcesByEntityId.get(Number(row.entity_id)) || [],
+    })),
+    total,
+    page: safePage,
+    page_size: safePageSize,
+  };
+}
+
+function getRadarProjectSummary(projectId) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const rawItemCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM radar_raw_items
+    WHERE project_id = ?
+  `).get(pid).count;
+
+  const unmappedRawItemCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM radar_raw_items
+    WHERE project_id = ?
+      AND entity_id IS NULL
+  `).get(pid).count;
+
+  const entityCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM radar_entities
+    WHERE project_id = ?
+      AND deleted_at IS NULL
+  `).get(pid).count;
+
+  const sourceCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM radar_sources
+    WHERE project_id = ?
+      AND deleted_at IS NULL
+  `).get(pid).count;
+
+  const pageCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM radar_pages
+    WHERE project_id = ?
+      AND deleted_at IS NULL
+  `).get(pid).count;
+
+  return {
+    raw_item_count: rawItemCount,
+    unmapped_raw_item_count: unmappedRawItemCount,
+    entity_count: entityCount,
+    source_count: sourceCount,
+    page_count: pageCount,
+  };
+}
+
 module.exports = {
   initDb,
   addSource,
@@ -2078,4 +3822,40 @@ module.exports = {
   getCleanRules,
   toggleCleanRule,
   deleteCleanRule,
+  createRadarProject,
+  listRadarProjects,
+  getRadarProject,
+  updateRadarProject,
+  softDeleteRadarProject,
+  createRadarSource,
+  listRadarSources,
+  listEnabledRadarSources,
+  updateRadarSource,
+  softDeleteRadarSource,
+  createRadarPage,
+  listRadarPages,
+  listEnabledRadarPages,
+  getRadarPageById,
+  updateRadarPage,
+  softDeleteRadarPage,
+  createRadarExtractRule,
+  listRadarExtractRules,
+  getFirstActiveRadarExtractRuleByPageId,
+  updateRadarExtractRule,
+  deleteRadarExtractRule,
+  createRadarRun,
+  updateRadarRun,
+  upsertRadarRawItem,
+  getRadarRawItemById,
+  getRadarRawItems,
+  createRadarEntity,
+  getRadarEntityById,
+  updateRadarEntity,
+  softDeleteRadarEntity,
+  setRadarRawItemEntity,
+  upsertRadarEntityAlias,
+  upsertRadarObservation,
+  listRadarEntities,
+  getRadarEntityDistribution,
+  getRadarProjectSummary,
 };
