@@ -643,6 +643,30 @@
         width: auto;
       }
     }
+
+    #backToTopBtn {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 1000;
+      width: 42px;
+      height: 42px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: #fffdf6;
+      color: var(--ink);
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      line-height: 1;
+    }
+
+    #backToTopBtn:hover {
+      filter: brightness(0.98);
+    }
   </style>
 </head>
 <body>
@@ -1252,6 +1276,8 @@
       </div>
     </div>
   </div>
+
+  <button id="backToTopBtn" type="button" title="回到顶部" aria-label="回到顶部">↑</button>
 
   <script>
     const state = {
@@ -4311,6 +4337,16 @@ uniqueLinks`;
 
     $('#prevOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.max(1, state.opportunityPage - 1)));
     $('#nextOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.min(state.opportunityTotalPages, state.opportunityPage + 1)));
+    const backToTopBtn = $('#backToTopBtn');
+    function updateBackToTopButton() {
+      if (!backToTopBtn) return;
+      backToTopBtn.style.display = window.scrollY > 300 ? 'flex' : 'none';
+    }
+    window.addEventListener('scroll', updateBackToTopButton, { passive: true });
+    backToTopBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    updateBackToTopButton();
 
     renderOpportunityMode();
     loadOpportunities(1).catch((err) => console.error(err));
