@@ -335,6 +335,29 @@
       color: var(--clay-dark);
     }
 
+    .notice.warning {
+      background: rgba(201, 131, 55, 0.16);
+      color: #8f4b1f;
+    }
+
+    .notice.info {
+      background: rgba(47, 111, 137, 0.14);
+      color: #1f4f63;
+    }
+
+    #radarNotice {
+      position: fixed;
+      top: 72px;
+      right: 24px;
+      width: min(420px, calc(100vw - 32px));
+      margin-top: 0;
+      z-index: 900;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+      border-radius: 10px;
+      padding: 10px 14px;
+      backdrop-filter: blur(6px);
+    }
+
     .ai-endpoint-card .actions {
       margin-top: auto;
     }
@@ -578,7 +601,7 @@
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      z-index: 20;
+      z-index: 1000;
       display: none;
       align-items: center;
       justify-content: center;
@@ -613,6 +636,12 @@
       .hero { grid-template-columns: 1fr; }
       input, select, button { width: 100%; }
       table { display: block; overflow-x: auto; }
+      #radarNotice {
+        top: 64px;
+        right: 8px;
+        left: 8px;
+        width: auto;
+      }
     }
   </style>
 </head>
@@ -1239,6 +1268,7 @@
       radarDistributionItems: [],
       radarDistributionTotal: 0,
       radarDistributionFilter: 'all',
+      radarNoticeTimer: null,
     };
 
     const opportunityLabelText = {
@@ -1296,8 +1326,15 @@
         loadHardRejectRules();
       }
       if (tab === 'radar') {
-        $('#radarNotice').style.display = 'none';
         loadRadarProjects();
+      }
+      if (tab !== 'radar') {
+        const radarNotice = $('#radarNotice');
+        if (radarNotice) radarNotice.style.display = 'none';
+        if (state.radarNoticeTimer) {
+          clearTimeout(state.radarNoticeTimer);
+          state.radarNoticeTimer = null;
+        }
       }
       if (tab === 'settings') {
         $('#settingsNotice').style.display = 'none';
@@ -1483,9 +1520,27 @@
     function showRadarNotice(message, type = 'success') {
       const notice = $('#radarNotice');
       if (!notice) return;
-      notice.textContent = message;
-      notice.classList.toggle('error', type === 'error');
+      if (notice.parentElement !== document.body) {
+        document.body.appendChild(notice);
+      }
+      notice.textContent = String(message || '');
+      notice.setAttribute('aria-live', 'polite');
+      notice.classList.remove('error', 'warning', 'info');
+      if (type === 'error' || type === 'warning' || type === 'info') {
+        notice.classList.add(type);
+      }
       notice.style.display = 'block';
+      if (state.radarNoticeTimer) {
+        clearTimeout(state.radarNoticeTimer);
+        state.radarNoticeTimer = null;
+      }
+      const hideDelay = type === 'error' ? 10000 : 4000;
+      state.radarNoticeTimer = setTimeout(() => {
+        const currentNotice = $('#radarNotice');
+        if (!currentNotice) return;
+        currentNotice.style.display = 'none';
+        state.radarNoticeTimer = null;
+      }, hideDelay);
     }
 
     function radarObjectTypeText(value) {
