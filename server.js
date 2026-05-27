@@ -1877,9 +1877,12 @@ app.get('/api/radar/projects/:projectId/entities/distribution', (req, res) => {
   try {
     const result = db.getRadarEntityDistribution(projectId, {
       q: req.query.q,
+      minSources: req.query.minSources,
+      onlySingleSource: req.query.onlySingleSource,
       min_sources: req.query.min_sources,
       only_single_source: req.query.only_single_source,
       page: req.query.page,
+      pageSize: req.query.pageSize,
       page_size: req.query.page_size,
     });
     res.json(result);

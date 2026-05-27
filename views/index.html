@@ -986,7 +986,17 @@
           <div class="section" style="margin-top: 14px;">
             <h3>新发现</h3>
             <p class="meta">第一版的新发现以 raw item 首次出现时间（first_seen_at）为准。只有归一化后，才会进入正式 unique_name 统计。</p>
+            <form id="radarRecentRawItemFilterForm" style="margin-top: 12px;">
+              <input type="text" id="radarRecentRawItemQueryInput" placeholder="搜索 raw_name" maxlength="200">
+              <button type="submit" class="secondary">搜索</button>
+              <button type="button" class="secondary" id="refreshRadarRecentRawItemsBtn">刷新</button>
+            </form>
             <div id="radarRecentRawItemsList" style="margin-top: 12px;"></div>
+            <div class="pagination">
+              <button type="button" class="secondary" id="prevRadarRecentRawItemsBtn">上一页</button>
+              <span class="meta" id="radarRecentRawItemsPageInfo"></span>
+              <button type="button" class="secondary" id="nextRadarRecentRawItemsBtn">下一页</button>
+            </div>
           </div>
 
           <div class="section" style="margin-top: 14px;">
@@ -1001,7 +1011,17 @@
               <button type="button" class="secondary" id="radarDistFilterMultiBtn">只看多站出现</button>
               <button type="button" class="secondary" id="radarDistFilterSingleBtn">只看单站出现</button>
             </div>
+            <form id="radarDistFilterForm" style="margin-top: 12px;">
+              <input type="text" id="radarDistQueryInput" placeholder="搜索 unique_name" maxlength="200">
+              <button type="submit" class="secondary">搜索</button>
+              <button type="button" class="secondary" id="refreshRadarDistributionBtn">刷新</button>
+            </form>
             <div id="radarDistributionList" style="margin-top: 12px;"></div>
+            <div class="pagination">
+              <button type="button" class="secondary" id="prevRadarDistributionBtn">上一页</button>
+              <span class="meta" id="radarDistributionPageInfo"></span>
+              <button type="button" class="secondary" id="nextRadarDistributionBtn">下一页</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1283,8 +1303,17 @@
       radarRawItemOnlyUnmapped: true,
       radarRawItemQuery: '',
       radarRecentRawItems: [],
+      radarRecentRawItemPage: 1,
+      radarRecentRawItemPageSize: 20,
+      radarRecentRawItemTotal: 0,
+      radarRecentRawItemTotalPages: 1,
+      radarRecentRawItemQuery: '',
       radarDistributionItems: [],
+      radarDistributionPage: 1,
+      radarDistributionPageSize: 20,
       radarDistributionTotal: 0,
+      radarDistributionTotalPages: 1,
+      radarDistributionQuery: '',
       radarDistributionFilter: 'all',
       radarNoticeTimer: null,
     };
@@ -1710,11 +1739,20 @@
       state.radarRawItemOnlyUnmapped = true;
       state.radarRawItemQuery = '';
       state.radarRecentRawItems = [];
+      state.radarRecentRawItemPage = 1;
+      state.radarRecentRawItemTotal = 0;
+      state.radarRecentRawItemTotalPages = 1;
+      state.radarRecentRawItemQuery = '';
       state.radarDistributionItems = [];
+      state.radarDistributionPage = 1;
       state.radarDistributionTotal = 0;
+      state.radarDistributionTotalPages = 1;
+      state.radarDistributionQuery = '';
       state.radarDistributionFilter = 'all';
       $('#radarOnlyUnmappedChk').checked = true;
       $('#radarRawItemQueryInput').value = '';
+      $('#radarRecentRawItemQueryInput').value = '';
+      $('#radarDistQueryInput').value = '';
       $('#radarProjectListView').style.display = '';
       $('#radarProjectDetailView').style.display = 'none';
       $('#radarProjectToolbar').style.display = '';
@@ -2658,15 +2696,30 @@ uniqueLinks`;
             </tbody>
           </table>`
         : '<div class="empty">暂无新发现条目。</div>';
+      $('#radarRecentRawItemsPageInfo').textContent = `第 ${state.radarRecentRawItemPage} / ${state.radarRecentRawItemTotalPages} 页，共 ${state.radarRecentRawItemTotal} 条`;
+      $('#prevRadarRecentRawItemsBtn').disabled = state.radarRecentRawItemPage <= 1;
+      $('#nextRadarRecentRawItemsBtn').disabled = state.radarRecentRawItemPage >= state.radarRecentRawItemTotalPages;
     }
 
-    async function loadRadarRecentRawItems() {
+    async function loadRadarRecentRawItems(page = 1) {
       const projectId = state.currentRadarProjectId;
       if (!projectId) return;
 
-      const result = await api(`/api/radar/projects/${projectId}/raw-items?status=all&sort=first_seen_desc&page=1&page_size=50`);
-      const items = Array.isArray(result.items) ? result.items : [];
-      state.radarRecentRawItems = items.slice(0, 50);
+      const safePage = Math.max(1, Number(page) || 1);
+      const params = new URLSearchParams({
+        status: 'all',
+        sort: 'first_seen_desc',
+        page: String(safePage),
+        page_size: String(state.radarRecentRawItemPageSize),
+      });
+      const query = String(state.radarRecentRawItemQuery || '').trim();
+      if (query) params.set('q', query);
+      const result = await api(`/api/radar/projects/${projectId}/raw-items?${params.toString()}`);
+      state.radarRecentRawItems = Array.isArray(result.items) ? result.items : [];
+      state.radarRecentRawItemPage = Number(result.page) || safePage;
+      state.radarRecentRawItemPageSize = Number(result.page_size) || state.radarRecentRawItemPageSize;
+      state.radarRecentRawItemTotal = Number(result.total) || 0;
+      state.radarRecentRawItemTotalPages = Math.max(1, Math.ceil(state.radarRecentRawItemTotal / state.radarRecentRawItemPageSize));
       renderRadarRecentRawItems();
     }
 
@@ -2709,6 +2762,9 @@ uniqueLinks`;
             </div>
           `).join('')}`
         : '<div class="empty">暂无跨站分布数据（仅统计已人工归一化条目）。</div>';
+      $('#radarDistributionPageInfo').textContent = `第 ${state.radarDistributionPage} / ${state.radarDistributionTotalPages} 页，共 ${state.radarDistributionTotal} 条`;
+      $('#prevRadarDistributionBtn').disabled = state.radarDistributionPage <= 1;
+      $('#nextRadarDistributionBtn').disabled = state.radarDistributionPage >= state.radarDistributionTotalPages;
     }
 
     async function loadRadarEntityDistribution(page = 1) {
@@ -2717,17 +2773,24 @@ uniqueLinks`;
 
       const params = new URLSearchParams({
         page: String(Math.max(1, Number(page) || 1)),
-        page_size: '50',
+        page_size: String(state.radarDistributionPageSize),
       });
       if (state.radarDistributionFilter === 'multi') {
         params.set('min_sources', '2');
       } else if (state.radarDistributionFilter === 'single') {
         params.set('only_single_source', '1');
       }
+      const query = String(state.radarDistributionQuery || '').trim();
+      if (query) {
+        params.set('q', query);
+      }
 
       const result = await api(`/api/radar/projects/${projectId}/entities/distribution?${params.toString()}`);
       state.radarDistributionItems = Array.isArray(result.items) ? result.items : [];
+      state.radarDistributionPage = Number(result.page) || 1;
+      state.radarDistributionPageSize = Number(result.page_size) || state.radarDistributionPageSize;
       state.radarDistributionTotal = Number(result.total) || 0;
+      state.radarDistributionTotalPages = Math.max(1, Math.ceil(state.radarDistributionTotal / state.radarDistributionPageSize));
       renderRadarEntityDistribution();
     }
 
@@ -3980,6 +4043,23 @@ uniqueLinks`;
       loadRadarRawItems(Math.min(state.radarRawItemTotalPages, state.radarRawItemPage + 1))
         .catch((err) => showRadarNotice(`加载下一页失败：${err.message}`, 'error'));
     });
+    $('#radarRecentRawItemFilterForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      state.radarRecentRawItemQuery = String($('#radarRecentRawItemQueryInput').value || '').trim();
+      loadRadarRecentRawItems(1).catch((err) => showRadarNotice(`加载新发现失败：${err.message}`, 'error'));
+    });
+    $('#refreshRadarRecentRawItemsBtn').addEventListener('click', () => {
+      state.radarRecentRawItemQuery = String($('#radarRecentRawItemQueryInput').value || '').trim();
+      loadRadarRecentRawItems(1).catch((err) => showRadarNotice(`刷新新发现失败：${err.message}`, 'error'));
+    });
+    $('#prevRadarRecentRawItemsBtn').addEventListener('click', () => {
+      loadRadarRecentRawItems(Math.max(1, state.radarRecentRawItemPage - 1))
+        .catch((err) => showRadarNotice(`加载上一页失败：${err.message}`, 'error'));
+    });
+    $('#nextRadarRecentRawItemsBtn').addEventListener('click', () => {
+      loadRadarRecentRawItems(Math.min(state.radarRecentRawItemTotalPages, state.radarRecentRawItemPage + 1))
+        .catch((err) => showRadarNotice(`加载下一页失败：${err.message}`, 'error'));
+    });
     $('#radarDistFilterAllBtn').addEventListener('click', () => {
       state.radarDistributionFilter = 'all';
       loadRadarEntityDistribution(1).catch((err) => showRadarNotice(`加载跨站分布失败：${err.message}`, 'error'));
@@ -3991,6 +4071,23 @@ uniqueLinks`;
     $('#radarDistFilterSingleBtn').addEventListener('click', () => {
       state.radarDistributionFilter = 'single';
       loadRadarEntityDistribution(1).catch((err) => showRadarNotice(`加载跨站分布失败：${err.message}`, 'error'));
+    });
+    $('#radarDistFilterForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      state.radarDistributionQuery = String($('#radarDistQueryInput').value || '').trim();
+      loadRadarEntityDistribution(1).catch((err) => showRadarNotice(`加载跨站分布失败：${err.message}`, 'error'));
+    });
+    $('#refreshRadarDistributionBtn').addEventListener('click', () => {
+      state.radarDistributionQuery = String($('#radarDistQueryInput').value || '').trim();
+      loadRadarEntityDistribution(1).catch((err) => showRadarNotice(`刷新跨站分布失败：${err.message}`, 'error'));
+    });
+    $('#prevRadarDistributionBtn').addEventListener('click', () => {
+      loadRadarEntityDistribution(Math.max(1, state.radarDistributionPage - 1))
+        .catch((err) => showRadarNotice(`加载上一页失败：${err.message}`, 'error'));
+    });
+    $('#nextRadarDistributionBtn').addEventListener('click', () => {
+      loadRadarEntityDistribution(Math.min(state.radarDistributionTotalPages, state.radarDistributionPage + 1))
+        .catch((err) => showRadarNotice(`加载下一页失败：${err.message}`, 'error'));
     });
 
     $('#sourceForm').addEventListener('submit', async (event) => {

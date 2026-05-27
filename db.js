@@ -3822,19 +3822,20 @@ function getRadarEntityDistribution(projectId, filters = {}) {
     offset,
   };
 
-  const q = String(filters.q || '').trim();
-  if (q) {
-    const escaped = q
+  const query = String(filters.q || '').trim();
+  if (query) {
+    const escaped = query
       .replace(/\\/g, '\\\\')
       .replace(/%/g, '\\%')
       .replace(/_/g, '\\_');
-    where.push("e.unique_name LIKE @q ESCAPE '\\'");
-    params.q = `%${escaped}%`;
+    where.push("e.unique_name LIKE @query ESCAPE '\\'");
+    params.query = `%${escaped}%`;
   }
 
   const having = [];
-  if (filters.min_sources !== undefined && filters.min_sources !== null && filters.min_sources !== '') {
-    const minSources = Number(filters.min_sources);
+  const minSourcesRaw = filters.min_sources ?? filters.minSources;
+  if (minSourcesRaw !== undefined && minSourcesRaw !== null && minSourcesRaw !== '') {
+    const minSources = Number(minSourcesRaw);
     if (!Number.isInteger(minSources) || minSources < 1) {
       throw new Error('invalid min_sources');
     }
@@ -3842,7 +3843,8 @@ function getRadarEntityDistribution(projectId, filters = {}) {
     params.minSources = minSources;
   }
 
-  if (String(filters.only_single_source || '').trim() === '1') {
+  const onlySingleSourceRaw = filters.only_single_source ?? filters.onlySingleSource;
+  if (String(onlySingleSourceRaw || '').trim() === '1') {
     having.push('COUNT(DISTINCT ri.source_id) = 1');
   }
 
@@ -3856,6 +3858,7 @@ function getRadarEntityDistribution(projectId, filters = {}) {
       COUNT(DISTINCT ri.source_id) AS source_count,
       SUM(COALESCE(ri.seen_count, 0)) AS total_seen_count,
       MIN(ri.first_seen_at) AS first_seen_at,
+      MAX(ri.first_seen_at) AS latest_raw_first_seen_at,
       MAX(ri.last_seen_at) AS last_seen_at
     FROM radar_entities e
     JOIN radar_raw_items ri ON ri.entity_id = e.id
@@ -3871,7 +3874,7 @@ function getRadarEntityDistribution(projectId, filters = {}) {
 
   const entityRows = db.prepare(`
     ${groupedSql}
-    ORDER BY last_seen_at DESC, entity_id DESC
+    ORDER BY latest_raw_first_seen_at DESC, entity_id DESC
     LIMIT @limit OFFSET @offset
   `).all(params);
 
