@@ -245,6 +245,180 @@ function normalizeOptionalText(value, maxLength = 5000) {
   return String(value || '').trim().slice(0, maxLength);
 }
 
+const RADAR_MEANINGLESS_SUGGESTED_NAMES = new Set([
+  'account',
+  'accounts',
+  'item',
+  'items',
+  'boosting',
+  'service',
+  'services',
+  'marketplace',
+  'shop',
+  'buy',
+  'sell',
+  'powerleveling',
+  'currency',
+  'gold',
+  'coins',
+  'top up',
+  'gift card',
+  'game account',
+  'game accounts',
+]);
+
+function toTitleCaseWords(value) {
+  return String(value || '')
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => {
+      const lower = word.toLowerCase();
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+function extractSuggestedUniqueNameFromUrlDetailed(urlValue) {
+  const value = String(urlValue || '').trim();
+  if (!value) return { name: '', reason: 'no_url' };
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch (err) {
+    return { name: '', reason: 'url_cannot_generate_suggestion' };
+  }
+
+  const path = String(parsed.pathname || '').replace(/\/+$/g, '');
+  const segments = path.split('/').filter(Boolean);
+  if (!segments.length) {
+    return { name: '', reason: 'url_cannot_generate_suggestion' };
+  }
+
+  let last = segments[segments.length - 1];
+  try {
+    last = decodeURIComponent(last);
+  } catch (err) {
+    // keep original segment
+  }
+  last = last.replace(/\.(html?|php|aspx)$/i, '');
+  last = last.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!last) {
+    return { name: '', reason: 'suggested_empty' };
+  }
+  return { name: toTitleCaseWords(last), reason: '' };
+}
+
+function buildRadarAutoNormalizeSuggestion(rawItem) {
+  const normalizedUrl = String(rawItem?.normalized_url || '').trim();
+  const rawUrl = String(rawItem?.raw_url || '').trim();
+  if (!normalizedUrl && !rawUrl) {
+    return { suggestedUniqueName: '', skipReason: 'no_url' };
+  }
+
+  const normalizedResult = extractSuggestedUniqueNameFromUrlDetailed(normalizedUrl);
+  if (normalizedResult.name) {
+    const lower = normalizedResult.name.toLowerCase();
+    if (RADAR_MEANINGLESS_SUGGESTED_NAMES.has(lower)) {
+      return { suggestedUniqueName: normalizedResult.name, skipReason: 'meaningless_name' };
+    }
+    return { suggestedUniqueName: normalizedResult.name, skipReason: '' };
+  }
+
+  const rawResult = extractSuggestedUniqueNameFromUrlDetailed(rawUrl);
+  if (rawResult.name) {
+    const lower = rawResult.name.toLowerCase();
+    if (RADAR_MEANINGLESS_SUGGESTED_NAMES.has(lower)) {
+      return { suggestedUniqueName: rawResult.name, skipReason: 'meaningless_name' };
+    }
+    return { suggestedUniqueName: rawResult.name, skipReason: '' };
+  }
+
+  return {
+    suggestedUniqueName: '',
+    skipReason: normalizedResult.reason === 'no_url' ? rawResult.reason : normalizedResult.reason,
+  };
+}
+
+function buildRadarAutoNormalizePreview(projectId) {
+  const rawItems = db.listRadarUnmappedRawItemsForAutoNormalize(projectId);
+  const entities = db.listRadarEntities(projectId);
+  const entityMapByNormalizedName = new Map();
+  for (const entity of entities) {
+    const key = String(entity.unique_name || '').trim().toLowerCase();
+    if (key && !entityMapByNormalizedName.has(key)) {
+      entityMapByNormalizedName.set(key, entity);
+    }
+  }
+
+  const previewRows = [];
+  const skipReasons = {
+    no_url: 0,
+    url_cannot_generate_suggestion: 0,
+    suggested_empty: 0,
+    meaningless_name: 0,
+  };
+  let existingEntityCount = 0;
+  const newNameSet = new Set();
+  for (const item of rawItems) {
+    const { suggestedUniqueName, skipReason } = buildRadarAutoNormalizeSuggestion(item);
+    if (skipReason || !suggestedUniqueName) {
+      const key = skipReason || 'suggested_empty';
+      skipReasons[key] = Number(skipReasons[key] || 0) + 1;
+      previewRows.push({
+        raw_item_id: item.id,
+        raw_name: item.raw_name || '',
+        raw_url: item.raw_url || '',
+        suggestedUniqueName: suggestedUniqueName || '',
+        actionType: '跳过',
+        skipReason: key,
+      });
+      continue;
+    }
+
+    const normalizedName = suggestedUniqueName.toLowerCase();
+    const existing = entityMapByNormalizedName.get(normalizedName) || null;
+    if (existing) {
+      existingEntityCount += 1;
+      previewRows.push({
+        raw_item_id: item.id,
+        raw_name: item.raw_name || '',
+        raw_url: item.raw_url || '',
+        suggestedUniqueName: existing.unique_name,
+        actionType: '归入已有',
+        entity_id: existing.id,
+      });
+      continue;
+    }
+
+    newNameSet.add(normalizedName);
+    previewRows.push({
+      raw_item_id: item.id,
+      raw_name: item.raw_name || '',
+      raw_url: item.raw_url || '',
+      suggestedUniqueName,
+      actionType: '新建并归入',
+    });
+  }
+
+  const applicableRows = previewRows.filter((row) => row.actionType !== '跳过');
+  const skippedCount = previewRows.length - applicableRows.length;
+  return {
+    totalUnmapped: rawItems.length,
+    applicableCount: applicableRows.length,
+    existingEntityCount,
+    newEntityCount: newNameSet.size,
+    skippedCount,
+    skipReasons,
+    samples: previewRows.slice(0, 20).map((row) => ({
+      raw_name: row.raw_name,
+      raw_url: row.raw_url,
+      suggestedUniqueName: row.suggestedUniqueName || '',
+      actionType: row.actionType,
+    })),
+    applicableRows,
+  };
+}
+
 function normalizeRadarSelectorType(value) {
   const selectorType = String(value || 'css').trim().toLowerCase() || 'css';
   if (!['css', 'xpath'].includes(selectorType)) {
@@ -1705,6 +1879,59 @@ app.get('/api/radar/projects/:projectId/summary', (req, res) => {
 
   try {
     res.json(db.getRadarProjectSummary(projectId));
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.post('/api/radar/projects/:projectId/auto-normalize-preview', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    const preview = buildRadarAutoNormalizePreview(projectId);
+    res.json({
+      totalUnmapped: preview.totalUnmapped,
+      applicableCount: preview.applicableCount,
+      existingEntityCount: preview.existingEntityCount,
+      newEntityCount: preview.newEntityCount,
+      skippedCount: preview.skippedCount,
+      skipReasons: preview.skipReasons,
+      samples: preview.samples,
+    });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.post('/api/radar/projects/:projectId/auto-normalize-apply', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    const preview = buildRadarAutoNormalizePreview(projectId);
+    const applyRows = preview.applicableRows.map((row) => ({
+      raw_item_id: row.raw_item_id,
+      suggested_unique_name: row.suggestedUniqueName,
+    }));
+    const result = db.applyRadarAutoNormalizeBySuggestedNames(
+      projectId,
+      applyRows,
+      String(project.object_type || 'item').trim() || 'item',
+    );
+    res.json(result);
   } catch (err) {
     badRequest(res, err.message);
   }
