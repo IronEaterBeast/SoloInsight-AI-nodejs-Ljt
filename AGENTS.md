@@ -78,7 +78,7 @@ npm run test:crawler
 5. `unique_name` 的粒度完全由人工决定，可以是游戏，也可以是游戏加商品类型。跨站统计只基于当前映射到有效 entity 的 `radar_raw_items.entity_id` / `unique_name` 聚合，不按 URL 聚合，未归一化条目不能进入统计。
 6. 带 `normalized_url` 的链接型 raw item 映射时不按 `raw_name` 创建 alias，避免重复文本互相冲突；旧版无链接 raw item 的 alias 兼容逻辑可以继续保留。`unmap` 只清空当前映射；删除 entity 必须同步清空关联 raw item 映射并删除其 alias。
 7. XPath 为基础支持，真实复杂页面应先通过规则预览验证；若 XPath 提取异常，优先尝试 CSS selector，不要假设对所有真实 HTML 都可靠。
-8. `radar_observations` 可作为历史辅助记录保留，正式跨站统计不能改回依赖 observation 残留。雷达仍不调用 AI、不自动归一化，也不进入机会分析、向量去重或 AI 日志链路。
+8. `radar_observations` 可作为历史辅助记录保留，正式跨站统计不能改回依赖 observation 残留。雷达仍不调用 AI、不做语义自动归并，也不进入机会分析、向量去重或 AI 日志链路；用户确认触发的 URL 建议名批量归一化仅按链接生成名称。
 
 ## 数据与配置边界
 

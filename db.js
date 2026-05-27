@@ -2,7 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const config = require('./config');
-const { normalizeRadarName } = require('./radarExtractor');
 
 const dbPath = config.DB_PATH || './data/opportunity.db';
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -2607,6 +2606,31 @@ function softDeleteRadarProject(id) {
   };
 }
 
+function clearRadarProjectCollectedData(id) {
+  const projectId = Number(id);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error('invalid radar project id');
+  }
+
+  const clearData = db.transaction((pid) => {
+    const deletedObservations = db.prepare('DELETE FROM radar_observations WHERE project_id = ?').run(pid).changes;
+    const deletedAliases = db.prepare('DELETE FROM radar_entity_aliases WHERE project_id = ?').run(pid).changes;
+    const deletedRawItems = db.prepare('DELETE FROM radar_raw_items WHERE project_id = ?').run(pid).changes;
+    const deletedRuns = db.prepare('DELETE FROM radar_runs WHERE project_id = ?').run(pid).changes;
+    const deletedEntities = db.prepare('DELETE FROM radar_entities WHERE project_id = ?').run(pid).changes;
+
+    return {
+      deletedRuns,
+      deletedRawItems,
+      deletedEntities,
+      deletedAliases,
+      deletedObservations,
+    };
+  });
+
+  return clearData(projectId);
+}
+
 function createRadarSource(data = {}) {
   const projectId = Number(data.project_id ?? data.projectId);
   if (!Number.isInteger(projectId) || projectId <= 0) {
@@ -3587,8 +3611,6 @@ function applyRadarAutoNormalizeBySuggestedNames(projectId, rows = [], defaultEn
       createdEntityCount: 0,
       mappedToNewCount: 0,
       skippedCount: 0,
-      conflictAliasCount: 0,
-      invalidAliasCount: 0,
       errors: [],
     };
     const entityCache = new Map();
@@ -3614,21 +3636,6 @@ function applyRadarAutoNormalizeBySuggestedNames(projectId, rows = [], defaultEn
         AND entity_id IS NULL
       LIMIT 1
     `);
-    const getAliasByNormalizedNameStmt = db.prepare(`
-      SELECT *
-      FROM radar_entity_aliases
-      WHERE project_id = ?
-        AND normalized_raw_name = ?
-      LIMIT 1
-    `);
-    const getEntityByIdAndProjectStmt = db.prepare(`
-      SELECT *
-      FROM radar_entities
-      WHERE id = ?
-        AND project_id = ?
-        AND deleted_at IS NULL
-      LIMIT 1
-    `);
 
     for (const row of inputRows) {
       const rawItemId = Number(row?.raw_item_id);
@@ -3645,40 +3652,13 @@ function applyRadarAutoNormalizeBySuggestedNames(projectId, rows = [], defaultEn
         result.errors.push(`raw_item_not_unmapped:${rawItemId}`);
         continue;
       }
-
-      const normalizedRawName = String(rawItem.normalized_raw_name || '').trim() || normalizeRadarName(rawItem.raw_name || '');
-      if (!normalizedRawName) {
+      if (!String(rawItem.normalized_url || rawItem.raw_url || '').trim()) {
         result.skippedCount += 1;
-        result.errors.push(`normalized_raw_name_missing:${rawItemId}`);
+        result.errors.push(`raw_item_without_url:${rawItemId}`);
         continue;
       }
 
-      const aliasRow = getAliasByNormalizedNameStmt.get(targetProjectId, normalizedRawName);
-      let entityRef = null;
-      if (aliasRow) {
-        const aliasEntity = getEntityByIdAndProjectStmt.get(Number(aliasRow.entity_id), targetProjectId);
-        if (!aliasEntity) {
-          result.invalidAliasCount += 1;
-          result.skippedCount += 1;
-          result.errors.push(`invalid_alias:${rawItemId}`);
-          continue;
-        }
-        const existingEntityByName = getActiveEntityByNameStmt.get(targetProjectId, uniqueName) || null;
-        if (existingEntityByName && Number(existingEntityByName.id) !== Number(aliasEntity.id)) {
-          result.conflictAliasCount += 1;
-          result.skippedCount += 1;
-          result.errors.push(`alias_conflict:${rawItemId}`);
-          continue;
-        }
-        entityRef = { entity: aliasEntity, isNewEntity: false };
-        entityCache.set(uniqueName, entityRef);
-      }
-      if (!entityRef) {
-        const cached = entityCache.get(uniqueName) || null;
-        if (cached) {
-          entityRef = cached;
-        }
-      }
+      let entityRef = entityCache.get(uniqueName) || null;
       if (!entityRef) {
         const existingEntityByName = getActiveEntityByNameStmt.get(targetProjectId, uniqueName) || null;
         if (existingEntityByName) {
@@ -3697,23 +3677,6 @@ function applyRadarAutoNormalizeBySuggestedNames(projectId, rows = [], defaultEn
           result.createdEntityCount += 1;
         }
         entityCache.set(uniqueName, entityRef);
-      }
-
-      try {
-        upsertRadarEntityAlias({
-          project_id: targetProjectId,
-          entity_id: entityRef.entity.id,
-          raw_name: rawItem.raw_name,
-          normalized_raw_name: normalizedRawName,
-        });
-      } catch (err) {
-        if (err.message === 'radar alias conflict') {
-          result.conflictAliasCount += 1;
-          result.skippedCount += 1;
-          result.errors.push(`alias_conflict:${rawItemId}`);
-          continue;
-        }
-        throw err;
       }
 
       setRadarRawItemEntity(rawItem.id, entityRef.entity.id);
@@ -4082,6 +4045,7 @@ module.exports = {
   getRadarProject,
   updateRadarProject,
   softDeleteRadarProject,
+  clearRadarProjectCollectedData,
   createRadarSource,
   listRadarSources,
   listEnabledRadarSources,

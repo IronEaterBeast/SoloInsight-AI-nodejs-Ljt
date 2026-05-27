@@ -1297,6 +1297,28 @@ app.delete('/api/radar/projects/:id', (req, res) => {
   res.json({ ok: true, result });
 });
 
+app.delete('/api/radar/projects/:projectId/collected-data', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+  if (!req.body || req.body.confirm !== true) {
+    return badRequest(res, 'confirm is required');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    const result = db.clearRadarProjectCollectedData(projectId);
+    res.json({ ok: true, result });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
 app.get('/api/radar/projects/:projectId/sources', (req, res) => {
   const projectId = Number(req.params.projectId);
   if (!Number.isInteger(projectId) || projectId <= 0) {

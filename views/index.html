@@ -870,7 +870,7 @@
     <section id="panel-radar" class="panel">
       <div class="section">
         <h2>垂直市场雷达</h2>
-        <p class="meta">第一版支持项目配置、规则测试和手动采集；不支持定时任务，不自动归一化，不调用 AI。</p>
+        <p class="meta">支持项目配置、规则测试、手动采集和经确认的 URL 建议名批量归一化；不支持定时任务，不调用 AI。</p>
         <div class="toolbar" id="radarProjectToolbar">
           <button type="button" id="openRadarProjectBtn">新建项目</button>
         </div>
@@ -883,6 +883,7 @@
             <div class="toolbar">
               <button type="button" class="secondary" id="backToRadarProjectsBtn">返回项目列表</button>
               <button type="button" id="runRadarProjectBtn">运行一次采集</button>
+              <button type="button" class="danger" id="clearRadarProjectDataBtn">清空本项目已采集数据</button>
             </div>
             <h3>项目概览</h3>
             <p class="meta">第一版为手动触发，不是定时任务。</p>
@@ -961,8 +962,8 @@
             <h3>待归一化条目</h3>
             <div class="help-box">
               <div><strong>说明：</strong>raw link 是原始发现证据；unique_name 由人工制定，系统不会自动判断别名。</div>
-              <div>统计以 unique_name 为准；不做相似名称推荐、不做自动归并。</div>
-              <div>链接型条目逐条映射；旧版无链接条目的 alias 兼容数据在取消映射时会保留。</div>
+              <div>统计以 unique_name 为准；URL 建议名批量归一化只按链接生成名称，不按重复显示文本合并。</div>
+              <div>链接型条目不使用 alias；旧版无链接条目的 alias 兼容数据在取消映射时会保留。</div>
             </div>
             <form id="radarRawItemFilterForm" style="margin-top: 12px;">
               <label class="row">
@@ -1214,6 +1215,21 @@
           <button type="button" class="secondary" id="cancelRadarProjectBtn">取消</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="clearRadarProjectDataModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="clearRadarProjectDataTitle">
+    <div class="modal">
+      <h3 id="clearRadarProjectDataTitle">清空雷达项目已采集数据</h3>
+      <p id="clearRadarProjectDataMessage" class="meta"></p>
+      <label class="row">
+        <input id="clearRadarProjectDataConfirm" type="checkbox">
+        <span class="meta">我确认要删除本项目全部运行记录、raw items、unique_name、alias 和跨站分布结果；采集源、页面与提取规则会保留。</span>
+      </label>
+      <div class="actions" style="margin-top: 14px;">
+        <button id="confirmClearRadarProjectDataBtn" class="danger" disabled>确认清空</button>
+        <button id="cancelClearRadarProjectDataBtn" class="secondary">取消</button>
+      </div>
     </div>
   </div>
 
@@ -2224,6 +2240,61 @@ uniqueLinks`;
           loadRadarRecentRawItems(),
           loadRadarEntityDistribution(1),
         ]).catch((err) => showRadarNotice(`刷新雷达展示数据失败：${err.message}`, 'error'));
+      }
+    }
+
+    function openClearRadarProjectDataModal() {
+      const project = state.currentRadarProject;
+      if (!project) return;
+      $('#clearRadarProjectDataMessage').textContent = `将清空雷达项目「${project.name}」的采集和归一化结果。完成后可保留现有配置并重新采集。`;
+      $('#clearRadarProjectDataConfirm').checked = false;
+      $('#confirmClearRadarProjectDataBtn').disabled = true;
+      $('#confirmClearRadarProjectDataBtn').textContent = '确认清空';
+      $('#clearRadarProjectDataModal').classList.add('active');
+    }
+
+    function closeClearRadarProjectDataModal() {
+      $('#clearRadarProjectDataModal').classList.remove('active');
+    }
+
+    async function clearRadarProjectCollectedData() {
+      const projectId = state.currentRadarProjectId;
+      const button = $('#confirmClearRadarProjectDataBtn');
+      if (!projectId || !$('#clearRadarProjectDataConfirm').checked || !button) return;
+      button.disabled = true;
+      button.textContent = '清空中...';
+
+      try {
+        const response = await api(`/api/radar/projects/${projectId}/collected-data`, {
+          method: 'DELETE',
+          body: JSON.stringify({ confirm: true }),
+        });
+        const result = response.result || {};
+        closeClearRadarProjectDataModal();
+        $('#clearRadarProjectDataConfirm').checked = false;
+        $('#confirmClearRadarProjectDataBtn').disabled = true;
+        $('#confirmClearRadarProjectDataBtn').textContent = '确认清空';
+        $('#radarRunResult').innerHTML = '';
+        // 清空后主动回到待归一化初始筛选状态，避免误以为仍可沿用旧批量预览上下文。
+        state.radarRawItemOnlyUnmapped = true;
+        state.radarRawItemQuery = '';
+        $('#radarOnlyUnmappedChk').checked = true;
+        $('#radarRawItemQueryInput').value = '';
+        $('#radarAutoNormalizeByUrlBtn').disabled = false;
+        await Promise.all([
+          loadRadarProjectSummary(),
+          loadRadarEntities(),
+          loadRadarRawItems(1),
+          loadRadarRecentRawItems(),
+          loadRadarEntityDistribution(1),
+        ]);
+        showRadarNotice(
+          `项目数据已清空：raw item ${result.deletedRawItems || 0} 条，entity ${result.deletedEntities || 0} 个，运行记录 ${result.deletedRuns || 0} 条。`,
+        );
+      } catch (err) {
+        showRadarNotice(`清空项目数据失败：${err.message}`, 'error');
+        button.disabled = false;
+        button.textContent = '确认清空';
       }
     }
 
@@ -3836,6 +3907,15 @@ uniqueLinks`;
     });
     $('#backToRadarProjectsBtn').addEventListener('click', backToRadarProjects);
     $('#runRadarProjectBtn').addEventListener('click', runRadarProjectOnce);
+    $('#clearRadarProjectDataBtn').addEventListener('click', openClearRadarProjectDataModal);
+    $('#clearRadarProjectDataConfirm').addEventListener('change', (event) => {
+      $('#confirmClearRadarProjectDataBtn').disabled = !event.currentTarget.checked;
+    });
+    $('#confirmClearRadarProjectDataBtn').addEventListener('click', clearRadarProjectCollectedData);
+    $('#cancelClearRadarProjectDataBtn').addEventListener('click', closeClearRadarProjectDataModal);
+    $('#clearRadarProjectDataModal').addEventListener('click', (event) => {
+      if (event.target.id === 'clearRadarProjectDataModal') closeClearRadarProjectDataModal();
+    });
     $('#radarSourceForm').addEventListener('submit', submitRadarSource);
     $('#cancelRadarSourceEditBtn').addEventListener('click', resetRadarSourceForm);
     $('#radarPageForm').addEventListener('submit', submitRadarPage);

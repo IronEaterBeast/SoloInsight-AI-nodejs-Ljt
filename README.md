@@ -377,7 +377,7 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 1. 创建项目，设置对象类型；在项目内新增采集源和一个或多个列表页面。
 2. 为页面保存 CSS 或 XPath 链接提取规则；可先点击“测试规则”预览，不写入数据库。
 3. 点击“运行一次采集”，系统通过真实 Chrome 打开已启用页面，提取 `raw_name`、`raw_url` 与 `normalized_url` 并写入 `radar_raw_items`；原始去重依据链接而不是文本。
-4. 在“待归一化条目”中将 raw item 映射到已有或新建的 `unique_name`。
+4. 在“待归一化条目”中逐条映射，或先预览后使用“按 URL 建议名批量归一化”将链接路径生成的名称映射到 entity。
 5. 在“新发现”和“跨站分布”中查看结果；跨站分布只统计已人工归一化条目。
 
 当前版本的边界：
@@ -385,10 +385,12 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 - 仅支持手动触发，不支持定时任务；运行接口返回 JSON，尚未接入“采集管理”的 preflight/SSE 人工确认流程。
 - 雷达采集不调用 AI，不使用机会评分、硬过滤或向量去重。
 - `normalized_url` 是由链接自动生成的原始去重字段，不是 `unique_name`；跨站统计仍按人工映射后的 entity 聚合，不按 URL 聚合。
+- URL 建议名批量归一化只按每条链接生成的 `unique_name` 映射，不读取或写入 `radar_entity_aliases`；alias 仅用于无链接旧数据兼容。
 - XPath 为基础选择器支持，复杂真实页面建议先运行“测试规则”；结果异常时优先改用 CSS selector。
 - `radar_raw_items` 保留采集历史及首次/最近出现时间；同一来源下相同 `normalized_url` 重复采集会更新出现次数。
 - “取消映射”仅将 raw item 设为未归一化；旧版无链接条目已有的 alias 兼容记录会保留。
 - 删除 entity 是更强操作：会将指向它的 raw item 重新设为未归一化，并删除其 alias；历史运行和 observation 可以保留。
+- 项目详情中的“清空本项目已采集数据”会删除该项目的运行、raw item、entity、alias 与 observation 结果，但保留来源、页面和提取规则，供重新采集。
 - 页面没有提取到任何 item 时不会写入垃圾 raw item；登录/验证提示页会作为失败结果呈现。
 
 ## Source Type
@@ -611,7 +613,10 @@ speed * 0.13 +
 | PUT/DELETE | `/api/radar/extract-rules/:id` | 更新或删除提取规则 |
 | POST | `/api/radar/pages/:pageId/extract-test` | 使用已保存或临时链接规则预览 `raw_name`、`raw_url`、`normalized_url`，不入库 |
 | POST | `/api/radar/projects/:projectId/run` | 手动运行启用页面采集，按规范链接写入/更新 raw items，返回 JSON |
+| DELETE | `/api/radar/projects/:projectId/collected-data` | 清空当前项目的雷达结果数据，保留采集配置；要求 `confirm: true` |
 | GET | `/api/radar/projects/:projectId/raw-items` | 分页查询 raw items，支持未归一化筛选与关键词 |
+| POST | `/api/radar/projects/:projectId/auto-normalize-preview` | 预览按 URL 建议名批量归一化统计和样例，不写库 |
+| POST | `/api/radar/projects/:projectId/auto-normalize-apply` | 事务执行按 URL 建议名批量归一化，不使用名称 alias |
 | GET/POST | `/api/radar/projects/:projectId/entities` | 列出/创建规范 entity |
 | PUT/DELETE | `/api/radar/entities/:id` | 更新或删除 entity；删除会解除 raw item 映射并清理 alias |
 | POST | `/api/radar/raw-items/:rawItemId/map` | 将 raw item 映射到已有或新建 entity；链接型条目不按重复文本建 alias |
