@@ -923,6 +923,7 @@
               <button type="submit" id="submitRadarRuleBtn">保存规则</button>
               <button type="button" class="secondary" id="cancelRadarRuleEditBtn" style="display: none;">取消编辑</button>
             </form>
+            <div id="radarSelectorConsoleSnippets" style="margin-top: 12px;"></div>
             <div id="radarExtractTestResult" style="margin-top: 12px;"></div>
             <div id="radarExtractRuleList" class="grid" style="margin-top: 14px;"></div>
           </div>
@@ -1734,7 +1735,8 @@
             <div class="source-item" style="margin-top: 10px;">
               ${item.selector_text
                 ? `<div class="meta">selector_type：${escapeHtml(item.selector_type || 'css')}</div>
-                   <div class="meta">selector_text：${escapeHtml(item.selector_text)}</div>`
+                   <div class="meta">selector_text：${escapeHtml(item.selector_text)}</div>
+                   ${buildRadarSelectorConsoleSnippetsHtml(item.selector_type || 'css', item.selector_text, '已保存规则的控制台调试代码')}`
                 : `<div class="meta">兼容旧规则 item_selector：${escapeHtml(item.item_selector || '-')}</div>`}
               <div class="meta">状态：${item.is_active === 0 ? '停用' : '启用'}</div>
               <div class="actions">
@@ -1987,6 +1989,7 @@
       form.is_active.checked = rule.is_active !== 0;
       $('#submitRadarRuleBtn').textContent = '保存修改';
       $('#cancelRadarRuleEditBtn').style.display = '';
+      renderRadarSelectorConsoleSnippets();
     }
 
     function resetRadarRuleForm() {
@@ -1996,6 +1999,88 @@
       $('#radarExtractRuleForm').is_active.checked = true;
       $('#submitRadarRuleBtn').textContent = '保存规则';
       $('#cancelRadarRuleEditBtn').style.display = 'none';
+      renderRadarSelectorConsoleSnippets();
+    }
+
+    function buildCssConsoleScript(selectorText, withOutline = false) {
+      const escaped = JSON.stringify(selectorText || '');
+      return `const nodes = [...document.querySelectorAll(${escaped})];
+
+const links = [];
+for (const node of nodes) {
+  if (!node) continue;
+  const link = node.tagName === 'A' ? node : node.querySelector?.('a');
+  if (link && link.href) links.push(link);
+}
+
+const uniqueLinks = [...new Map(
+  links.map(a => [a.href, a])
+).values()];
+${withOutline ? `
+uniqueLinks.forEach(e => e.style.outline = '3px solid red');` : ''}
+
+uniqueLinks`;
+    }
+
+    function buildXpathConsoleScript(selectorText, withOutline = false) {
+      const escaped = JSON.stringify(selectorText || '');
+      return `const snapshot = document.evaluate(
+  ${escaped},
+  document,
+  null,
+  XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+  null
+);
+
+const links = [];
+for (let i = 0; i < snapshot.snapshotLength; i += 1) {
+  const node = snapshot.snapshotItem(i);
+  if (!node) continue;
+  const link = node.tagName === 'A' ? node : node.querySelector?.('a');
+  if (link && link.href) links.push(link);
+}
+
+const uniqueLinks = [...new Map(
+  links.map(a => [a.href, a])
+).values()];
+${withOutline ? `
+uniqueLinks.forEach(e => e.style.outline = '3px solid red');` : ''}
+
+uniqueLinks`;
+    }
+
+    function buildRadarSelectorConsoleSnippetsHtml(selectorType, selectorText, title) {
+      const type = String(selectorType || 'css').trim().toLowerCase();
+      const builder = type === 'xpath' ? buildXpathConsoleScript : buildCssConsoleScript;
+      const previewScript = builder(selectorText, false);
+      const outlineScript = builder(selectorText, true);
+      return `
+        <div class="help-box" style="margin-top: 10px;">
+          <div><strong>${escapeHtml(title)}（${escapeHtml(type.toUpperCase())}）</strong></div>
+          <div class="meta">把下面代码复制到浏览器 F12 Console，可验证当前规则命中了哪些链接元素。</div>
+        </div>
+        <div style="margin-top: 8px;">
+          <div class="meta" style="margin-bottom: 6px;">1. 查看选择器选中的唯一链接元素：</div>
+          <textarea readonly rows="8">${escapeHtml(previewScript)}</textarea>
+        </div>
+        <div style="margin-top: 8px;">
+          <div class="meta" style="margin-bottom: 6px;">2. 给选中元素加红框：</div>
+          <textarea readonly rows="9">${escapeHtml(outlineScript)}</textarea>
+        </div>
+      `;
+    }
+
+    function renderRadarSelectorConsoleSnippets() {
+      const form = $('#radarExtractRuleForm');
+      const host = $('#radarSelectorConsoleSnippets');
+      if (!form || !host) return;
+      const selectorType = String(form.selector_type.value || 'css').trim().toLowerCase();
+      const selectorText = String(form.selector_text.value || '').trim();
+      if (!selectorText) {
+        host.innerHTML = '<div class="meta">填写选择器后，这里会生成可在浏览器 F12 Console 运行的调试代码。</div>';
+        return;
+      }
+      host.innerHTML = buildRadarSelectorConsoleSnippetsHtml(selectorType, selectorText, '当前输入的控制台调试代码');
     }
 
     async function deleteRadarExtractRule(id) {
@@ -3535,6 +3620,8 @@
     });
     $('#testRadarRuleBtn').addEventListener('click', runRadarExtractTest);
     $('#radarExtractRuleForm').addEventListener('submit', submitRadarExtractRule);
+    $('#radarExtractRuleForm').selector_type.addEventListener('change', renderRadarSelectorConsoleSnippets);
+    $('#radarExtractRuleForm').selector_text.addEventListener('input', renderRadarSelectorConsoleSnippets);
     $('#submitRadarRuleBtn').addEventListener('click', (event) => {
       event.preventDefault();
       const form = $('#radarExtractRuleForm');
@@ -3546,6 +3633,7 @@
       }).catch((err) => showRadarNotice(`保存提取规则失败：${err.message}`, 'error'));
     });
     $('#cancelRadarRuleEditBtn').addEventListener('click', resetRadarRuleForm);
+    renderRadarSelectorConsoleSnippets();
     $('#radarRawItemFilterForm').addEventListener('submit', async (event) => {
       event.preventDefault();
       state.radarRawItemOnlyUnmapped = $('#radarOnlyUnmappedChk').checked;
