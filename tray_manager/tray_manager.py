@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pystray
@@ -81,6 +82,47 @@ def show_notification(title: str, message: str) -> None:
         pass
 
 
+def kill_old_server_on_port_4000() -> int:
+    """Kill existing LISTEN process(es) on port 4000 to avoid stale server conflicts."""
+    killed = 0
+    try:
+        output = subprocess.check_output(["netstat", "-ano", "-p", "TCP"], text=True, encoding="utf-8", errors="ignore")
+    except Exception:
+        return killed
+
+    pids: set[int] = set()
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        local_address = parts[1]
+        state = parts[3]
+        pid_text = parts[4]
+        if not local_address.endswith(":4000"):
+            continue
+        if state.upper() != "LISTENING":
+            continue
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            continue
+        if pid > 0:
+            pids.add(pid)
+
+    for pid in pids:
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            killed += 1
+        except Exception:
+            continue
+    return killed
+
+
 def run_bat_in_thread(bat_path: Path) -> None:
     def _run() -> None:
         try:
@@ -104,6 +146,10 @@ def start_npm_service(icon=None, item=None) -> None:
         if npm_process is not None and npm_process.poll() is None:
             show_notification("Service status", "npm service is already running.")
             return
+        killed = kill_old_server_on_port_4000()
+        if killed > 0:
+            # Give Windows a moment to release the port before starting a fresh service.
+            time.sleep(0.4)
 
         try:
             npm_process = subprocess.Popen(
@@ -157,6 +203,7 @@ def open_manage_page(icon=None, item=None) -> None:
 def quit_app(icon: pystray.Icon, item=None) -> None:
     del item
     stop_npm_service()
+    kill_old_server_on_port_4000()
     icon.stop()
 
 

@@ -26,6 +26,17 @@ if errorlevel 1 (
 )
 
 echo [INFO] Starting SoloInsight AI tray manager...
+echo [INFO] Cleaning old server process on port 4000...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$lines = netstat -ano -p tcp | Select-String ':4000';" ^
+  "foreach ($line in $lines) {" ^
+  "  $text = $line.ToString().Trim();" ^
+  "  if ($text -match '\sLISTENING\s+(\d+)$') {" ^
+  "    $targetPid = [int]$Matches[1];" ^
+  "    if ($targetPid -gt 0 -and $targetPid -ne $PID) { taskkill /F /T /PID $targetPid | Out-Null }" ^
+  "  }" ^
+  "}" ^
+  "exit 0"
 start "" pythonw tray_manager\tray_manager.py
 if errorlevel 1 (
     echo [ERROR] Failed to start tray manager.

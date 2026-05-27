@@ -6,7 +6,7 @@
 
 ## 1. 项目目标
 
-这是一个运行在 Windows 本机的个人创业机会情报系统。用户在 Web UI 管理网页采集源，系统连接已经登录的真实 Chrome 浏览器采集页面，将帖子正文清洗成轻量 HTML 后送给 OpenAI-compatible AI 接口分析，再通过本地规则、评分和向量相似度去重形成可查看、可标记的机会库。系统另有独立的“垂直市场雷达”流程，用于从列表页面采集对象名称、人工归一化并统计跨站分布；该流程当前不调用 AI。
+这是一个运行在 Windows 本机的个人创业机会情报系统。用户在 Web UI 管理网页采集源，系统连接已经登录的真实 Chrome 浏览器采集页面，将帖子正文清洗成轻量 HTML 后送给 OpenAI-compatible AI 接口分析，再通过本地规则、评分和向量相似度去重形成可查看、可标记的机会库。系统另有独立的“垂直市场雷达”流程，用于从列表或 marketplace 页面发现新增链接、保留原始链接证据，再由用户人工定义 `unique_name` 并统计跨站分布；该流程当前不调用 AI。
 
 系统解决的不是通用爬虫问题，而是以下闭环：
 
@@ -28,7 +28,7 @@
 | 前端 | 单文件原生 HTML/CSS/JavaScript：`views/index.html` |
 | 持久化 | SQLite、`better-sqlite3` |
 | 网页采集 | Playwright，通过 CDP 连接外部 Chrome |
-| 正文处理 | `cheerio` |
+| 正文与雷达提取 | `cheerio`；雷达 XPath 路径另使用轻量 `xpath` 与 `@xmldom/xmldom` |
 | AI 调用 | `openai` SDK，兼容多 endpoint |
 | 相似度去重 | `@xenova/transformers` 本地 embedding 模型 |
 
@@ -87,7 +87,7 @@ node scripts/test-radar-extractor.js
 | `urlRewriter.js` | URL 正则替换、有效 URL 校验、替换后去重 | 发现链路和测试链路 |
 | `urlFilter.js` | URL include/exclude 规则执行 | 发现链路和规则 UI |
 | `regexPattern.js` | 支持普通正则字符串与 `/pattern/flags` 格式 | 所有 URL 规则 |
-| `radarExtractor.js` | 雷达列表项提取、名称规范化和链接解析 | 雷达页面规则与 raw item 写入 |
+| `radarExtractor.js` | 雷达 CSS/XPath 链接提取、显示文本处理与 `normalized_url` 规范化 | 雷达页面规则、raw link 去重与 raw item 写入 |
 | `views/index.html` | 全部页面 UI、fetch/SSE 客户端逻辑、弹窗与渲染 | API 契约变化 |
 | `config.js` | 运行配置与 endpoint 池 | 属于秘密文件，不应对外分享原文 |
 | `fake-site/` | 离线回归用列表页、文章页及雷达手测页 | 采集/清洗/雷达改动验证 |
@@ -195,22 +195,28 @@ getDueObservedUrls(source, max_pages, observation_delay_hours)
 ```text
 radar_projects
  -> radar_sources + radar_pages
- -> radar_extract_rules
- -> POST /api/radar/pages/:pageId/extract-test       只预览，不写入
+ -> radar_extract_rules                               优先 selector_type + selector_text
+ -> POST /api/radar/pages/:pageId/extract-test       预览链接及 normalized_url，不写入
  -> POST /api/radar/projects/:projectId/run           手动运行启用页面
- -> radar_runs + radar_raw_items                      保存 raw_name/raw_url/出现次数
+ -> radar_runs + radar_raw_items                      按 raw link 身份保存/更新出现次数
  -> 人工 map 到 radar_entities(unique_name)
- -> radar_entity_aliases + radar_observations
- -> 基于 radar_raw_items 当前映射计算跨站分布
+ -> radar_observations；无链接旧数据可继续使用 radar_entity_aliases
+ -> 基于 radar_raw_items 当前 entity_id / unique_name 映射计算跨站分布
 ```
 
 重要语义：
 
-- `radarExtractor.js` 用 CSS selector 提取 `raw_name`/`raw_url`，仅做保守的名称规范化；系统不自动判断别名。
-- 正式运行没有提取到条目时不写 raw item，并会区分普通无匹配与疑似登录/验证页面。
+- 雷达监控的是页面链接新增，不是文本名称新增。`raw_name` 是链接显示文本，可以重复；`raw_url` 是绝对链接；`normalized_url` 是自动生成的技术去重字段，不是业务归一化名称。
+- 新规则优先使用 `selector_type = css | xpath` 与 `selector_text`。旧字段 `item_selector`、`name_selector`、`link_selector`、`attr_name` 仍保留，仅用于兼容历史规则。
+- `radarExtractor.js` 对新规则提取选择器命中的链接并返回 `raw_name`、`raw_url`、`normalized_url`；同一次提取按 `normalized_url` 去重。基础 XPath 支持应通过“测试规则”先验证，复杂真实页面结果异常时优先改用 CSS selector。
+- 正式运行只写入有可用 `normalized_url` 的链接项。同一 source 下相同 `normalized_url` 重复出现会更新 `last_seen_at`、`seen_count` 和本次 `run_id`，不会因所在 page 不同而新建 raw item；同名但链接不同的条目必须分别保留。
+- `unique_name` 完全由人工决定，可以按游戏或“游戏 + 商品类型”粒度建立，例如 `World of Warcraft`、`World of Warcraft Gold`、`World of Warcraft Accounts`、`Albion Online Silver` 或 `Path of Exile Boosting`。
+- 带 `normalized_url` 的链接型 raw item 在 map 时不再按 `raw_name` 创建 alias，使多个 `Gold` 可以映射到不同 `unique_name`；旧版无链接 raw item 的 alias 兼容逻辑仍保留。
+- 正式运行没有提取到可用链接时不写 raw item；选择器命中节点但没有 href 时会给出明确提示，并仍可区分普通无匹配与疑似登录/验证页面。
 - 当前运行接口是普通 JSON 请求，不是 SSE，也未接入原有 `runPreflight()`；取消只在请求真正中止或响应连接提前关闭时停止后续页面。
-- `unmap` 将 `radar_raw_items.entity_id` 设为 `NULL`，但保留 alias；删除 entity 会在同一操作中清空关联 raw item 映射并删除其 aliases。
-- `radar_observations` 是可保留的历史辅助记录；正式跨站分布依赖 `radar_raw_items.entity_id` 与未删除 entity，而不是 observation。
+- `unmap` 将 `radar_raw_items.entity_id` 设为 `NULL`；旧版无链接条目的已有 alias 兼容记录可保留。删除 entity 会在同一操作中清空关联 raw item 映射并删除其 aliases。
+- `radar_observations` 是可保留的历史辅助记录；正式跨站分布依赖 `radar_raw_items.entity_id` 与未删除 entity 的 `unique_name`，不是 URL，也不是 observation。
+- 雷达不调用 AI、不进行语义归并，也不进入机会分析、评分或向量去重流程。
 
 ## 5. 内容清洗契约
 
@@ -358,11 +364,11 @@ business_model, traffic_channel, risk_points
 | `radar_projects` | 雷达项目及对象类型 | 软删除字段 `deleted_at` |
 | `radar_sources` | 项目内雷达来源 | 归属 `project_id`，可启停/软删除 |
 | `radar_pages` | 来源内页面 URL | 归属项目和来源，可启停/软删除 |
-| `radar_extract_rules` | 页面 selector 配置 | 归属 `page_id` |
+| `radar_extract_rules` | CSS/XPath 链接提取规则 | 优先使用 `selector_type`/`selector_text`；旧 item/name/link/attr 字段仅兼容历史数据 |
 | `radar_runs` | 手动采集运行结果 | 记录运行状态及 raw item 数量 |
-| `radar_raw_items` | 原始名称和当前归一化映射 | 关联 source/page/run，可选 `entity_id` |
+| `radar_raw_items` | 原始链接证据和当前人工映射 | `raw_name` 可重复；同一 source 下按非空 `normalized_url` 去重；可选 `entity_id` |
 | `radar_entities` | 人工规范对象 `unique_name` | 项目内活动名称唯一，可软删除 |
-| `radar_entity_aliases` | 名称 alias 到 entity 的映射 | 项目内 `normalized_raw_name` 唯一 |
+| `radar_entity_aliases` | 旧版无链接 raw item 的 alias 兼容映射 | 链接型 raw item 不按重复 `raw_name` 自动建立 alias |
 | `radar_observations` | 已映射观察历史 | 仅作辅助历史，不作为正式分布统计依据 |
 
 ### 7.2 关键实体字段
@@ -411,6 +417,8 @@ business_model, traffic_channel, risk_points
 
 雷达映射约束：
 
+- `normalized_url` 由系统根据 `raw_url` 自动规范化生成，只负责 raw link 技术去重；它不等于用户定义的 `unique_name`。
+- 文本相同不代表 raw item 相同。例如多个 `Gold` 只要 `normalized_url` 不同，就应保留为独立 raw item 并允许映射到不同 entity。
 - `radar_raw_items` 不因 entity 删除而删除；entity 被删除时其 `entity_id` 会清空，使条目重新进入未归一化列表。
 - 查询 raw items 时只连接未删除的 `radar_entities`；即使旧数据仍残留已删除 `entity_id`，也不会显示已删除的 `unique_name`，且会被视为未归一化。
 - 删除 entity 不删除 `radar_runs` 或 `radar_observations`；两者可用于历史辅助查看。
@@ -480,16 +488,16 @@ business_model, traffic_channel, risk_points
 | `PUT/DELETE` | `/api/radar/sources/:id` | 修改或软删除来源 |
 | `GET/POST` | `/api/radar/projects/:projectId/pages` | 列出/创建采集页面 |
 | `PUT/DELETE` | `/api/radar/pages/:id` | 修改或软删除页面 |
-| `GET/POST` | `/api/radar/pages/:pageId/extract-rules` | 列出/创建页面提取规则 |
-| `PUT/DELETE` | `/api/radar/extract-rules/:id` | 修改或删除提取规则 |
-| `POST` | `/api/radar/pages/:pageId/extract-test` | 预览已保存或请求中给定的规则；不写库 |
-| `POST` | `/api/radar/projects/:projectId/run` | 手动运行启用页面并返回 JSON 统计 |
-| `GET` | `/api/radar/projects/:projectId/raw-items` | 分页读取 raw items，可过滤未归一化 |
+| `GET/POST` | `/api/radar/pages/:pageId/extract-rules` | 列出/创建规则；新规则传 `selector_type` 与 `selector_text`，旧 selector 字段仅兼容 |
+| `PUT/DELETE` | `/api/radar/extract-rules/:id` | 修改或删除链接提取规则 |
+| `POST` | `/api/radar/pages/:pageId/extract-test` | 预览 `raw_name`/`raw_url`/`normalized_url`；不写库；无可用 href 会提示 |
+| `POST` | `/api/radar/projects/:projectId/run` | 手动运行启用页面；仅写有规范 URL 的 raw links 并返回 JSON 统计 |
+| `GET` | `/api/radar/projects/:projectId/raw-items` | 分页读取 raw links 及当前人工映射，可过滤未归一化 |
 | `GET/POST` | `/api/radar/projects/:projectId/entities` | 列出/创建规范实体 |
 | `PUT/DELETE` | `/api/radar/entities/:id` | 修改/删除实体；删除同步解除映射和删除 alias |
-| `POST` | `/api/radar/raw-items/:rawItemId/map` | 映射到已有或新建 entity |
-| `POST` | `/api/radar/raw-items/:rawItemId/unmap` | 取消当前映射，保留 alias |
-| `GET` | `/api/radar/projects/:projectId/entities/distribution` | 按当前映射读取跨站分布 |
+| `POST` | `/api/radar/raw-items/:rawItemId/map` | 映射到已有或新建 entity；链接型条目不按 `raw_name` 建 alias |
+| `POST` | `/api/radar/raw-items/:rawItemId/unmap` | 取消当前映射；旧版无链接条目的兼容 alias 可保留 |
+| `GET` | `/api/radar/projects/:projectId/entities/distribution` | 按当前 `entity_id` / `unique_name` 映射读取分布，不按 URL 聚合 |
 | `GET` | `/api/radar/projects/:projectId/summary` | 获取项目汇总计数 |
 
 ### 8.4 机会、统计与设置
@@ -516,7 +524,7 @@ business_model, traffic_channel, risk_points
 | --- | --- |
 | 机会情报 | 筛选/分页机会、查看来源、标签与拒绝原因、手动新增机会 |
 | 采集管理 | 采集源、规则、人工确认、发现/分析触发、SSE 日志 |
-| 垂直市场雷达 | 雷达项目、来源/页面/selector、手动运行、人工归一化与跨站分布 |
+| 垂直市场雷达 | 雷达项目、来源/页面、CSS/XPath 链接 selector、raw link 手动映射与 `unique_name` 跨站分布 |
 | 设置/统计区域 | endpoint 脱敏展示和检测、数据库重置、总体与采集源统计 |
 
 前端通过统一 `api()` 封装普通 JSON 请求，通过 `postSse()` 读取采集任务事件流。新增 API 字段时应检查：
@@ -526,7 +534,7 @@ business_model, traffic_channel, risk_points
 - SSE 日志是否会暴露不应显示或长期写日志的内容。
 - 删除、清空、重置等破坏性动作是否仍需确认。
 
-雷达页面通过普通 `api()` 请求处理，不使用 `postSse()`。不要将其运行中的客户端连接判定写成 `req.close` 即取消：普通 POST 请求读取结束即可触发请求关闭事件；当前实现以请求 `aborted` 或未完成响应的 `res.close` 判断真正中断。
+雷达页面通过普通 `api()` 请求处理，不使用 `postSse()`。新规则表单提交 `selector_type` / `selector_text`，提取预览和待归一化条目展示链接及 `normalized_url`；后者只是原始去重证据，跨站视图仍展示人工 `unique_name` 聚合。不要将其运行中的客户端连接判定写成 `req.close` 即取消：普通 POST 请求读取结束即可触发请求关闭事件；当前实现以请求 `aborted` 或未完成响应的 `res.close` 判断真正中断。
 
 ## 10. 配置与秘密处理
 
@@ -560,8 +568,9 @@ business_model, traffic_channel, risk_points
 5. AI 内容会通过 SSE 展示并写入运行日志。研究隐私、脱敏、多用户或外部部署功能时，应优先重新评估日志策略。
 6. 向量失败时系统会继续按新机会入库，不带向量的机会以后不会参与相似度匹配。研究去重质量或离线补向量功能时要处理这种历史数据。
 7. 手动机会故意不与自动机会合并。任何自动聚合/编辑能力都必须避免覆盖 `manual_notes` 或用户人工判断。
-8. 雷达当前是开发版手动流程：`run` 未接入原有 preflight/SSE，未支持定时任务，也未自动归一化；扩展真实站点运行前需明确人工确认和取消语义。
+8. 雷达当前是开发版手动链接发现流程：`run` 未接入原有 preflight/SSE，未支持定时任务，也不会自动生成 `unique_name` 或语义归并；扩展真实站点运行前需明确人工确认和取消语义。
 9. 设置页数据库重置的当前清理表集合不含 `radar_*`。进行雷达回归时不要把重置按钮当作雷达数据清理工具，优先使用隔离数据库。
+10. 雷达 XPath 为基础支持。应先用 `extract-test` 验证具体页面；复杂真实 HTML 若提取结果异常，优先采用 CSS selector，不应假定 XPath 对所有站点 DOM 都稳定兼容。
 
 ## 12. 新功能设计落点
 
@@ -622,7 +631,7 @@ business_model, traffic_channel, risk_points
 | --- | --- |
 | 普通 JS 逻辑 | 对改动 JS 文件运行 `node --check <file>` |
 | URL 规则/采集/清洗 | 启动 `npm run fake-site`，调用相关测试接口或执行 `npm run test:crawler` |
-| 垂直市场雷达 | 运行 `node scripts/test-radar-extractor.js`；启动 fake-site 并按 `fake-site/RADAR_TEST_PAGES.md` 验证规则预览、运行、归一化及分布 |
+| 垂直市场雷达 | 运行 `node scripts/test-radar-extractor.js`；使用 `radar-marketplace-links.html` 验证 CSS/XPath 预览、重复 `Gold` 链接分离、重复运行 URL 去重、分别映射到 `World of Warcraft Gold` / `World of Warcraft Accounts` 后仍按 `unique_name` 分布 |
 | API/UI/数据库 | 启动 `npm start`，手工检查相关 API 与页面操作 |
 | AI 输出或 endpoint | 明确是否具备有效 API 配置；检查检测接口与一条正式分析日志 |
 | 向量逻辑 | 明确模型是否已缓存或允许下载；测试新建与相似复用两条路径 |

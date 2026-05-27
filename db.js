@@ -426,7 +426,9 @@ const timestampTableDefinitions = {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         project_id INTEGER NOT NULL,
         page_id INTEGER NOT NULL,
-        item_selector TEXT NOT NULL,
+        selector_type TEXT DEFAULT 'css',
+        selector_text TEXT DEFAULT '',
+        item_selector TEXT DEFAULT '',
         name_selector TEXT DEFAULT '',
         link_selector TEXT DEFAULT '',
         attr_name TEXT DEFAULT '',
@@ -466,6 +468,7 @@ const timestampTableDefinitions = {
         run_id INTEGER,
         raw_name TEXT NOT NULL,
         raw_url TEXT DEFAULT '',
+        normalized_url TEXT DEFAULT '',
         normalized_raw_name TEXT DEFAULT '',
         first_seen_at INTEGER NOT NULL,
         last_seen_at INTEGER NOT NULL,
@@ -826,7 +829,9 @@ function initDb() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL,
       page_id INTEGER NOT NULL,
-      item_selector TEXT NOT NULL,
+      selector_type TEXT DEFAULT 'css',
+      selector_text TEXT DEFAULT '',
+      item_selector TEXT DEFAULT '',
       name_selector TEXT DEFAULT '',
       link_selector TEXT DEFAULT '',
       attr_name TEXT DEFAULT '',
@@ -870,6 +875,7 @@ function initDb() {
       run_id INTEGER,
       raw_name TEXT NOT NULL,
       raw_url TEXT DEFAULT '',
+      normalized_url TEXT DEFAULT '',
       normalized_raw_name TEXT DEFAULT '',
       first_seen_at INTEGER NOT NULL,
       last_seen_at INTEGER NOT NULL,
@@ -1386,6 +1392,8 @@ function initDb() {
   const radarExtractRuleMigrations = [
     ['project_id', 'INTEGER'],
     ['page_id', 'INTEGER'],
+    ['selector_type', "TEXT DEFAULT 'css'"],
+    ['selector_text', "TEXT DEFAULT ''"],
     ['item_selector', 'TEXT'],
     ['name_selector', "TEXT DEFAULT ''"],
     ['link_selector', "TEXT DEFAULT ''"],
@@ -1425,6 +1433,7 @@ function initDb() {
     ['run_id', 'INTEGER'],
     ['raw_name', 'TEXT'],
     ['raw_url', "TEXT DEFAULT ''"],
+    ['normalized_url', "TEXT DEFAULT ''"],
     ['normalized_raw_name', "TEXT DEFAULT ''"],
     ['first_seen_at', 'INTEGER'],
     ['last_seen_at', 'INTEGER'],
@@ -1436,7 +1445,6 @@ function initDb() {
       db.exec(`ALTER TABLE radar_raw_items ADD COLUMN ${column} ${definition}`);
     }
   }
-
   const radarEntityColumns = db.prepare('PRAGMA table_info(radar_entities)').all().map((column) => column.name);
   const radarEntityMigrations = [
     ['project_id', 'INTEGER'],
@@ -1488,6 +1496,10 @@ function initDb() {
   fixPreviouslyLocalParsedUtcTimestamps();
   normalizeTimestampSchemas();
   migrateTimestampColumns();
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_radar_raw_items_normalized_url
+      ON radar_raw_items(project_id, source_id, normalized_url);
+  `);
 }
 
 function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1) {
@@ -2904,20 +2916,27 @@ function createRadarExtractRule(data = {}) {
   }
   const projectId = Number(page.project_id);
 
+  const selectorType = String(data.selector_type || data.selectorType || 'css').trim().toLowerCase() || 'css';
+  if (!['css', 'xpath'].includes(selectorType)) {
+    throw new Error('radar extract rule selector_type must be css or xpath');
+  }
+  const selectorText = String(data.selector_text || data.selectorText || '').trim();
   const itemSelector = String(data.item_selector || data.itemSelector || '').trim();
-  if (!itemSelector) {
+  if (!selectorText && !itemSelector) {
     throw new Error('radar extract rule item_selector is required');
   }
 
   const now = nowTimestamp();
   const info = db.prepare(`
     INSERT INTO radar_extract_rules
-      (project_id, page_id, item_selector, name_selector, link_selector, attr_name, is_active, created_at, updated_at)
+      (project_id, page_id, selector_type, selector_text, item_selector, name_selector, link_selector, attr_name, is_active, created_at, updated_at)
     VALUES
-      (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     projectId,
     pageId,
+    selectorType,
+    selectorText,
     itemSelector,
     String(data.name_selector || data.nameSelector || ''),
     String(data.link_selector || data.linkSelector || ''),
@@ -2976,16 +2995,27 @@ function updateRadarExtractRule(id, data = {}) {
     throw new Error('radar page not found');
   }
 
+  const nextSelectorType = data.selector_type === undefined && data.selectorType === undefined
+    ? String(existing.selector_type || 'css').trim().toLowerCase() || 'css'
+    : String(data.selector_type || data.selectorType || 'css').trim().toLowerCase() || 'css';
+  if (!['css', 'xpath'].includes(nextSelectorType)) {
+    throw new Error('radar extract rule selector_type must be css or xpath');
+  }
+  const nextSelectorText = data.selector_text === undefined && data.selectorText === undefined
+    ? String(existing.selector_text || '').trim()
+    : String(data.selector_text || data.selectorText || '').trim();
   const nextItemSelector = data.item_selector === undefined && data.itemSelector === undefined
     ? String(existing.item_selector || '').trim()
     : String(data.item_selector || data.itemSelector || '').trim();
-  if (!nextItemSelector) {
+  if (!nextSelectorText && !nextItemSelector) {
     throw new Error('radar extract rule item_selector is required');
   }
 
   db.prepare(`
     UPDATE radar_extract_rules
     SET
+      selector_type = ?,
+      selector_text = ?,
       item_selector = ?,
       name_selector = ?,
       link_selector = ?,
@@ -2994,6 +3024,8 @@ function updateRadarExtractRule(id, data = {}) {
       updated_at = ?
     WHERE id = ?
   `).run(
+    nextSelectorType,
+    nextSelectorText,
     nextItemSelector,
     data.name_selector === undefined && data.nameSelector === undefined
       ? String(existing.name_selector || '')
@@ -3078,6 +3110,7 @@ function upsertRadarRawItem(data = {}) {
     : Number(data.run_id);
   const rawName = String(data.raw_name || '').trim();
   const rawUrl = String(data.raw_url || '').trim();
+  const normalizedUrl = String(data.normalized_url || '').trim();
   const normalizedName = String(data.normalized_raw_name || '').trim();
   const now = Number(data.seen_at) || nowTimestamp();
 
@@ -3090,22 +3123,31 @@ function upsertRadarRawItem(data = {}) {
   if (!Number.isInteger(pageId) || pageId <= 0) {
     throw new Error('invalid radar raw item page_id');
   }
-  if (!rawName) {
+  if (!rawName && !normalizedUrl) {
     throw new Error('radar raw item raw_name is required');
   }
-  if (!normalizedName) {
+  if (!normalizedUrl && !normalizedName) {
     throw new Error('radar raw item normalized_raw_name is required');
   }
 
-  const existing = db.prepare(`
-    SELECT *
-    FROM radar_raw_items
-    WHERE project_id = ?
-      AND source_id = ?
-      AND page_id = ?
-      AND normalized_raw_name = ?
-    LIMIT 1
-  `).get(projectId, sourceId, pageId, normalizedName);
+  const existing = normalizedUrl
+    ? db.prepare(`
+      SELECT *
+      FROM radar_raw_items
+      WHERE project_id = ?
+        AND source_id = ?
+        AND normalized_url = ?
+      LIMIT 1
+    `).get(projectId, sourceId, normalizedUrl)
+    : db.prepare(`
+      SELECT *
+      FROM radar_raw_items
+      WHERE project_id = ?
+        AND source_id = ?
+        AND page_id = ?
+        AND normalized_raw_name = ?
+      LIMIT 1
+    `).get(projectId, sourceId, pageId, normalizedName);
 
   if (existing) {
     db.prepare(`
@@ -3114,10 +3156,11 @@ function upsertRadarRawItem(data = {}) {
         run_id = ?,
         raw_name = ?,
         raw_url = ?,
+        normalized_url = ?,
         last_seen_at = ?,
         seen_count = COALESCE(seen_count, 0) + 1
       WHERE id = ?
-    `).run(runId, rawName, rawUrl, now, existing.id);
+    `).run(runId, rawName, rawUrl, normalizedUrl, now, existing.id);
     return {
       id: existing.id,
       created: false,
@@ -3133,6 +3176,7 @@ function upsertRadarRawItem(data = {}) {
         run_id,
         raw_name,
         raw_url,
+        normalized_url,
         normalized_raw_name,
         first_seen_at,
         last_seen_at,
@@ -3140,7 +3184,7 @@ function upsertRadarRawItem(data = {}) {
         entity_id
       )
     VALUES
-      (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
   `).run(
     projectId,
     sourceId,
@@ -3148,6 +3192,7 @@ function upsertRadarRawItem(data = {}) {
     runId,
     rawName,
     rawUrl,
+    normalizedUrl,
     normalizedName,
     now,
     now,
@@ -3228,6 +3273,7 @@ function getRadarRawItems(projectId, filters = {}) {
       ri.raw_name,
       ri.normalized_raw_name,
       ri.raw_url,
+      ri.normalized_url,
       ri.first_seen_at,
       ri.last_seen_at,
       ri.seen_count,

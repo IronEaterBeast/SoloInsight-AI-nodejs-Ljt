@@ -900,24 +900,22 @@
           <div class="section" style="margin-top: 14px;">
             <h3>提取规则</h3>
             <div class="help-box">
-              <div><strong>item_selector：</strong>列表项选择器。</div>
-              <div><strong>name_selector：</strong>列表项内部名称选择器。</div>
-              <div><strong>link_selector：</strong>列表项内部链接选择器。</div>
-              <div><strong>attr_name：</strong>从属性中取名称，例如 <code>title</code>、<code>aria-label</code>。</div>
+              <div>雷达监控的是页面链接新增。系统会提取选择器命中的链接文本和 href；文本可以重复，链接用于原始去重；跨站分布仍以人工归一化后的 <code>unique_name</code> 为准。</div>
+              <div><code>unique_name</code> 的粒度由人工决定，可以是游戏，也可以是游戏 + 商品类型，例如 <code>World of Warcraft Gold</code> / <code>World of Warcraft Accounts</code>。</div>
             </div>
-            <form id="radarRulePagePickerForm" style="margin-top: 12px;">
+            <div class="row" style="margin-top: 12px;">
               <select id="radarRulePageSelect" required>
                 <option value="">先选择页面</option>
               </select>
-              <button type="submit" class="secondary">加载规则</button>
               <button type="button" class="secondary" id="testRadarRuleBtn">测试规则</button>
-            </form>
+            </div>
             <p class="meta" style="margin-top: 8px;">测试规则只做预览，不保存到数据库，不会触发正式采集。</p>
             <form id="radarExtractRuleForm" style="margin-top: 12px;">
-              <input name="item_selector" placeholder="item_selector（必填）" required maxlength="2000">
-              <input name="name_selector" placeholder="name_selector（可选）" maxlength="2000">
-              <input name="link_selector" placeholder="link_selector（可选）" maxlength="2000">
-              <input name="attr_name" placeholder="attr_name（可选）" maxlength="200">
+              <select name="selector_type" required>
+                <option value="css">CSS</option>
+                <option value="xpath">XPath</option>
+              </select>
+              <textarea name="selector_text" placeholder="CSS 示例：a[href]&#10;XPath 示例：//a[@href]" required maxlength="2000" rows="2"></textarea>
               <label class="row">
                 <input name="is_active" type="checkbox" checked>
                 <span>启用</span>
@@ -932,10 +930,9 @@
           <div class="section" style="margin-top: 14px;">
             <h3>待归一化条目</h3>
             <div class="help-box">
-              <div><strong>说明：</strong>unique_name 由人工制定，系统不会自动判断别名。</div>
+              <div><strong>说明：</strong>raw link 是原始发现证据；unique_name 由人工制定，系统不会自动判断别名。</div>
               <div>统计以 unique_name 为准；不做相似名称推荐、不做自动归并。</div>
-              <div>取消映射不会删除 alias，已确认过的 alias 会保守保留。</div>
-              <div>如果之前把 raw_name 归错了，需要后续通过单独的 alias 重分配功能纠正。</div>
+              <div>链接型条目逐条映射；旧版无链接条目的 alias 兼容数据在取消映射时会保留。</div>
             </div>
             <form id="radarRawItemFilterForm" style="margin-top: 12px;">
               <label class="row">
@@ -1735,10 +1732,10 @@
         ${list.length
           ? list.map((item) => `
             <div class="source-item" style="margin-top: 10px;">
-              <div class="meta">item_selector：${escapeHtml(item.item_selector || '-')}</div>
-              <div class="meta">name_selector：${escapeHtml(item.name_selector || '-')}</div>
-              <div class="meta">link_selector：${escapeHtml(item.link_selector || '-')}</div>
-              <div class="meta">attr_name：${escapeHtml(item.attr_name || '-')}</div>
+              ${item.selector_text
+                ? `<div class="meta">selector_type：${escapeHtml(item.selector_type || 'css')}</div>
+                   <div class="meta">selector_text：${escapeHtml(item.selector_text)}</div>`
+                : `<div class="meta">兼容旧规则 item_selector：${escapeHtml(item.item_selector || '-')}</div>`}
               <div class="meta">状态：${item.is_active === 0 ? '停用' : '启用'}</div>
               <div class="actions">
                 <button class="secondary" onclick="editRadarExtractRule(${item.id})">编辑</button>
@@ -1911,6 +1908,7 @@
     function selectRadarRulePage(pageId) {
       state.selectedRadarRulePageId = Number(pageId);
       $('#radarRulePageSelect').value = String(pageId);
+      resetRadarRuleForm();
       loadRadarExtractRules(pageId).catch((err) => showRadarNotice(`加载规则失败：${err.message}`, 'error'));
     }
 
@@ -1935,23 +1933,29 @@
       }
 
       const form = event.currentTarget;
+      const submitBtn = $('#submitRadarRuleBtn');
       const data = Object.fromEntries(new FormData(form));
       const payload = {
-        item_selector: String(data.item_selector || '').trim(),
-        name_selector: String(data.name_selector || '').trim(),
-        link_selector: String(data.link_selector || '').trim(),
-        attr_name: String(data.attr_name || '').trim(),
+        selector_type: String(data.selector_type || 'css').trim(),
+        selector_text: String(data.selector_text || '').trim(),
         is_active: data.is_active ? 1 : 0,
       };
+      const editingRule = state.radarExtractRules.find((item) => item.id === state.radarExtractRuleEditId);
+      const canUpdateCurrentPageRule = Boolean(editingRule);
 
       try {
-        if (state.radarExtractRuleEditId) {
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = canUpdateCurrentPageRule ? '保存中...' : '创建中...';
+        }
+        if (canUpdateCurrentPageRule) {
           await api(`/api/radar/extract-rules/${state.radarExtractRuleEditId}`, {
             method: 'PUT',
             body: JSON.stringify(payload),
           });
           showRadarNotice('提取规则已更新。');
         } else {
+          state.radarExtractRuleEditId = null;
           await api(`/api/radar/pages/${pageId}/extract-rules`, {
             method: 'POST',
             body: JSON.stringify({
@@ -1965,6 +1969,11 @@
         await loadRadarExtractRules(pageId);
       } catch (err) {
         showRadarNotice(`保存提取规则失败：${err.message}`, 'error');
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = state.radarExtractRuleEditId ? '保存修改' : '保存规则';
+        }
       }
     }
 
@@ -1973,10 +1982,8 @@
       if (!rule) return;
       state.radarExtractRuleEditId = id;
       const form = $('#radarExtractRuleForm');
-      form.item_selector.value = rule.item_selector || '';
-      form.name_selector.value = rule.name_selector || '';
-      form.link_selector.value = rule.link_selector || '';
-      form.attr_name.value = rule.attr_name || '';
+      form.selector_type.value = rule.selector_type || 'css';
+      form.selector_text.value = rule.selector_text || rule.item_selector || '';
       form.is_active.checked = rule.is_active !== 0;
       $('#submitRadarRuleBtn').textContent = '保存修改';
       $('#cancelRadarRuleEditBtn').style.display = '';
@@ -1985,6 +1992,7 @@
     function resetRadarRuleForm() {
       state.radarExtractRuleEditId = null;
       $('#radarExtractRuleForm').reset();
+      $('#radarExtractRuleForm').selector_type.value = 'css';
       $('#radarExtractRuleForm').is_active.checked = true;
       $('#submitRadarRuleBtn').textContent = '保存规则';
       $('#cancelRadarRuleEditBtn').style.display = 'none';
@@ -2090,6 +2098,7 @@
                 <th>last_seen_at</th>
                 <th>seen_count</th>
                 <th>raw_url</th>
+                <th>normalized_url</th>
                 <th>unique_name</th>
                 <th>操作</th>
               </tr>
@@ -2118,6 +2127,7 @@
                   <td>${escapeHtml(formatDbTime(item.last_seen_at))}</td>
                   <td>${escapeHtml(item.seen_count || 0)}</td>
                   <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
+                  <td>${escapeHtml(item.normalized_url || '-')}</td>
                   <td>${escapeHtml(isMapped ? (item.unique_name || '-') : '未归一化')}</td>
                   <td>${rowActions}</td>
                 </tr>`;
@@ -2212,7 +2222,7 @@
     }
 
     async function unmapRadarRawItem(rawItemId) {
-      const confirmed = confirm('确认取消这个条目的映射吗？这不会删除 alias 映射关系。若此前映射错误，需后续通过单独的 alias 重分配功能纠正。');
+      const confirmed = confirm('确认取消这个条目的映射吗？旧版无链接条目的兼容 alias 不会随之删除。');
       if (!confirmed) return;
 
       try {
@@ -2336,12 +2346,13 @@
       const items = Array.isArray(result?.items) ? result.items : [];
       const rows = items.length
         ? `<table>
-            <thead><tr><th>#</th><th>raw_name</th><th>raw_url</th></tr></thead>
+            <thead><tr><th>#</th><th>raw_name</th><th>raw_url</th><th>normalized_url</th></tr></thead>
             <tbody>
               ${items.map((item, index) => `<tr>
                 <td>${index + 1}</td>
                 <td>${escapeHtml(item.raw_name || '')}</td>
                 <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
+                <td>${escapeHtml(item.normalized_url || '-')}</td>
               </tr>`).join('')}
             </tbody>
           </table>`
@@ -2368,13 +2379,11 @@
       const form = $('#radarExtractRuleForm');
       const data = Object.fromEntries(new FormData(form));
       const rule = {
-        item_selector: String(data.item_selector || '').trim(),
-        name_selector: String(data.name_selector || '').trim(),
-        link_selector: String(data.link_selector || '').trim(),
-        attr_name: String(data.attr_name || '').trim(),
+        selector_type: String(data.selector_type || 'css').trim(),
+        selector_text: String(data.selector_text || '').trim(),
       };
 
-      const hasTemporaryRule = Boolean(rule.item_selector);
+      const hasTemporaryRule = Boolean(rule.selector_text);
       const payload = hasTemporaryRule ? { rule } : {};
       $('#radarExtractTestResult').innerHTML = '<div class="empty">正在打开页面并提取预览...</div>';
       button.disabled = true;
@@ -3513,17 +3522,29 @@
     $('#cancelRadarSourceEditBtn').addEventListener('click', resetRadarSourceForm);
     $('#radarPageForm').addEventListener('submit', submitRadarPage);
     $('#cancelRadarPageEditBtn').addEventListener('click', resetRadarPageForm);
-    $('#radarRulePagePickerForm').addEventListener('submit', (event) => {
-      event.preventDefault();
-      const pageId = Number($('#radarRulePageSelect').value);
+    $('#radarRulePageSelect').addEventListener('change', (event) => {
+      const pageId = Number(event.currentTarget.value);
       if (!pageId) {
-        showRadarNotice('请先选择页面。', 'error');
+        state.selectedRadarRulePageId = null;
+        state.radarExtractRules = [];
+        resetRadarRuleForm();
+        renderRadarExtractRules();
         return;
       }
       selectRadarRulePage(pageId);
     });
     $('#testRadarRuleBtn').addEventListener('click', runRadarExtractTest);
     $('#radarExtractRuleForm').addEventListener('submit', submitRadarExtractRule);
+    $('#submitRadarRuleBtn').addEventListener('click', (event) => {
+      event.preventDefault();
+      const form = $('#radarExtractRuleForm');
+      if (!form) return;
+      if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+      submitRadarExtractRule({
+        preventDefault() {},
+        currentTarget: form,
+      }).catch((err) => showRadarNotice(`保存提取规则失败：${err.message}`, 'error'));
+    });
     $('#cancelRadarRuleEditBtn').addEventListener('click', resetRadarRuleForm);
     $('#radarRawItemFilterForm').addEventListener('submit', async (event) => {
       event.preventDefault();

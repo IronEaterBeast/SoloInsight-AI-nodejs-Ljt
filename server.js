@@ -245,6 +245,36 @@ function normalizeOptionalText(value, maxLength = 5000) {
   return String(value || '').trim().slice(0, maxLength);
 }
 
+function normalizeRadarSelectorType(value) {
+  const selectorType = String(value || 'css').trim().toLowerCase() || 'css';
+  if (!['css', 'xpath'].includes(selectorType)) {
+    throw new Error('selector_type must be css or xpath');
+  }
+  return selectorType;
+}
+
+function buildRadarExtractRulePayload(input = {}) {
+  const selectorTextProvided = Object.prototype.hasOwnProperty.call(input, 'selector_text');
+  const selectorTypeProvided = Object.prototype.hasOwnProperty.call(input, 'selector_type');
+  const selectorText = normalizeOptionalText(input.selector_text, 2000);
+  const itemSelector = normalizeOptionalText(input.item_selector, 2000);
+  if ((selectorTextProvided || selectorTypeProvided) && !selectorText) {
+    throw new Error('selector_text is required');
+  }
+  if (!selectorText && !itemSelector) {
+    throw new Error('item_selector is required for a legacy radar rule');
+  }
+  return {
+    selector_type: normalizeRadarSelectorType(input.selector_type),
+    selector_text: selectorText,
+    item_selector: itemSelector,
+    name_selector: normalizeOptionalText(input.name_selector, 2000),
+    link_selector: normalizeOptionalText(input.link_selector, 2000),
+    attr_name: normalizeOptionalText(input.attr_name, 200),
+    is_active: input.is_active,
+  };
+}
+
 function normalizeRadarObjectType(value, fallback = 'item') {
   const objectType = String(value || '').trim().toLowerCase();
   if (!objectType) return fallback;
@@ -1305,14 +1335,11 @@ app.post('/api/radar/pages/:pageId/extract-rules', (req, res) => {
   }
 
   try {
+    const payload = buildRadarExtractRulePayload(req.body);
     const rule = db.createRadarExtractRule({
+      ...payload,
       page_id: pageId,
       project_id: req.body.project_id,
-      item_selector: requireString(req.body.item_selector, 'item_selector', 2000),
-      name_selector: normalizeOptionalText(req.body.name_selector, 2000),
-      link_selector: normalizeOptionalText(req.body.link_selector, 2000),
-      attr_name: normalizeOptionalText(req.body.attr_name, 200),
-      is_active: req.body.is_active,
     });
     res.json({ ok: true, rule });
   } catch (err) {
@@ -1351,13 +1378,11 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
   const hasRuleInBody = req.body && typeof req.body.rule === 'object' && req.body.rule !== null;
   let rule;
   if (hasRuleInBody) {
-    rule = {
-      item_selector: requireString(req.body.rule.item_selector, 'rule.item_selector', 2000),
-      name_selector: normalizeOptionalText(req.body.rule.name_selector, 2000),
-      link_selector: normalizeOptionalText(req.body.rule.link_selector, 2000),
-      attr_name: normalizeOptionalText(req.body.rule.attr_name, 200),
-      is_active: 1,
-    };
+    try {
+      rule = { ...buildRadarExtractRulePayload(req.body.rule), is_active: 1 };
+    } catch (err) {
+      return badRequest(res, err.message);
+    }
   } else {
     const activeRule = db.getFirstActiveRadarExtractRuleByPageId(pageId);
     if (!activeRule) {
@@ -1399,14 +1424,18 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
       });
     }
 
-    const items = extractRadarItems(rawHtml, pageRecord.url, rule);
+    const diagnostics = {};
+    const items = extractRadarItems(rawHtml, pageRecord.url, rule, diagnostics);
     const previewItems = items.slice(0, 50);
+    const note = items.length === 0 && diagnostics.matched_nodes > 0
+      ? '选择器命中了节点，但没有可用链接 href。'
+      : (items.length === 0 ? '没有匹配到条目，请检查 selector 规则。' : '');
     res.json({
       page: pageRecord,
       rule,
       count: items.length,
       items: previewItems,
-      note: items.length === 0 ? '没有匹配到条目，请检查 selector 规则。' : '',
+      note,
     });
   } finally {
     if (session) {
@@ -1501,12 +1530,15 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
 
         const bodyText = await browserPage.evaluate(() => (document.body?.innerText || '')).catch(() => '');
         const normalizedBodyText = String(bodyText || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        const extractedItems = extractRadarItems(rawHtml, page.url, rule);
+        const diagnostics = {};
+        const extractedItems = extractRadarItems(rawHtml, page.url, rule, diagnostics);
         if (!Array.isArray(extractedItems) || extractedItems.length === 0) {
           const isSuspiciousLoginOrCaptcha = normalizedBodyText.length < 80
             || detectionKeywords.some((keyword) => normalizedBodyText.includes(keyword));
           failedPages += 1;
-          if (isSuspiciousLoginOrCaptcha) {
+          if (diagnostics.matched_nodes > 0) {
+            errors.push(`page#${page.id} 选择器命中了节点，但没有可用链接 href。`);
+          } else if (isSuspiciousLoginOrCaptcha) {
             errors.push(`page#${page.id} 疑似登录页/验证页或内容过短`);
           } else {
             errors.push(`page#${page.id} 提取结果为空，可能 selector 无匹配`);
@@ -1516,11 +1548,16 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
 
         let pageCreated = 0;
         let pageTotal = 0;
+        let skippedWithoutUrl = 0;
         const seenAt = Date.now();
         for (const item of extractedItems) {
           const rawName = String(item.raw_name || '').trim();
           const normalizedRawName = normalizeRadarName(rawName);
-          if (!rawName || !normalizedRawName) continue;
+          const normalizedUrl = String(item.normalized_url || '').trim();
+          if (!normalizedUrl) {
+            skippedWithoutUrl += 1;
+            continue;
+          }
           const upsert = db.upsertRadarRawItem({
             project_id: projectId,
             source_id: page.source_id,
@@ -1528,6 +1565,7 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
             run_id: run.id,
             raw_name: rawName,
             raw_url: String(item.raw_url || '').trim(),
+            normalized_url: normalizedUrl,
             normalized_raw_name: normalizedRawName,
             seen_at: seenAt,
           });
@@ -1539,8 +1577,11 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
 
         if (pageTotal === 0) {
           failedPages += 1;
-          errors.push(`page#${page.id} 提取项有效名称为空，未写入 raw item`);
+          errors.push(`page#${page.id} 选择器命中了节点，但没有可用链接 href。`);
           continue;
+        }
+        if (skippedWithoutUrl > 0) {
+          errors.push(`page#${page.id} 跳过 ${skippedWithoutUrl} 个没有可用链接 href 的兼容条目`);
         }
 
         successPages += 1;
@@ -1810,17 +1851,20 @@ app.post('/api/radar/raw-items/:rawItemId/map', (req, res) => {
       });
     }
 
-    const normalizedRawName = String(rawItem.normalized_raw_name || '').trim() || normalizeRadarName(rawItem.raw_name || '');
-    if (!normalizedRawName) {
-      return badRequest(res, 'radar raw item normalized_raw_name is required');
+    let alias = null;
+    if (!String(rawItem.normalized_url || '').trim()) {
+      const normalizedRawName = String(rawItem.normalized_raw_name || '').trim() || normalizeRadarName(rawItem.raw_name || '');
+      if (!normalizedRawName) {
+        return badRequest(res, 'radar raw item normalized_raw_name is required');
+      }
+      // Only URL-less legacy entries use name aliases; link items are mapped independently.
+      alias = db.upsertRadarEntityAlias({
+        project_id: rawItem.project_id,
+        entity_id: entity.id,
+        raw_name: rawItem.raw_name,
+        normalized_raw_name: normalizedRawName,
+      });
     }
-
-    const alias = db.upsertRadarEntityAlias({
-      project_id: rawItem.project_id,
-      entity_id: entity.id,
-      raw_name: rawItem.raw_name,
-      normalized_raw_name: normalizedRawName,
-    });
 
     db.setRadarRawItemEntity(rawItem.id, entity.id);
     const observation = db.upsertRadarObservation({
@@ -1885,15 +1929,28 @@ app.put('/api/radar/extract-rules/:id', (req, res) => {
     return badRequest(res, 'invalid radar extract rule id');
   }
 
-  const hasAnyField = ['item_selector', 'name_selector', 'link_selector', 'attr_name', 'is_active']
+  const hasAnyField = ['selector_type', 'selector_text', 'item_selector', 'name_selector', 'link_selector', 'attr_name', 'is_active']
     .some((key) => Object.prototype.hasOwnProperty.call(req.body || {}, key));
   if (!hasAnyField) {
     return badRequest(res, 'no updatable fields provided');
   }
 
   const payload = {};
+  if (Object.prototype.hasOwnProperty.call(req.body, 'selector_type')) {
+    try {
+      payload.selector_type = normalizeRadarSelectorType(req.body.selector_type);
+    } catch (err) {
+      return badRequest(res, err.message);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'selector_text')) {
+    payload.selector_text = normalizeOptionalText(req.body.selector_text, 2000);
+    if (!payload.selector_text) {
+      return badRequest(res, 'selector_text is required');
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(req.body, 'item_selector')) {
-    payload.item_selector = requireString(req.body.item_selector, 'item_selector', 2000);
+    payload.item_selector = normalizeOptionalText(req.body.item_selector, 2000);
   }
   if (Object.prototype.hasOwnProperty.call(req.body, 'name_selector')) {
     payload.name_selector = normalizeOptionalText(req.body.name_selector, 2000);
