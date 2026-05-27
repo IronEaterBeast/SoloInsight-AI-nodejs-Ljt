@@ -3245,7 +3245,19 @@ function getRadarRawItems(projectId, filters = {}) {
   }
 
   const sort = String(filters.sort || 'last_seen_desc').trim().toLowerCase();
-  let orderBySql = 'ri.last_seen_at DESC, ri.id DESC';
+  // v1 default ordering for manual normalization queue:
+  // 1) items with usable URL first, 2) higher seen_count first, 3) more recent last_seen_at first.
+  // If source_count aggregation is introduced later, we can promote source_count as higher-priority sort key.
+  // Keep this lightweight for now and avoid larger schema/query rewrites.
+  let orderBySql = `
+    (CASE
+      WHEN COALESCE(ri.normalized_url, '') <> '' OR COALESCE(ri.raw_url, '') <> '' THEN 1
+      ELSE 0
+    END) DESC,
+    COALESCE(ri.seen_count, 0) DESC,
+    ri.last_seen_at DESC,
+    ri.id DESC
+  `;
   if (sort === 'first_seen_desc') {
     orderBySql = 'ri.first_seen_at DESC, ri.id DESC';
   }
@@ -3273,7 +3285,7 @@ function getRadarRawItems(projectId, filters = {}) {
       ri.raw_name,
       ri.normalized_raw_name,
       ri.raw_url,
-      ri.normalized_url,
+      ri.normalized_url AS normalized_url,
       ri.first_seen_at,
       ri.last_seen_at,
       ri.seen_count,

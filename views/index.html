@@ -2167,6 +2167,111 @@ uniqueLinks`;
       `).join('')}`;
     }
 
+    const RADAR_MEANINGLESS_SUGGESTED_NAMES = new Set([
+      'account',
+      'accounts',
+      'item',
+      'items',
+      'boosting',
+      'service',
+      'services',
+      'marketplace',
+      'shop',
+      'buy',
+      'sell',
+      'powerleveling',
+      'currency',
+      'gold',
+      'coins',
+      'top up',
+      'gift card',
+      'game account',
+      'game accounts',
+    ]);
+
+    function toTitleCaseWords(value) {
+      return String(value || '')
+        .split(' ')
+        .filter(Boolean)
+        .map((word) => {
+          const lower = word.toLowerCase();
+          return lower.charAt(0).toUpperCase() + lower.slice(1);
+        })
+        .join(' ');
+    }
+
+    function normalizeComparableUniqueName(value) {
+      return String(value || '').trim().toLowerCase();
+    }
+
+    function extractSuggestedUniqueNameFromUrl(urlValue) {
+      const value = String(urlValue || '').trim();
+      if (!value) return '';
+      let parsed;
+      try {
+        parsed = new URL(value);
+      } catch (err) {
+        return '';
+      }
+
+      const path = String(parsed.pathname || '').replace(/\/+$/g, '');
+      if (!path) return '';
+      const segments = path.split('/').filter(Boolean);
+      if (!segments.length) return '';
+      let last = segments[segments.length - 1];
+      try {
+        last = decodeURIComponent(last);
+      } catch (err) {
+        // Keep the original segment if decoding fails.
+      }
+      last = last.replace(/\.(html?|php|aspx)$/i, '');
+      last = last.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!last) return '';
+      return toTitleCaseWords(last);
+    }
+
+    function shouldUseSuggestedUniqueName(name) {
+      const trimmed = String(name || '').trim();
+      if (!trimmed || trimmed.length < 3) return false;
+      return !RADAR_MEANINGLESS_SUGGESTED_NAMES.has(trimmed.toLowerCase());
+    }
+
+    function getSuggestedUniqueNameForRawItem(item) {
+      const fromNormalized = extractSuggestedUniqueNameFromUrl(item?.normalized_url);
+      if (shouldUseSuggestedUniqueName(fromNormalized)) return fromNormalized;
+      const fromRaw = extractSuggestedUniqueNameFromUrl(item?.raw_url);
+      if (shouldUseSuggestedUniqueName(fromRaw)) return fromRaw;
+      return '';
+    }
+
+    function findRadarEntityMatchByUniqueName(uniqueName) {
+      const normalized = normalizeComparableUniqueName(uniqueName);
+      if (!normalized) return null;
+      return (state.radarEntities || []).find((entity) => normalizeComparableUniqueName(entity.unique_name) === normalized) || null;
+    }
+
+    function applySuggestedUniqueNameForRawItem(rawItemId) {
+      const item = (state.radarRawItems || []).find((row) => Number(row.id) === Number(rawItemId));
+      if (!item) return;
+      const suggested = getSuggestedUniqueNameForRawItem(item);
+      if (!suggested) return;
+
+      const existingForm = document.getElementById(`radarMapExistingForm-${rawItemId}`);
+      const newForm = document.getElementById(`radarMapNewForm-${rawItemId}`);
+      if (!existingForm || !newForm) return;
+      const entitySelect = existingForm.querySelector('select[name="entity_id"]');
+      const uniqueInput = newForm.querySelector('input[name="unique_name"]');
+      if (!entitySelect || !uniqueInput) return;
+
+      const matchedEntity = findRadarEntityMatchByUniqueName(suggested);
+      if (matchedEntity) {
+        entitySelect.value = String(matchedEntity.id);
+      } else {
+        entitySelect.value = '';
+      }
+      uniqueInput.value = matchedEntity ? '' : suggested;
+    }
+
     function renderRadarRawItems() {
       const items = Array.isArray(state.radarRawItems) ? state.radarRawItems : [];
       const currentProject = state.currentRadarProject || {};
@@ -2191,18 +2296,26 @@ uniqueLinks`;
             <tbody>
               ${items.map((item) => {
                 const isMapped = Number(item.entity_id) > 0;
+                const suggestedUniqueName = getSuggestedUniqueNameForRawItem(item);
+                const matchedEntity = findRadarEntityMatchByUniqueName(suggestedUniqueName);
+                const selectedEntityId = matchedEntity ? String(matchedEntity.id) : '';
+                const defaultNewUniqueName = matchedEntity ? '' : suggestedUniqueName;
                 const rowActions = isMapped
                   ? `<button type="button" class="secondary" onclick="unmapRadarRawItem(${item.id})">取消映射</button>`
                   : `<div style="display:flex; flex-direction:column; gap:8px; min-width: 260px;">
-                      <form onsubmit="mapRadarRawItemToExisting(event, ${item.id})" style="display:flex; gap:8px; align-items:center;">
-                        <select name="entity_id" required>${getRadarEntityOptionsHtml('')}</select>
+                      <form id="radarMapExistingForm-${item.id}" onsubmit="mapRadarRawItemToExisting(event, ${item.id})" style="display:flex; gap:8px; align-items:center;">
+                        <select name="entity_id" required>${getRadarEntityOptionsHtml(selectedEntityId)}</select>
                         <button type="submit" class="secondary">归入已有</button>
                       </form>
-                      <form onsubmit="mapRadarRawItemToNew(event, ${item.id})" style="display:flex; gap:8px; align-items:center;">
-                        <input name="unique_name" placeholder="新建 unique_name" required maxlength="200">
+                      <form id="radarMapNewForm-${item.id}" onsubmit="mapRadarRawItemToNew(event, ${item.id})" style="display:flex; gap:8px; align-items:center;">
+                        <input name="unique_name" value="${escapeHtml(defaultNewUniqueName)}" placeholder="新建 unique_name" required maxlength="200">
                         <input name="entity_type" value="${escapeHtml(defaultEntityType)}" maxlength="100" style="max-width: 120px;">
                         <button type="submit">新建并归入</button>
                       </form>
+                      <div style="display:flex; gap:8px; align-items:center;">
+                        <button type="button" class="secondary" onclick="applySuggestedUniqueNameForRawItem(${item.id})" ${suggestedUniqueName ? '' : 'disabled'}>用 URL 建议名</button>
+                        <span class="meta">建议：${escapeHtml(suggestedUniqueName || '-')}</span>
+                      </div>
                     </div>`;
                 return `<tr>
                   <td>${escapeHtml(item.raw_name || '-')}</td>
