@@ -468,6 +468,14 @@ function buildRadarExtractRulePayload(input = {}) {
 const RADAR_PAGE_LIMIT_DEFAULT = 5;
 const RADAR_PAGE_LIMIT_MAX = 100;
 const RADAR_EXTRACT_TEST_LIMIT_DEFAULT = 3;
+const RADAR_PAGE_NAVIGATION_TIMEOUT_MS = 30000;
+const RADAR_PAGE_OPEN_TIMEOUT_MS = 45000;
+const RADAR_PAGE_STABILITY_MAX_WAIT_MS = 15000;
+const RADAR_PAGE_STABILITY_MIN_WAIT_MS = 3000;
+const RADAR_PAGE_STABILITY_POLL_MS = 500;
+const RADAR_PAGE_STABILITY_STABLE_MS = 1500;
+const RADAR_PAGE_STABILITY_MIN_TEXT_LENGTH = 100;
+const RADAR_PAGE_STABILITY_MIN_HTML_LENGTH = 2000;
 const RADAR_UNAVAILABLE_KEYWORDS = [
   'login', 'sign in', 'captcha', 'verify', 'verification', 'cloudflare', 'access denied',
   'forbidden', 'unauthorized', 'too many requests',
@@ -592,20 +600,302 @@ function classifyRadarPageUnavailable({ rawHtml = '', bodyText = '', diagnostics
   return { unavailable: false, reason: '', message: '' };
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function classifyRadarPageOpenError(err) {
+  const message = String(err?.message || err || '');
+  const lower = message.toLowerCase();
+  if (err?.code === 'page_closed') {
+    return {
+      code: 'page_closed',
+      message: `页面被关闭或浏览器目标已失效：${message}`,
+      retryable: false,
+    };
+  }
+  if (err?.code === 'browser_disconnected') {
+    return {
+      code: 'browser_disconnected',
+      message: `浏览器连接已中断：${message}`,
+      retryable: false,
+    };
+  }
+  if (lower.includes('browser has been closed') || lower.includes('browser closed') || lower.includes('browser disconnected')) {
+    return {
+      code: 'browser_disconnected',
+      message: `浏览器连接已中断：${message}`,
+      retryable: false,
+    };
+  }
+  if (lower.includes('target page') || lower.includes('target closed') || lower.includes('page closed')) {
+    return {
+      code: 'page_closed',
+      message: `当前页面被关闭或浏览器目标已失效：${message}`,
+      retryable: false,
+    };
+  }
+  if (lower.includes('context') && lower.includes('closed')) {
+    return {
+      code: 'browser_context_closed',
+      message: `浏览器上下文已关闭，无法继续打开页面：${message}`,
+      retryable: false,
+    };
+  }
+  if (lower.includes('timeout') || lower.includes('超时')) {
+    return {
+      code: 'navigation_timeout',
+      message: `打开页面超时，站点可能加载过慢或网络不稳定：${message}`,
+      retryable: true,
+    };
+  }
+  if (lower.includes('net::') || lower.includes('err_')) {
+    return {
+      code: 'network_error',
+      message: `页面网络加载失败：${message}`,
+      retryable: true,
+    };
+  }
+  return {
+    code: 'open_failed',
+    message: `打开页面失败：${message}`,
+    retryable: true,
+  };
+}
+
+function createRadarPageOpenError(err, attempt, maxAttempts) {
+  const classified = classifyRadarPageOpenError(err);
+  const wrapped = new Error(`${classified.message}（第 ${attempt}/${maxAttempts} 次尝试）`);
+  wrapped.code = classified.code;
+  wrapped.retryable = classified.retryable;
+  wrapped.cause = err;
+  return wrapped;
+}
+
+async function openRadarPageWithRetry(browserPage, url, maxAttempts = 2) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      if (browserPage.isClosed?.()) {
+        const err = new Error('Playwright page is closed before navigation');
+        err.code = 'page_closed';
+        throw err;
+      }
+      await withTimeout(
+        browserPage.goto(url, {
+          waitUntil: 'domcontentloaded',
+          timeout: RADAR_PAGE_NAVIGATION_TIMEOUT_MS,
+        }),
+        RADAR_PAGE_OPEN_TIMEOUT_MS,
+        '打开页面超时',
+      );
+      await browserPage.waitForSelector('body', { timeout: 10000 });
+      return { attempts: attempt };
+    } catch (err) {
+      lastError = createRadarPageOpenError(err, attempt, maxAttempts);
+      // page_closed means the Playwright Page itself is no longer usable.
+      // Do not retry on the same page here; fetchAndExtractRadarPageWithRecovery
+      // owns the one-time recovery by creating a fresh page from the same context.
+      if (!lastError.retryable || attempt >= maxAttempts || browserPage.isClosed?.()) {
+        throw lastError;
+      }
+      await sleep(1000);
+    }
+  }
+  throw lastError || new Error('打开页面失败');
+}
+
+async function readRadarPageContentSnapshot(browserPage) {
+  return browserPage.evaluate(() => {
+    const body = document.body;
+    const bodyText = body?.innerText || '';
+    const bodyHtml = body?.innerHTML || '';
+    return {
+      readyState: document.readyState || '',
+      bodyTextLength: bodyText.replace(/\s+/g, ' ').trim().length,
+      bodyHtmlLength: bodyHtml.trim().length,
+      linkCount: document.querySelectorAll('a[href]').length,
+      visibleTextSample: bodyText.replace(/\s+/g, ' ').trim().slice(0, 200),
+      timestamp: Date.now(),
+    };
+  });
+}
+
+async function readRadarPageBodyContent(browserPage) {
+  try {
+    return await browserPage.evaluate(() => ({
+      rawHtml: document.body?.innerHTML || '',
+      bodyText: document.body?.innerText || '',
+    }));
+  } catch (err) {
+    const wrapped = createRadarPageOpenError(err, 1, 1);
+    wrapped.message = `读取页面最终内容失败：${wrapped.message}`;
+    throw wrapped;
+  }
+}
+
+async function waitForRadarPageContentStable(browserPage, options = {}) {
+  const maxWaitMs = Number(options.maxWaitMs || RADAR_PAGE_STABILITY_MAX_WAIT_MS);
+  const minWaitMs = Number(options.minWaitMs || RADAR_PAGE_STABILITY_MIN_WAIT_MS);
+  const pollMs = Number(options.pollMs || RADAR_PAGE_STABILITY_POLL_MS);
+  const stableMs = Number(options.stableMs || RADAR_PAGE_STABILITY_STABLE_MS);
+  const startedAt = Date.now();
+  let lastSignature = '';
+  let stableSince = 0;
+  let lastSnapshot = null;
+  let sampleCount = 0;
+
+  while (Date.now() - startedAt < maxWaitMs) {
+    if (browserPage.isClosed?.()) {
+      const err = new Error('页面在等待内容稳定时被关闭');
+      err.code = 'page_closed';
+      throw err;
+    }
+
+    let snapshot;
+    try {
+      snapshot = await readRadarPageContentSnapshot(browserPage);
+    } catch (err) {
+      const wrapped = createRadarPageOpenError(err, 1, 1);
+      wrapped.message = `读取页面内容状态失败：${wrapped.message}`;
+      throw wrapped;
+    }
+
+    sampleCount += 1;
+    lastSnapshot = snapshot;
+    const elapsedMs = Date.now() - startedAt;
+    const bodyTextLength = Number(snapshot.bodyTextLength || 0);
+    const bodyHtmlLength = Number(snapshot.bodyHtmlLength || 0);
+    const hasMainContent = bodyTextLength >= RADAR_PAGE_STABILITY_MIN_TEXT_LENGTH
+      || (bodyTextLength > 0 && bodyHtmlLength >= RADAR_PAGE_STABILITY_MIN_HTML_LENGTH);
+    const signature = [
+      snapshot.readyState,
+      snapshot.bodyTextLength,
+      snapshot.bodyHtmlLength,
+    ].join(':');
+
+    if (elapsedMs >= minWaitMs && hasMainContent && signature === lastSignature) {
+      if (!stableSince) stableSince = Date.now();
+      if (Date.now() - stableSince >= stableMs) {
+        return {
+          status: 'stable',
+          waited_ms: Date.now() - startedAt,
+          min_wait_ms: minWaitMs,
+          sample_count: sampleCount,
+          last_snapshot: lastSnapshot,
+        };
+      }
+    } else {
+      lastSignature = signature;
+      stableSince = 0;
+    }
+
+    await sleep(pollMs);
+  }
+
+  return {
+    status: lastSnapshot && (
+      lastSnapshot.bodyTextLength >= RADAR_PAGE_STABILITY_MIN_TEXT_LENGTH
+        || (lastSnapshot.bodyTextLength > 0 && lastSnapshot.bodyHtmlLength >= RADAR_PAGE_STABILITY_MIN_HTML_LENGTH)
+    )
+      ? 'max_wait_reached'
+      : 'empty_after_wait',
+    waited_ms: Date.now() - startedAt,
+    min_wait_ms: minWaitMs,
+    sample_count: sampleCount,
+    last_snapshot: lastSnapshot,
+  };
+}
+
+function createRadarPageRef(session) {
+  const page = session?.page || null;
+  return {
+    page,
+    context: session?.context || page?.context?.() || null,
+  };
+}
+
+async function recreateRadarBrowserPage(pageRef) {
+  const context = pageRef?.context || pageRef?.page?.context?.();
+  if (!context) {
+    const err = new Error('当前页面已关闭，且没有可用 browser context 可重建页面');
+    err.code = 'browser_context_closed';
+    throw err;
+  }
+
+  try {
+    const nextPage = await context.newPage();
+    pageRef.page = nextPage;
+    pageRef.context = context;
+    return nextPage;
+  } catch (err) {
+    const classified = classifyRadarPageOpenError(err);
+    const wrapped = new Error(`当前页面已关闭，尝试新建页面失败：${classified.message}`);
+    wrapped.code = classified.code === 'page_closed' ? 'browser_context_closed' : classified.code;
+    wrapped.retryable = false;
+    wrapped.cause = err;
+    throw wrapped;
+  }
+}
+
+async function fetchAndExtractRadarPageWithRecovery(pageRef, target, rule) {
+  try {
+    return await fetchAndExtractRadarPage(pageRef.page, target, rule);
+  } catch (err) {
+    if (err.code !== 'page_closed') {
+      throw err;
+    }
+
+    const firstErrorMessage = err.message;
+    let nextPage;
+    try {
+      nextPage = await recreateRadarBrowserPage(pageRef);
+    } catch (recreateErr) {
+      recreateErr.recovery = {
+        attempted: true,
+        success: false,
+        reason: 'page_closed',
+        first_error_message: firstErrorMessage,
+        recreate_error_message: recreateErr.message,
+      };
+      throw recreateErr;
+    }
+
+    try {
+      const result = await fetchAndExtractRadarPage(nextPage, target, rule);
+      result.diagnostics.page_recovery = {
+        attempted: true,
+        success: true,
+        reason: 'page_closed',
+        first_error_message: firstErrorMessage,
+      };
+      return result;
+    } catch (retryErr) {
+      retryErr.message = `当前页面关闭后已新建页面重试同一 URL，但仍失败：${retryErr.message}；首次错误：${firstErrorMessage}`;
+      retryErr.code = retryErr.code || 'open_failed';
+      retryErr.recovery = {
+        attempted: true,
+        success: false,
+        reason: 'page_closed',
+        first_error_message: firstErrorMessage,
+        retry_error_message: retryErr.message,
+      };
+      throw retryErr;
+    }
+  }
+}
+
 async function fetchAndExtractRadarPage(browserPage, target, rule) {
-  await withTimeout(
-    browserPage.goto(target.url, {
-      waitUntil: 'domcontentloaded',
-      timeout: 30000,
-    }),
-    45000,
-    '打开页面超时',
-  );
-  await browserPage.waitForSelector('body', { timeout: 10000 });
-  const rawHtml = await browserPage.$eval('body', (el) => el.innerHTML).catch(() => '');
-  const bodyText = await browserPage.evaluate(() => (document.body?.innerText || '')).catch(() => '');
+  const openResult = await openRadarPageWithRetry(browserPage, target.url);
+  const waitResult = await waitForRadarPageContentStable(browserPage);
+  const { rawHtml, bodyText } = await readRadarPageBodyContent(browserPage);
   const diagnostics = {};
   const items = extractRadarItems(rawHtml, target.url, rule, diagnostics);
+  diagnostics.page_open = {
+    attempts: openResult.attempts,
+    wait_until: 'domcontentloaded',
+  };
+  diagnostics.page_wait = waitResult;
   const keyedItems = dedupeRadarItemsForRun(items);
   const unavailable = classifyRadarPageUnavailable({
     rawHtml,
@@ -1775,6 +2065,7 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
     if (!page) {
       return res.status(500).json({ error: 'radar_extract_test_browser_page_unavailable' });
     }
+    const pageRef = createRadarPageRef(session);
 
     const requestedTestLimit = req.body?.test_page_limit ?? req.query?.test_page_limit;
     const defaultTestLimit = Number(pageRecord.pagination_enabled || 0) === 1
@@ -1790,7 +2081,7 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
     const seenKeysForTest = new Set();
     for (const target of targets) {
       try {
-        const extracted = await fetchAndExtractRadarPage(page, target, rule);
+        const extracted = await fetchAndExtractRadarPageWithRecovery(pageRef, target, rule);
         const previewItems = extracted.items.slice(0, 50);
         const unavailable = extracted.unavailable;
         const note = unavailable.unavailable
@@ -1851,9 +2142,9 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
           valid_key_count: 0,
           items: [],
           note: '打开或提取测试页面失败',
-          diagnostics: {},
+          diagnostics: err.recovery ? { page_recovery: err.recovery } : {},
           error_message: err.message,
-          stop_reason: 'open_failed',
+          stop_reason: err.code || 'open_failed',
         });
         break;
       }
@@ -1935,6 +2226,7 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
     if (!browserPage) {
       throw new Error('radar run browser page unavailable');
     }
+    const pageRef = createRadarPageRef(session);
 
     for (const page of pages) {
       if (clientDisconnected) {
@@ -1975,7 +2267,7 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
             error_message: '',
           };
           try {
-            const extracted = await fetchAndExtractRadarPage(browserPage, target, rule);
+            const extracted = await fetchAndExtractRadarPageWithRecovery(pageRef, target, rule);
             baseResult.count = Array.isArray(extracted.items) ? extracted.items.length : 0;
             baseResult.valid_key_count = extracted.keyedItems.length;
             baseResult.diagnostics = extracted.diagnostics;
@@ -2058,8 +2350,11 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
           } catch (err) {
             failedPages += 1;
             baseResult.status = 'failed';
-            baseResult.stop_reason = 'open_failed';
+            baseResult.stop_reason = err.code || 'open_failed';
             baseResult.error_message = err.message;
+            if (err.recovery) {
+              baseResult.diagnostics = { ...baseResult.diagnostics, page_recovery: err.recovery };
+            }
             pageResults.push(baseResult);
             errors.push(`page#${page.id} ${target.url} 处理失败：${err.message}`);
             break;
