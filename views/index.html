@@ -932,7 +932,26 @@
               <button type="submit" id="submitRadarSourceBtn">保存采集源</button>
               <button type="button" class="secondary" id="cancelRadarSourceEditBtn" style="display: none;">取消编辑</button>
             </form>
-            <div id="radarSourceList" class="grid" style="margin-top: 14px;"></div>
+            <form id="radarSourceFilterForm" style="margin-top: 12px;">
+              <input type="text" id="radarSourceQueryInput" placeholder="搜索采集源名称、base_url 或类型" maxlength="200">
+              <select id="radarSourceStatusFilterSelect">
+                <option value="all">全部状态</option>
+                <option value="active">启用</option>
+                <option value="inactive">停用</option>
+              </select>
+              <select id="radarSourceSortSelect">
+                <option value="created_desc">创建时间 ↓</option>
+                <option value="created_asc">创建时间 ↑</option>
+                <option value="name_asc">采集源名称 A-Z</option>
+                <option value="name_desc">采集源名称 Z-A</option>
+                <option value="type_asc">类型 A-Z</option>
+                <option value="status_desc">状态：启用优先</option>
+                <option value="status_asc">状态：停用优先</option>
+              </select>
+              <button type="submit" class="secondary">筛选</button>
+              <button type="button" class="secondary" id="resetRadarSourceFilterBtn">重置</button>
+            </form>
+            <div id="radarSourceList" style="margin-top: 14px;"></div>
           </div>
 
           <div class="section" style="margin-top: 14px;">
@@ -951,7 +970,29 @@
               <button type="submit" id="submitRadarPageBtn">保存页面</button>
               <button type="button" class="secondary" id="cancelRadarPageEditBtn" style="display: none;">取消编辑</button>
             </form>
-            <div id="radarPageList" class="grid" style="margin-top: 14px;"></div>
+            <form id="radarPageFilterForm" style="margin-top: 12px;">
+              <input type="text" id="radarPageQueryInput" placeholder="搜索页面名称或 URL" maxlength="200">
+              <select id="radarPageSourceFilterSelect">
+                <option value="">全部采集源</option>
+              </select>
+              <select id="radarPageStatusFilterSelect">
+                <option value="all">全部状态</option>
+                <option value="active">启用</option>
+                <option value="inactive">停用</option>
+              </select>
+              <select id="radarPageSortSelect">
+                <option value="created_desc">创建时间 ↓</option>
+                <option value="created_asc">创建时间 ↑</option>
+                <option value="name_asc">页面名称 A-Z</option>
+                <option value="name_desc">页面名称 Z-A</option>
+                <option value="source_asc">采集源 A-Z</option>
+                <option value="status_desc">状态：启用优先</option>
+                <option value="status_asc">状态：停用优先</option>
+              </select>
+              <button type="submit" class="secondary">筛选</button>
+              <button type="button" class="secondary" id="resetRadarPageFilterBtn">重置</button>
+            </form>
+            <div id="radarPageList" style="margin-top: 14px;"></div>
           </div>
 
           <div class="section" style="margin-top: 14px;">
@@ -1336,7 +1377,14 @@
       radarConsoleSnippetSeq: 0,
       selectedRadarRulePageId: null,
       radarSourceEditId: null,
+      radarSourceQuery: '',
+      radarSourceStatusFilter: 'all',
+      radarSourceSort: 'created_desc',
       radarPageEditId: null,
+      radarPageQuery: '',
+      radarPageSourceFilter: '',
+      radarPageStatusFilter: 'all',
+      radarPageSort: 'created_desc',
       radarExtractRuleEditId: null,
       currentRadarProject: null,
       radarRawItems: [],
@@ -1778,8 +1826,15 @@
       state.radarEntities = [];
       state.selectedRadarRulePageId = null;
       state.radarSourceEditId = null;
+      state.radarSourceQuery = '';
+      state.radarSourceStatusFilter = 'all';
+      state.radarSourceSort = 'created_desc';
       state.radarPageEditId = null;
       state.radarExtractRuleEditId = null;
+      state.radarPageQuery = '';
+      state.radarPageSourceFilter = '';
+      state.radarPageStatusFilter = 'all';
+      state.radarPageSort = 'created_desc';
       state.radarRawItemPage = 1;
       state.radarRawItemTotal = 0;
       state.radarRawItemTotalPages = 1;
@@ -1799,6 +1854,13 @@
       state.radarDistributionQuery = '';
       state.radarDistributionFilter = 'all';
       $('#radarRawItemReviewStatusSelect').value = 'unread';
+      $('#radarSourceQueryInput').value = '';
+      $('#radarSourceStatusFilterSelect').value = 'all';
+      $('#radarSourceSortSelect').value = 'created_desc';
+      $('#radarPageQueryInput').value = '';
+      $('#radarPageSourceFilterSelect').value = '';
+      $('#radarPageStatusFilterSelect').value = 'all';
+      $('#radarPageSortSelect').value = 'created_desc';
       $('#radarRawItemPageFilterSelect').value = '';
       $('#radarRawItemQueryInput').value = '';
       $('#radarRecentRawItemQueryInput').value = '';
@@ -1861,39 +1923,146 @@
     }
 
     function renderRadarSources() {
-      const list = state.radarSources || [];
-      $('#radarSourceList').innerHTML = list.length
-        ? list.map((item) => `
-            <div class="source-item">
-              <h3>${escapeHtml(item.name || '未命名采集源')}</h3>
-              <div class="meta">类型：${escapeHtml(item.source_type || 'website')}</div>
-              <div class="meta">状态：${item.is_active === 0 ? '停用' : '启用'}</div>
-              <div class="summary">${escapeHtml(item.base_url || '（无 base_url）')}</div>
-              <div class="actions">
-                <button class="secondary" onclick="editRadarSource(${item.id})">编辑</button>
-                <button class="danger" onclick="deleteRadarSource(${item.id})">删除</button>
-              </div>
-            </div>
-          `).join('')
+      const allSources = Array.isArray(state.radarSources) ? state.radarSources : [];
+      const query = String(state.radarSourceQuery || '').trim().toLowerCase();
+      const statusFilter = String(state.radarSourceStatusFilter || 'all').trim();
+      const sort = String(state.radarSourceSort || 'created_desc').trim();
+
+      const list = allSources
+        .filter((item) => {
+          if (statusFilter === 'active' && Number(item.is_active) === 0) return false;
+          if (statusFilter === 'inactive' && Number(item.is_active) !== 0) return false;
+          if (!query) return true;
+          return [
+            item.name,
+            item.base_url,
+            item.source_type,
+          ].some((value) => String(value || '').toLowerCase().includes(query));
+        })
+        .sort((a, b) => {
+          const nameA = String(a.name || '').toLowerCase();
+          const nameB = String(b.name || '').toLowerCase();
+          const typeA = String(a.source_type || '').toLowerCase();
+          const typeB = String(b.source_type || '').toLowerCase();
+          const activeA = Number(a.is_active) === 0 ? 0 : 1;
+          const activeB = Number(b.is_active) === 0 ? 0 : 1;
+          const createdA = Number(a.created_at || a.id || 0);
+          const createdB = Number(b.created_at || b.id || 0);
+          if (sort === 'created_asc') return createdA - createdB;
+          if (sort === 'name_asc') return nameA.localeCompare(nameB, 'zh-Hans-CN');
+          if (sort === 'name_desc') return nameB.localeCompare(nameA, 'zh-Hans-CN');
+          if (sort === 'type_asc') return typeA.localeCompare(typeB, 'zh-Hans-CN') || nameA.localeCompare(nameB, 'zh-Hans-CN');
+          if (sort === 'status_asc') return activeA - activeB || nameA.localeCompare(nameB, 'zh-Hans-CN');
+          if (sort === 'status_desc') return activeB - activeA || nameA.localeCompare(nameB, 'zh-Hans-CN');
+          return createdB - createdA;
+        });
+
+      $('#radarSourceList').innerHTML = allSources.length
+        ? `
+          <div class="meta" style="margin-bottom: 8px;">显示 ${list.length} / ${allSources.length} 个采集源</div>
+          ${list.length ? `<table>
+            <thead>
+              <tr>
+                <th>采集源名称</th>
+                <th>类型</th>
+                <th>状态</th>
+                <th>base_url</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${list.map((item) => `
+                <tr>
+                  <td>${escapeHtml(item.name || '未命名采集源')}</td>
+                  <td>${escapeHtml(item.source_type || 'website')}</td>
+                  <td>${item.is_active === 0 ? '停用' : '启用'}</td>
+                  <td>${item.base_url ? `<a href="${escapeHtml(item.base_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.base_url)}</a>` : '（无 base_url）'}</td>
+                  <td>
+                    <div class="actions">
+                      <button class="secondary" onclick="editRadarSource(${item.id})">编辑</button>
+                      <button class="danger" onclick="deleteRadarSource(${item.id})">删除</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>` : '<div class="empty">没有符合筛选条件的采集源。</div>'}
+        `
         : '<div class="empty">暂无采集源。</div>';
     }
 
     function renderRadarPages() {
-      const list = state.radarPages || [];
-      $('#radarPageList').innerHTML = list.length
-        ? list.map((item) => `
-            <div class="source-item">
-              <h3>${escapeHtml(item.name || '未命名页面')}</h3>
-              <div class="meta">来源：${escapeHtml(item.source_name || '-')}</div>
-              <div class="meta">类型：${escapeHtml(item.page_type || 'list')} | 状态：${item.is_active === 0 ? '停用' : '启用'}</div>
-              <div class="summary">${escapeHtml(item.url || '-')}</div>
-              <div class="actions">
-                <button class="secondary" onclick="editRadarPage(${item.id})">编辑</button>
-                <button class="danger" onclick="deleteRadarPage(${item.id})">删除</button>
-                <button onclick="selectRadarRulePage(${item.id})">选择规则页</button>
-              </div>
-            </div>
-          `).join('')
+      const allPages = Array.isArray(state.radarPages) ? state.radarPages : [];
+      const query = String(state.radarPageQuery || '').trim().toLowerCase();
+      const sourceFilter = String(state.radarPageSourceFilter || '').trim();
+      const statusFilter = String(state.radarPageStatusFilter || 'all').trim();
+      const sort = String(state.radarPageSort || 'created_desc').trim();
+
+      const list = allPages
+        .filter((item) => {
+          if (sourceFilter && String(item.source_id || '') !== sourceFilter) return false;
+          if (statusFilter === 'active' && Number(item.is_active) === 0) return false;
+          if (statusFilter === 'inactive' && Number(item.is_active) !== 0) return false;
+          if (!query) return true;
+          return [
+            item.name,
+            item.url,
+            item.source_name,
+            item.page_type,
+          ].some((value) => String(value || '').toLowerCase().includes(query));
+        })
+        .sort((a, b) => {
+          const nameA = String(a.name || '').toLowerCase();
+          const nameB = String(b.name || '').toLowerCase();
+          const sourceA = String(a.source_name || '').toLowerCase();
+          const sourceB = String(b.source_name || '').toLowerCase();
+          const activeA = Number(a.is_active) === 0 ? 0 : 1;
+          const activeB = Number(b.is_active) === 0 ? 0 : 1;
+          const createdA = Number(a.created_at || a.id || 0);
+          const createdB = Number(b.created_at || b.id || 0);
+          if (sort === 'created_asc') return createdA - createdB;
+          if (sort === 'name_asc') return nameA.localeCompare(nameB, 'zh-Hans-CN');
+          if (sort === 'name_desc') return nameB.localeCompare(nameA, 'zh-Hans-CN');
+          if (sort === 'source_asc') return sourceA.localeCompare(sourceB, 'zh-Hans-CN') || nameA.localeCompare(nameB, 'zh-Hans-CN');
+          if (sort === 'status_asc') return activeA - activeB || nameA.localeCompare(nameB, 'zh-Hans-CN');
+          if (sort === 'status_desc') return activeB - activeA || nameA.localeCompare(nameB, 'zh-Hans-CN');
+          return createdB - createdA;
+        });
+
+      $('#radarPageList').innerHTML = allPages.length
+        ? `
+          <div class="meta" style="margin-bottom: 8px;">显示 ${list.length} / ${allPages.length} 个采集页面</div>
+          ${list.length ? `<table>
+            <thead>
+              <tr>
+                <th>页面名称</th>
+                <th>采集源</th>
+                <th>类型</th>
+                <th>状态</th>
+                <th>URL</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${list.map((item) => `
+                <tr>
+                  <td>${escapeHtml(item.name || '未命名页面')}</td>
+                  <td>${escapeHtml(item.source_name || '-')}</td>
+                  <td>${escapeHtml(item.page_type || 'list')}</td>
+                  <td>${item.is_active === 0 ? '停用' : '启用'}</td>
+                  <td>${item.url ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a>` : '-'}</td>
+                  <td>
+                    <div class="actions">
+                      <button class="secondary" onclick="editRadarPage(${item.id})">编辑</button>
+                      <button class="danger" onclick="deleteRadarPage(${item.id})">删除</button>
+                      <button onclick="selectRadarRulePage(${item.id})">选择规则页</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>` : '<div class="empty">没有符合筛选条件的采集页面。</div>'}
+        `
         : '<div class="empty">暂无采集页面。</div>';
     }
 
@@ -1935,6 +2104,8 @@
         .join('');
 
       $('#radarPageSourceSelect').innerHTML = `<option value="">选择采集源</option>${sourceOptions}`;
+      $('#radarPageSourceFilterSelect').innerHTML = `<option value="">全部采集源</option>${sourceOptions}`;
+      $('#radarPageSourceFilterSelect').value = String(state.radarPageSourceFilter || '');
       $('#radarRunSourceSelect').innerHTML = `<option value="">全部启用采集源</option>${enabledSourceOptions}`;
       $('#radarRulePageSelect').innerHTML = `<option value="">先选择页面</option>${options}`;
       $('#radarRawItemPageFilterSelect').innerHTML = `<option value="">全部页面</option>${options}`;
@@ -4183,8 +4354,51 @@ uniqueLinks`;
     });
     $('#radarSourceForm').addEventListener('submit', submitRadarSource);
     $('#cancelRadarSourceEditBtn').addEventListener('click', resetRadarSourceForm);
+    $('#radarSourceFilterForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      state.radarSourceQuery = String($('#radarSourceQueryInput').value || '').trim();
+      state.radarSourceStatusFilter = String($('#radarSourceStatusFilterSelect').value || 'all').trim();
+      state.radarSourceSort = String($('#radarSourceSortSelect').value || 'created_desc').trim();
+      renderRadarSources();
+    });
+    $('#resetRadarSourceFilterBtn').addEventListener('click', () => {
+      state.radarSourceQuery = '';
+      state.radarSourceStatusFilter = 'all';
+      state.radarSourceSort = 'created_desc';
+      $('#radarSourceQueryInput').value = '';
+      $('#radarSourceStatusFilterSelect').value = 'all';
+      $('#radarSourceSortSelect').value = 'created_desc';
+      renderRadarSources();
+    });
+    $('#radarSourceSortSelect').addEventListener('change', () => {
+      state.radarSourceSort = String($('#radarSourceSortSelect').value || 'created_desc').trim();
+      renderRadarSources();
+    });
     $('#radarPageForm').addEventListener('submit', submitRadarPage);
     $('#cancelRadarPageEditBtn').addEventListener('click', resetRadarPageForm);
+    $('#radarPageFilterForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      state.radarPageQuery = String($('#radarPageQueryInput').value || '').trim();
+      state.radarPageSourceFilter = String($('#radarPageSourceFilterSelect').value || '').trim();
+      state.radarPageStatusFilter = String($('#radarPageStatusFilterSelect').value || 'all').trim();
+      state.radarPageSort = String($('#radarPageSortSelect').value || 'created_desc').trim();
+      renderRadarPages();
+    });
+    $('#resetRadarPageFilterBtn').addEventListener('click', () => {
+      state.radarPageQuery = '';
+      state.radarPageSourceFilter = '';
+      state.radarPageStatusFilter = 'all';
+      state.radarPageSort = 'created_desc';
+      $('#radarPageQueryInput').value = '';
+      $('#radarPageSourceFilterSelect').value = '';
+      $('#radarPageStatusFilterSelect').value = 'all';
+      $('#radarPageSortSelect').value = 'created_desc';
+      renderRadarPages();
+    });
+    $('#radarPageSortSelect').addEventListener('change', () => {
+      state.radarPageSort = String($('#radarPageSortSelect').value || 'created_desc').trim();
+      renderRadarPages();
+    });
     $('#radarRulePageSelect').addEventListener('change', (event) => {
       const pageId = Number(event.currentTarget.value);
       if (!pageId) {
