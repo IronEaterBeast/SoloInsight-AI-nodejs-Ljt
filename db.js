@@ -410,6 +410,10 @@ const timestampTableDefinitions = {
         name TEXT NOT NULL,
         url TEXT NOT NULL,
         page_type TEXT DEFAULT 'list',
+        pagination_enabled INTEGER DEFAULT 0,
+        url_template TEXT DEFAULT '',
+        page_start INTEGER DEFAULT 1,
+        page_limit INTEGER DEFAULT 5,
         is_active INTEGER DEFAULT 1,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
@@ -820,6 +824,10 @@ function initDb() {
       name TEXT NOT NULL,
       url TEXT NOT NULL,
       page_type TEXT DEFAULT 'list',
+      pagination_enabled INTEGER DEFAULT 0,
+      url_template TEXT DEFAULT '',
+      page_start INTEGER DEFAULT 1,
+      page_limit INTEGER DEFAULT 5,
       is_active INTEGER DEFAULT 1,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
@@ -1383,6 +1391,10 @@ function initDb() {
     ['name', 'TEXT'],
     ['url', 'TEXT'],
     ['page_type', "TEXT DEFAULT 'list'"],
+    ['pagination_enabled', 'INTEGER DEFAULT 0'],
+    ['url_template', "TEXT DEFAULT ''"],
+    ['page_start', 'INTEGER DEFAULT 1'],
+    ['page_limit', 'INTEGER DEFAULT 5'],
     ['is_active', 'INTEGER DEFAULT 1'],
     ['created_at', 'INTEGER'],
     ['updated_at', 'INTEGER'],
@@ -2784,21 +2796,31 @@ function createRadarPage(data = {}) {
 
   const name = String(data.name || '').trim();
   const url = String(data.url || '').trim();
+  const paginationEnabled = data.pagination_enabled === undefined && data.paginationEnabled === undefined
+    ? 0
+    : (data.pagination_enabled || data.paginationEnabled ? 1 : 0);
+  const urlTemplate = String(data.url_template ?? data.urlTemplate ?? '').trim();
+  const pageStart = Math.max(1, Number(data.page_start ?? data.pageStart) || 1);
+  const pageLimit = Math.min(100, Math.max(1, Number(data.page_limit ?? data.pageLimit) || 5));
   if (!name) throw new Error('radar page name is required');
   if (!url) throw new Error('radar page url is required');
 
   const now = nowTimestamp();
   const info = db.prepare(`
     INSERT INTO radar_pages
-      (project_id, source_id, name, url, page_type, is_active, created_at, updated_at, deleted_at)
+      (project_id, source_id, name, url, page_type, pagination_enabled, url_template, page_start, page_limit, is_active, created_at, updated_at, deleted_at)
     VALUES
-      (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
   `).run(
     projectId,
     sourceId,
     name,
     url,
     String(data.page_type || data.pageType || 'list') || 'list',
+    paginationEnabled,
+    urlTemplate,
+    pageStart,
+    pageLimit,
     data.is_active === undefined ? 1 : (data.is_active ? 1 : 0),
     now,
     now,
@@ -2884,6 +2906,18 @@ function updateRadarPage(id, data = {}) {
 
   const nextName = data.name === undefined ? existing.name : String(data.name || '').trim();
   const nextUrl = data.url === undefined ? existing.url : String(data.url || '').trim();
+  const nextPaginationEnabled = data.pagination_enabled === undefined && data.paginationEnabled === undefined
+    ? Number(existing.pagination_enabled || 0)
+    : (data.pagination_enabled || data.paginationEnabled ? 1 : 0);
+  const nextUrlTemplate = data.url_template === undefined && data.urlTemplate === undefined
+    ? String(existing.url_template || '')
+    : String(data.url_template ?? data.urlTemplate ?? '').trim();
+  const nextPageStart = data.page_start === undefined && data.pageStart === undefined
+    ? Math.max(1, Number(existing.page_start) || 1)
+    : Math.max(1, Number(data.page_start ?? data.pageStart) || 1);
+  const nextPageLimit = data.page_limit === undefined && data.pageLimit === undefined
+    ? Math.min(100, Math.max(1, Number(existing.page_limit) || 5))
+    : Math.min(100, Math.max(1, Number(data.page_limit ?? data.pageLimit) || 5));
   if (!nextName) throw new Error('radar page name is required');
   if (!nextUrl) throw new Error('radar page url is required');
 
@@ -2894,6 +2928,10 @@ function updateRadarPage(id, data = {}) {
       name = ?,
       url = ?,
       page_type = ?,
+      pagination_enabled = ?,
+      url_template = ?,
+      page_start = ?,
+      page_limit = ?,
       is_active = ?,
       updated_at = ?
     WHERE id = ? AND deleted_at IS NULL
@@ -2904,6 +2942,10 @@ function updateRadarPage(id, data = {}) {
     data.page_type === undefined && data.pageType === undefined
       ? String(existing.page_type || 'list')
       : (String(data.page_type || data.pageType || 'list') || 'list'),
+    nextPaginationEnabled,
+    nextUrlTemplate,
+    nextPageStart,
+    nextPageLimit,
     data.is_active === undefined ? Number(existing.is_active || 0) : (data.is_active ? 1 : 0),
     nowTimestamp(),
     pageId,

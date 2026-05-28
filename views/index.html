@@ -251,6 +251,45 @@
       width: 126px;
     }
 
+    .field-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .field-stack .meta {
+      line-height: 1.4;
+    }
+
+    .radar-pagination-field {
+      flex: 1 1 320px;
+    }
+
+    .radar-pagination-field input {
+      width: 100%;
+    }
+
+    .radar-pagination-template-input {
+      min-width: min(760px, 100%);
+    }
+
+    .radar-pagination-number-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+
+    .radar-pagination-number-field {
+      flex: 0 0 auto;
+      min-width: 120px;
+    }
+
+    .radar-pagination-number-field input {
+      width: 120px;
+    }
+
     .tip {
       display: inline-flex;
       align-items: center;
@@ -961,8 +1000,47 @@
                 <option value="">选择采集源</option>
               </select>
               <input name="name" placeholder="页面名称" required maxlength="200">
-              <input name="url" placeholder="页面 URL" required maxlength="2000">
               <input name="page_type" value="list" readonly>
+              <div class="help-box" style="margin: 8px 0;">
+                <div>采集方式二选一：普通单页只填写页面 URL；分页列表只填写 URL 模板，系统会自动生成第一页 URL 作为兼容值。</div>
+              </div>
+              <div class="row">
+                <label class="row">
+                  <input type="radio" name="radar_page_mode" value="single" checked>
+                  <span>单页 URL</span>
+                </label>
+                <label class="row">
+                  <input type="radio" name="radar_page_mode" value="paginated">
+                  <span>URL 模板分页</span>
+                </label>
+              </div>
+              <input name="pagination_enabled" type="checkbox" id="radarPagePaginationEnabledChk" hidden>
+              <div id="radarPageUrlFieldWrap">
+                <input name="url" id="radarPageUrlInput" placeholder="页面 URL" required maxlength="2000">
+              </div>
+              <div id="radarPagePaginationFields" style="display: none;">
+                <div class="field-stack radar-pagination-field">
+                  <div class="meta">URL 模板</div>
+                  <input
+                    name="url_template"
+                    id="radarPageUrlTemplateInput"
+                    class="radar-pagination-template-input"
+                    placeholder="https://www.g2g.com/trending/game-coins?page={page}"
+                    maxlength="2000"
+                  >
+                  <div class="meta">示例模板：<code>https://www.g2g.com/trending/game-coins?page={page}</code></div>
+                </div>
+                <div class="radar-pagination-number-row">
+                  <div class="field-stack radar-pagination-number-field">
+                    <div class="meta">起始页</div>
+                    <input name="page_start" id="radarPageStartInput" type="number" min="1" step="1" value="1" placeholder="例如 1">
+                  </div>
+                  <div class="field-stack radar-pagination-number-field">
+                    <div class="meta">最多采集页数</div>
+                    <input name="page_limit" id="radarPageLimitInput" type="number" min="1" max="100" step="1" value="20" placeholder="例如 20">
+                  </div>
+                </div>
+              </div>
               <label class="row">
                 <input name="is_active" type="checkbox" checked>
                 <span>启用</span>
@@ -1005,6 +1083,7 @@
               <select id="radarRulePageSelect" required>
                 <option value="">先选择页面</option>
               </select>
+              <input type="number" id="radarExtractTestPageLimitInput" min="1" max="100" step="1" value="3" title="分页测试页数">
               <button type="button" class="secondary" id="testRadarRuleBtn">测试规则</button>
             </div>
             <p class="meta" style="margin-top: 8px;">测试规则只做预览，不保存到数据库，不会触发正式采集。</p>
@@ -2007,6 +2086,7 @@
           return [
             item.name,
             item.url,
+            item.url_template,
             item.source_name,
             item.page_type,
           ].some((value) => String(value || '').toLowerCase().includes(query));
@@ -2038,8 +2118,10 @@
                 <th>页面名称</th>
                 <th>采集源</th>
                 <th>类型</th>
+                <th>分页</th>
                 <th>状态</th>
                 <th>URL</th>
+                <th>分页模板</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -2049,8 +2131,10 @@
                   <td>${escapeHtml(item.name || '未命名页面')}</td>
                   <td>${escapeHtml(item.source_name || '-')}</td>
                   <td>${escapeHtml(item.page_type || 'list')}</td>
+                  <td>${Number(item.pagination_enabled || 0) === 1 ? `启用，起始 ${escapeHtml(item.page_start || 1)}，最多 ${escapeHtml(item.page_limit || 5)} 页` : '单页'}</td>
                   <td>${item.is_active === 0 ? '停用' : '启用'}</td>
                   <td>${item.url ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a>` : '-'}</td>
+                  <td>${Number(item.pagination_enabled || 0) === 1 ? escapeHtml(item.url_template || '-') : '-'}</td>
                   <td>
                     <div class="actions">
                       <button class="secondary" onclick="editRadarPage(${item.id})">编辑</button>
@@ -2112,7 +2196,52 @@
       $('#radarRawItemPageFilterSelect').value = String(state.radarRawItemPageId || '');
       if (state.selectedRadarRulePageId) {
         $('#radarRulePageSelect').value = String(state.selectedRadarRulePageId);
+        updateRadarExtractTestPageLimitInput(state.selectedRadarRulePageId);
       }
+    }
+
+    function updateRadarExtractTestPageLimitInput(pageId) {
+      const selectedPage = (state.radarPages || []).find((item) => Number(item.id) === Number(pageId));
+      const testLimitInput = $('#radarExtractTestPageLimitInput');
+      if (!testLimitInput || !selectedPage) return;
+      const maxLimit = Number(selectedPage.pagination_enabled || 0) === 1
+        ? Math.max(1, Number(selectedPage.page_limit || 5))
+        : 1;
+      testLimitInput.max = String(maxLimit);
+      testLimitInput.value = String(Math.min(maxLimit, 3));
+      testLimitInput.disabled = maxLimit <= 1;
+    }
+
+    function getRadarPageMode() {
+      const selected = document.querySelector('input[name="radar_page_mode"]:checked');
+      return selected?.value === 'paginated' ? 'paginated' : 'single';
+    }
+
+    function setRadarPageMode(mode) {
+      const nextMode = mode === 'paginated' ? 'paginated' : 'single';
+      const singleRadio = document.querySelector('input[name="radar_page_mode"][value="single"]');
+      const paginatedRadio = document.querySelector('input[name="radar_page_mode"][value="paginated"]');
+      if (singleRadio) singleRadio.checked = nextMode === 'single';
+      if (paginatedRadio) paginatedRadio.checked = nextMode === 'paginated';
+      syncRadarPageModeUi();
+    }
+
+    function syncRadarPageModeUi() {
+      const isPaginated = getRadarPageMode() === 'paginated';
+      const paginationToggle = $('#radarPagePaginationEnabledChk');
+      const urlWrap = $('#radarPageUrlFieldWrap');
+      const paginationWrap = $('#radarPagePaginationFields');
+      const urlInput = $('#radarPageUrlInput');
+      const urlTemplateInput = $('#radarPageUrlTemplateInput');
+      const pageStartInput = $('#radarPageStartInput');
+      const pageLimitInput = $('#radarPageLimitInput');
+      if (paginationToggle) paginationToggle.checked = isPaginated;
+      if (urlWrap) urlWrap.style.display = isPaginated ? 'none' : '';
+      if (paginationWrap) paginationWrap.style.display = isPaginated ? '' : 'none';
+      if (urlInput) urlInput.required = !isPaginated;
+      if (urlTemplateInput) urlTemplateInput.required = isPaginated;
+      if (pageStartInput) pageStartInput.required = isPaginated;
+      if (pageLimitInput) pageLimitInput.required = isPaginated;
     }
 
     async function submitRadarSource(event) {
@@ -2189,11 +2318,37 @@
       if (!projectId) return;
       const form = event.currentTarget;
       const data = Object.fromEntries(new FormData(form));
+      const isPaginated = getRadarPageMode() === 'paginated';
+      const pageStart = Math.max(1, Number(data.page_start) || 1);
+      const pageLimit = Math.min(100, Math.max(1, Number(data.page_limit) || 5));
+      const rawUrl = String(data.url || '').trim();
+      const urlTemplate = String(data.url_template || '').trim();
+      const compatibilityUrl = isPaginated
+        ? urlTemplate.replace(/\{page\}/g, String(pageStart))
+        : rawUrl;
+      if (!isPaginated && !rawUrl) {
+        showRadarNotice('单页模式必须填写页面 URL。', 'error');
+        return;
+      }
+      if (isPaginated) {
+        if (!urlTemplate) {
+          showRadarNotice('分页模式必须填写 URL 模板。', 'error');
+          return;
+        }
+        if (!urlTemplate.includes('{page}')) {
+          showRadarNotice('URL 模板必须包含 {page}。', 'error');
+          return;
+        }
+      }
       const payload = {
         source_id: Number(data.source_id),
         name: String(data.name || '').trim(),
-        url: String(data.url || '').trim(),
+        url: compatibilityUrl,
         page_type: 'list',
+        pagination_enabled: isPaginated ? 1 : 0,
+        url_template: isPaginated ? urlTemplate : '',
+        page_start: isPaginated ? pageStart : 1,
+        page_limit: isPaginated ? pageLimit : 5,
         is_active: data.is_active ? 1 : 0,
       };
 
@@ -2227,7 +2382,11 @@
       form.name.value = page.name || '';
       form.url.value = page.url || '';
       form.page_type.value = 'list';
+      form.url_template.value = page.url_template || '';
+      form.page_start.value = String(page.page_start || 1);
+      form.page_limit.value = String(page.page_limit || 5);
       form.is_active.checked = page.is_active !== 0;
+      setRadarPageMode(Number(page.pagination_enabled || 0) === 1 ? 'paginated' : 'single');
       $('#submitRadarPageBtn').textContent = '保存修改';
       $('#cancelRadarPageEditBtn').style.display = '';
     }
@@ -2236,7 +2395,10 @@
       state.radarPageEditId = null;
       $('#radarPageForm').reset();
       $('#radarPageForm').page_type.value = 'list';
+      $('#radarPageForm').page_start.value = '1';
+      $('#radarPageForm').page_limit.value = '5';
       $('#radarPageForm').is_active.checked = true;
+      setRadarPageMode('single');
       $('#submitRadarPageBtn').textContent = '保存页面';
       $('#cancelRadarPageEditBtn').style.display = 'none';
     }
@@ -2261,6 +2423,7 @@
     function selectRadarRulePage(pageId) {
       state.selectedRadarRulePageId = Number(pageId);
       $('#radarRulePageSelect').value = String(pageId);
+      updateRadarExtractTestPageLimitInput(pageId);
       resetRadarRuleForm();
       loadRadarExtractRules(pageId).catch((err) => showRadarNotice(`加载规则失败：${err.message}`, 'error'));
     }
@@ -2468,10 +2631,43 @@ uniqueLinks`;
     function renderRadarRunResult(result) {
       const status = String(result?.status || '').trim();
       const errors = Array.isArray(result?.errors) ? result.errors : [];
+      const pageResults = Array.isArray(result?.page_results) ? result.page_results : [];
       const isErrorLike = status === 'partial_success' || status === 'failed';
       const errorHtml = errors.length
         ? `<div class="risk" style="margin-top: 10px;">${errors.map((err) => escapeHtml(String(err))).join('<br>')}</div>`
         : '<div class="meta" style="margin-top: 10px;">无错误详情。</div>';
+      const pageResultHtml = pageResults.length
+        ? `<table style="margin-top: 10px;">
+            <thead>
+              <tr>
+                <th>页面</th>
+                <th>分页</th>
+                <th>URL</th>
+                <th>状态</th>
+                <th>提取</th>
+                <th>有效 key</th>
+                <th>入库</th>
+                <th>新增</th>
+                <th>停止原因/错误</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${pageResults.map((row) => `
+                <tr>
+                  <td>${escapeHtml(row.radar_page_name || row.radar_page_id || '-')}</td>
+                  <td>${escapeHtml(row.page_number ?? '单页')}</td>
+                  <td>${row.url ? `<a href="${escapeHtml(row.url)}" target="_blank" rel="noreferrer">${escapeHtml(row.url)}</a>` : '-'}</td>
+                  <td>${escapeHtml(row.status || '-')}</td>
+                  <td>${escapeHtml(row.count || 0)}</td>
+                  <td>${escapeHtml(row.valid_key_count || 0)}</td>
+                  <td>${escapeHtml(row.upserted_count || 0)}</td>
+                  <td>${escapeHtml(row.new_raw_items || 0)}</td>
+                  <td>${escapeHtml([row.stop_reason, row.error_message].filter(Boolean).join('：') || '-')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>`
+        : '<div class="meta" style="margin-top: 10px;">暂无分页明细。</div>';
 
       return `
         <div class="card ${isErrorLike ? 'error' : ''}">
@@ -2481,6 +2677,8 @@ uniqueLinks`;
           <div class="meta">total_pages：${escapeHtml(result?.total_pages ?? 0)}</div>
           <div class="meta">total_raw_items：${escapeHtml(result?.total_raw_items ?? 0)}</div>
           <div class="meta">new_raw_items：${escapeHtml(result?.new_raw_items ?? 0)}</div>
+          <div class="meta" style="margin-top: 8px;">分页明细：</div>
+          ${pageResultHtml}
           <div class="meta" style="margin-top: 8px;">errors：</div>
           ${errorHtml}
         </div>
@@ -3149,7 +3347,15 @@ uniqueLinks`;
     }
 
     function renderRadarExtractTestResult(result) {
-      const items = Array.isArray(result?.items) ? result.items : [];
+      const pageResults = Array.isArray(result?.page_results) ? result.page_results : [];
+      const items = pageResults.length
+        ? pageResults.flatMap((pageResult) => (Array.isArray(pageResult.items) ? pageResult.items : []).map((item) => ({
+            ...item,
+            __page_number: pageResult.page_number,
+            __page_url: pageResult.url,
+            __page_status: pageResult.status,
+          })))
+        : (Array.isArray(result?.items) ? result.items : []);
       const pageSize = Math.max(1, Number(state.radarExtractTestPageSize) || 10);
       const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
       const currentPage = Math.min(totalPages, Math.max(1, Number(state.radarExtractTestPage) || 1));
@@ -3158,10 +3364,11 @@ uniqueLinks`;
       const visibleItems = items.slice(start, start + pageSize);
       const rows = visibleItems.length
         ? `<table>
-            <thead><tr><th>#</th><th>raw_name</th><th>raw_url</th><th>normalized_url</th></tr></thead>
+            <thead><tr><th>#</th><th>分页</th><th>raw_name</th><th>raw_url</th><th>normalized_url</th></tr></thead>
             <tbody>
               ${visibleItems.map((item, index) => `<tr>
                 <td>${start + index + 1}</td>
+                <td>${escapeHtml(item.__page_number ?? '单页')}</td>
                 <td>${escapeHtml(item.raw_name || '')}</td>
                 <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
                 <td>${escapeHtml(item.normalized_url || '-')}</td>
@@ -3169,12 +3376,28 @@ uniqueLinks`;
             </tbody>
           </table>`
         : '<div class="empty">没有匹配到条目。</div>';
+      const pageSummaryHtml = pageResults.length
+        ? `<table style="margin-bottom: 10px;">
+            <thead><tr><th>分页</th><th>URL</th><th>状态</th><th>提取</th><th>有效 key</th><th>停止原因/错误</th></tr></thead>
+            <tbody>
+              ${pageResults.map((pageResult) => `<tr>
+                <td>${escapeHtml(pageResult.page_number ?? '单页')}</td>
+                <td>${pageResult.url ? `<a href="${escapeHtml(pageResult.url)}" target="_blank" rel="noreferrer">${escapeHtml(pageResult.url)}</a>` : '-'}</td>
+                <td>${escapeHtml(pageResult.status || '-')}</td>
+                <td>${escapeHtml(pageResult.count || 0)}</td>
+                <td>${escapeHtml(pageResult.valid_key_count || 0)}</td>
+                <td>${escapeHtml([pageResult.stop_reason, pageResult.error_message || pageResult.note].filter(Boolean).join('：') || '-')}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>`
+        : '';
 
       return `
         <div class="card">
           <h3>规则测试预览</h3>
-          <div class="meta">提取数量：${escapeHtml(result?.count ?? 0)}（服务端最多返回前 ${items.length} 条；每页显示 10 条）</div>
+          <div class="meta">提取数量：${escapeHtml(result?.count ?? 0)}，有效 key：${escapeHtml(result?.valid_key_count ?? 0)}（服务端每个分页最多返回前 50 条；预览每页显示 10 条）</div>
           ${result?.note ? `<div class="meta">${escapeHtml(result.note)}</div>` : ''}
+          ${pageSummaryHtml}
           ${rows}
           <div class="pagination">
             <button type="button" class="secondary" onclick="changeRadarExtractTestPage(${currentPage - 1})" ${currentPage <= 1 ? 'disabled' : ''}>上一页</button>
@@ -3207,7 +3430,11 @@ uniqueLinks`;
       };
 
       const hasTemporaryRule = Boolean(rule.selector_text);
-      const payload = hasTemporaryRule ? { rule } : {};
+      const testPageLimit = Math.max(1, Number($('#radarExtractTestPageLimitInput')?.value) || 3);
+      const payload = {
+        ...(hasTemporaryRule ? { rule } : {}),
+        test_page_limit: testPageLimit,
+      };
       $('#radarExtractTestResult').innerHTML = '<div class="empty">正在打开页面并提取预览...</div>';
       button.disabled = true;
       button.textContent = '测试中...';
@@ -4376,6 +4603,10 @@ uniqueLinks`;
     });
     $('#radarPageForm').addEventListener('submit', submitRadarPage);
     $('#cancelRadarPageEditBtn').addEventListener('click', resetRadarPageForm);
+    document.querySelectorAll('input[name="radar_page_mode"]').forEach((input) => {
+      input.addEventListener('change', syncRadarPageModeUi);
+    });
+    syncRadarPageModeUi();
     $('#radarPageFilterForm').addEventListener('submit', (event) => {
       event.preventDefault();
       state.radarPageQuery = String($('#radarPageQueryInput').value || '').trim();
@@ -4404,6 +4635,8 @@ uniqueLinks`;
       if (!pageId) {
         state.selectedRadarRulePageId = null;
         state.radarExtractRules = [];
+        $('#radarExtractTestPageLimitInput').value = '1';
+        $('#radarExtractTestPageLimitInput').disabled = true;
         resetRadarRuleForm();
         renderRadarExtractRules();
         return;

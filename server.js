@@ -465,6 +465,164 @@ function buildRadarExtractRulePayload(input = {}) {
   };
 }
 
+const RADAR_PAGE_LIMIT_DEFAULT = 5;
+const RADAR_PAGE_LIMIT_MAX = 100;
+const RADAR_EXTRACT_TEST_LIMIT_DEFAULT = 3;
+const RADAR_UNAVAILABLE_KEYWORDS = [
+  'login', 'sign in', 'captcha', 'verify', 'verification', 'cloudflare', 'access denied',
+  'forbidden', 'unauthorized', 'too many requests',
+  '请登录', '登录', '验证码', '人机验证', '访问受限', '拒绝访问',
+];
+
+function normalizeRadarPageNumber(value, fallback, fieldName) {
+  const num = Number(value === undefined || value === null || value === '' ? fallback : value);
+  if (!Number.isInteger(num) || num < 1) {
+    throw new Error(`${fieldName} must be a positive integer`);
+  }
+  return num;
+}
+
+function normalizeRadarPageLimit(value, fallback = RADAR_PAGE_LIMIT_DEFAULT) {
+  const limit = normalizeRadarPageNumber(value, fallback, 'page_limit');
+  if (limit > RADAR_PAGE_LIMIT_MAX) {
+    throw new Error(`page_limit must be between 1 and ${RADAR_PAGE_LIMIT_MAX}`);
+  }
+  return limit;
+}
+
+function validateRadarUrlTemplate(value, pageStart = 1) {
+  const template = String(value || '').trim();
+  if (!template) {
+    throw new Error('url_template is required when pagination is enabled');
+  }
+  if (!template.includes('{page}')) {
+    throw new Error('url_template must include {page}');
+  }
+  const sampleUrl = template.replace(/\{page\}/g, String(pageStart));
+  normalizeHttpUrl(sampleUrl);
+  return template;
+}
+
+function normalizeRadarPagePaginationPayload(body = {}, existing = {}) {
+  const enabledProvided = Object.prototype.hasOwnProperty.call(body || {}, 'pagination_enabled')
+    || Object.prototype.hasOwnProperty.call(body || {}, 'paginationEnabled');
+  const enabled = enabledProvided
+    ? (body.pagination_enabled || body.paginationEnabled ? 1 : 0)
+    : Number(existing.pagination_enabled || 0);
+  const pageStart = normalizeRadarPageNumber(
+    body.page_start ?? body.pageStart,
+    existing.page_start || 1,
+    'page_start',
+  );
+  const pageLimit = normalizeRadarPageLimit(
+    body.page_limit ?? body.pageLimit,
+    existing.page_limit || RADAR_PAGE_LIMIT_DEFAULT,
+  );
+  const urlTemplateProvided = Object.prototype.hasOwnProperty.call(body || {}, 'url_template')
+    || Object.prototype.hasOwnProperty.call(body || {}, 'urlTemplate');
+  const rawTemplate = urlTemplateProvided
+    ? String(body.url_template ?? body.urlTemplate ?? '').trim()
+    : String(existing.url_template || '');
+  const urlTemplate = enabled ? validateRadarUrlTemplate(rawTemplate, pageStart) : rawTemplate;
+  return {
+    pagination_enabled: enabled,
+    url_template: urlTemplate,
+    page_start: pageStart,
+    page_limit: pageLimit,
+  };
+}
+
+function buildRadarPageFetchTargets(pageRecord, limitOverride = null) {
+  if (Number(pageRecord?.pagination_enabled || 0) !== 1) {
+    return [{
+      page_number: null,
+      url: String(pageRecord?.url || '').trim(),
+      is_paginated: false,
+    }];
+  }
+  const pageStart = normalizeRadarPageNumber(pageRecord.page_start, 1, 'page_start');
+  const pageLimit = normalizeRadarPageLimit(pageRecord.page_limit, RADAR_PAGE_LIMIT_DEFAULT);
+  const effectiveLimit = limitOverride === null || limitOverride === undefined || limitOverride === ''
+    ? pageLimit
+    : normalizeRadarPageNumber(limitOverride, Math.min(pageLimit, RADAR_EXTRACT_TEST_LIMIT_DEFAULT), 'test_page_limit');
+  if (effectiveLimit > pageLimit) {
+    throw new Error('test_page_limit must be between 1 and page_limit');
+  }
+  const template = validateRadarUrlTemplate(pageRecord.url_template, pageStart);
+  return Array.from({ length: effectiveLimit }, (_, index) => {
+    const pageNumber = pageStart + index;
+    return {
+      page_number: pageNumber,
+      url: template.replace(/\{page\}/g, String(pageNumber)),
+      is_paginated: true,
+    };
+  });
+}
+
+function getRadarItemRunKey(item = {}) {
+  const normalizedUrl = String(item.normalized_url || '').trim();
+  if (normalizedUrl) return `url:${normalizedUrl}`;
+  return '';
+}
+
+function dedupeRadarItemsForRun(items = []) {
+  const seen = new Set();
+  const rows = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    const key = getRadarItemRunKey(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ key, item });
+  }
+  return rows;
+}
+
+function classifyRadarPageUnavailable({ rawHtml = '', bodyText = '', diagnostics = {}, validKeyCount = 0 } = {}) {
+  const normalizedBodyText = String(bodyText || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!String(rawHtml || '').trim()) {
+    return { unavailable: true, reason: 'empty_content', message: '页面 body 内容为空，无法提取' };
+  }
+  if (String(diagnostics.selector_error || '').trim()) {
+    return { unavailable: true, reason: 'selector_error', message: String(diagnostics.selector_error || '').trim() };
+  }
+  const hasUnavailableKeyword = RADAR_UNAVAILABLE_KEYWORDS.some((keyword) => normalizedBodyText.includes(keyword));
+  if (validKeyCount === 0 && hasUnavailableKeyword) {
+    return { unavailable: true, reason: 'access_or_verification', message: '疑似登录页/验证页或访问受限页' };
+  }
+  return { unavailable: false, reason: '', message: '' };
+}
+
+async function fetchAndExtractRadarPage(browserPage, target, rule) {
+  await withTimeout(
+    browserPage.goto(target.url, {
+      waitUntil: 'domcontentloaded',
+      timeout: 30000,
+    }),
+    45000,
+    '打开页面超时',
+  );
+  await browserPage.waitForSelector('body', { timeout: 10000 });
+  const rawHtml = await browserPage.$eval('body', (el) => el.innerHTML).catch(() => '');
+  const bodyText = await browserPage.evaluate(() => (document.body?.innerText || '')).catch(() => '');
+  const diagnostics = {};
+  const items = extractRadarItems(rawHtml, target.url, rule, diagnostics);
+  const keyedItems = dedupeRadarItemsForRun(items);
+  const unavailable = classifyRadarPageUnavailable({
+    rawHtml,
+    bodyText,
+    diagnostics,
+    validKeyCount: keyedItems.length,
+  });
+  return {
+    rawHtml,
+    bodyText,
+    diagnostics,
+    items,
+    keyedItems,
+    unavailable,
+  };
+}
+
 function normalizeRadarObjectType(value, fallback = 'item') {
   const objectType = String(value || '').trim().toLowerCase();
   if (!objectType) return fallback;
@@ -1450,6 +1608,7 @@ app.post('/api/radar/projects/:projectId/pages', (req, res) => {
   }
 
   try {
+    const pagination = normalizeRadarPagePaginationPayload(req.body, {});
     const page = db.createRadarPage({
       project_id: projectId,
       source_id: req.body.source_id,
@@ -1457,6 +1616,7 @@ app.post('/api/radar/projects/:projectId/pages', (req, res) => {
       url: normalizeHttpUrl(req.body.url),
       page_type: normalizeOptionalText(req.body.page_type, 50) || 'list',
       is_active: req.body.is_active,
+      ...pagination,
     });
     res.json({ ok: true, page });
   } catch (err) {
@@ -1473,7 +1633,7 @@ app.put('/api/radar/pages/:id', (req, res) => {
     return badRequest(res, 'invalid radar page id');
   }
 
-  const hasAnyField = ['source_id', 'sourceId', 'name', 'url', 'page_type', 'pageType', 'is_active']
+  const hasAnyField = ['source_id', 'sourceId', 'name', 'url', 'page_type', 'pageType', 'is_active', 'pagination_enabled', 'paginationEnabled', 'url_template', 'urlTemplate', 'page_start', 'pageStart', 'page_limit', 'pageLimit']
     .some((key) => Object.prototype.hasOwnProperty.call(req.body || {}, key));
   if (!hasAnyField) {
     return badRequest(res, 'no updatable fields provided');
@@ -1497,6 +1657,11 @@ app.put('/api/radar/pages/:id', (req, res) => {
   }
 
   try {
+    const existingPage = db.getRadarPageById(id);
+    if (!existingPage) {
+      return res.status(404).json({ error: 'radar_page_not_found' });
+    }
+    Object.assign(payload, normalizeRadarPagePaginationPayload(req.body, existingPage));
     const page = db.updateRadarPage(id, payload);
     if (!page) {
       return res.status(404).json({ error: 'radar_page_not_found' });
@@ -1611,43 +1776,97 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
       return res.status(500).json({ error: 'radar_extract_test_browser_page_unavailable' });
     }
 
+    const requestedTestLimit = req.body?.test_page_limit ?? req.query?.test_page_limit;
+    const defaultTestLimit = Number(pageRecord.pagination_enabled || 0) === 1
+      ? Math.min(Number(pageRecord.page_limit || RADAR_PAGE_LIMIT_DEFAULT), RADAR_EXTRACT_TEST_LIMIT_DEFAULT)
+      : null;
+    let targets;
     try {
-      await withTimeout(
-        page.goto(pageRecord.url, {
-          waitUntil: 'domcontentloaded',
-          timeout: 30000,
-        }),
-        45000,
-        '打开测试页面超时',
-      );
-      await page.waitForSelector('body', { timeout: 10000 });
+      targets = buildRadarPageFetchTargets(pageRecord, requestedTestLimit || defaultTestLimit);
     } catch (err) {
-      return res.status(502).json({
-        error: 'radar_extract_test_open_page_failed',
-        message: err.message,
-      });
+      return badRequest(res, err.message);
     }
-
-    const rawHtml = await page.$eval('body', (el) => el.innerHTML).catch(() => '');
-    if (!String(rawHtml || '').trim()) {
-      return res.status(422).json({
-        error: 'radar_extract_test_empty_content',
-        message: '页面 body 内容为空，无法提取',
-      });
+    const pageResults = [];
+    const seenKeysForTest = new Set();
+    for (const target of targets) {
+      try {
+        const extracted = await fetchAndExtractRadarPage(page, target, rule);
+        const previewItems = extracted.items.slice(0, 50);
+        const unavailable = extracted.unavailable;
+        const note = unavailable.unavailable
+          ? unavailable.message
+          : (extracted.keyedItems.length === 0 && Number(extracted.diagnostics.matched_nodes || 0) > 0
+            ? '选择器命中了节点，但没有可用链接 href / normalized_url。'
+            : (extracted.keyedItems.length === 0 ? '提取结果为空，可能 selector 无匹配。' : ''));
+        const resultRow = {
+          page_number: target.page_number,
+          url: target.url,
+          status: unavailable.unavailable ? 'failed' : 'success',
+          count: Array.isArray(extracted.items) ? extracted.items.length : 0,
+          valid_key_count: extracted.keyedItems.length,
+          items: previewItems,
+          note,
+          diagnostics: extracted.diagnostics,
+          error_message: unavailable.message,
+          stop_reason: unavailable.unavailable ? unavailable.reason : '',
+        };
+        if (!unavailable.unavailable && extracted.keyedItems.length === 0) {
+          if (target.is_paginated) {
+            resultRow.status = 'stopped';
+            resultRow.stop_reason = 'empty_page';
+            resultRow.error_message = '当前页没有任何有效 normalized_url';
+          } else {
+            resultRow.status = 'failed';
+            resultRow.stop_reason = 'no_valid_items';
+            resultRow.error_message = Number(extracted.diagnostics.matched_nodes || 0) > 0
+              ? '选择器命中了节点，但没有可用链接 href / normalized_url。'
+              : '提取结果为空，可能 selector 无匹配。';
+          }
+          resultRow.note = resultRow.error_message;
+          pageResults.push(resultRow);
+          break;
+        }
+        const isDuplicatePage = !unavailable.unavailable
+          && extracted.keyedItems.length > 0
+          && extracted.keyedItems.every((row) => seenKeysForTest.has(row.key));
+        if (isDuplicatePage) {
+          resultRow.status = 'stopped';
+          resultRow.stop_reason = 'duplicate_page_in_run';
+          resultRow.error_message = '当前分页去重后的 normalized_url 已全部在本次测试前序分页出现';
+          resultRow.note = resultRow.error_message;
+          pageResults.push(resultRow);
+          break;
+        }
+        for (const { key } of extracted.keyedItems) {
+          seenKeysForTest.add(key);
+        }
+        pageResults.push(resultRow);
+        if (unavailable.unavailable) break;
+      } catch (err) {
+        pageResults.push({
+          page_number: target.page_number,
+          url: target.url,
+          status: 'failed',
+          count: 0,
+          valid_key_count: 0,
+          items: [],
+          note: '打开或提取测试页面失败',
+          diagnostics: {},
+          error_message: err.message,
+          stop_reason: 'open_failed',
+        });
+        break;
+      }
     }
-
-    const diagnostics = {};
-    const items = extractRadarItems(rawHtml, pageRecord.url, rule, diagnostics);
-    const previewItems = items.slice(0, 50);
-    const note = items.length === 0 && diagnostics.matched_nodes > 0
-      ? '选择器命中了节点，但没有可用链接 href。'
-      : (items.length === 0 ? '没有匹配到条目，请检查 selector 规则。' : '');
+    const firstResult = pageResults[0] || {};
     res.json({
       page: pageRecord,
       rule,
-      count: items.length,
-      items: previewItems,
-      note,
+      count: pageResults.reduce((sum, item) => sum + Number(item.count || 0), 0),
+      valid_key_count: pageResults.reduce((sum, item) => sum + Number(item.valid_key_count || 0), 0),
+      items: Array.isArray(firstResult.items) ? firstResult.items : [],
+      note: firstResult.note || '',
+      page_results: pageResults,
     });
   } finally {
     if (session) {
@@ -1688,6 +1907,7 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
   let newRawItems = 0;
   let successPages = 0;
   let failedPages = 0;
+  const pageResults = [];
 
   const selectedSourceId = req.body?.source_id === undefined || req.body?.source_id === null || req.body?.source_id === ''
     ? null
@@ -1708,11 +1928,6 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
   pages = pages.filter((page) => sourceIdSet.has(Number(page.source_id)));
   const run = db.createRadarRun(projectId);
 
-  const detectionKeywords = [
-    'login', 'sign in', 'captcha', 'verify', 'verification', 'cloudflare', 'access denied',
-    '请登录', '登录', '验证码', '人机验证',
-  ];
-
   let session = null;
   try {
     session = await launchBrowserSession();
@@ -1727,7 +1942,6 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
         break;
       }
 
-      totalPages += 1;
       try {
         const rule = db.getFirstActiveRadarExtractRuleByPageId(page.id);
         if (!rule) {
@@ -1736,82 +1950,121 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
           continue;
         }
 
-        await withTimeout(
-          browserPage.goto(page.url, {
-            waitUntil: 'domcontentloaded',
-            timeout: 30000,
-          }),
-          45000,
-          '打开页面超时',
-        );
-        await browserPage.waitForSelector('body', { timeout: 10000 });
-
-        const rawHtml = await browserPage.$eval('body', (el) => el.innerHTML).catch(() => '');
-        if (!String(rawHtml || '').trim()) {
-          failedPages += 1;
-          errors.push(`page#${page.id} body 为空`);
-          continue;
-        }
-
-        const bodyText = await browserPage.evaluate(() => (document.body?.innerText || '')).catch(() => '');
-        const normalizedBodyText = String(bodyText || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        const diagnostics = {};
-        const extractedItems = extractRadarItems(rawHtml, page.url, rule, diagnostics);
-        if (!Array.isArray(extractedItems) || extractedItems.length === 0) {
-          const isSuspiciousLoginOrCaptcha = normalizedBodyText.length < 80
-            || detectionKeywords.some((keyword) => normalizedBodyText.includes(keyword));
-          failedPages += 1;
-          if (diagnostics.matched_nodes > 0) {
-            errors.push(`page#${page.id} 选择器命中了节点，但没有可用链接 href。`);
-          } else if (isSuspiciousLoginOrCaptcha) {
-            errors.push(`page#${page.id} 疑似登录页/验证页或内容过短`);
-          } else {
-            errors.push(`page#${page.id} 提取结果为空，可能 selector 无匹配`);
+        const targets = buildRadarPageFetchTargets(page);
+        const seenKeysForPage = new Set();
+        for (const target of targets) {
+          if (clientDisconnected) {
+            errors.push('客户端连接断开，已停止后续分页处理');
+            break;
           }
-          continue;
-        }
-
-        let pageCreated = 0;
-        let pageTotal = 0;
-        let skippedWithoutUrl = 0;
-        const seenAt = Date.now();
-        for (const item of extractedItems) {
-          const rawName = String(item.raw_name || '').trim();
-          const normalizedRawName = normalizeRadarName(rawName);
-          const normalizedUrl = String(item.normalized_url || '').trim();
-          if (!normalizedUrl) {
-            skippedWithoutUrl += 1;
-            continue;
-          }
-          const upsert = db.upsertRadarRawItem({
-            project_id: projectId,
+          totalPages += 1;
+          const baseResult = {
+            radar_page_id: page.id,
+            radar_page_name: page.name || '',
             source_id: page.source_id,
-            page_id: page.id,
-            run_id: run.id,
-            raw_name: rawName,
-            raw_url: String(item.raw_url || '').trim(),
-            normalized_url: normalizedUrl,
-            normalized_raw_name: normalizedRawName,
-            seen_at: seenAt,
-          });
-          pageTotal += 1;
-          if (upsert.created) {
-            pageCreated += 1;
+            source_name: page.source_name || '',
+            page_number: target.page_number,
+            url: target.url,
+            status: 'success',
+            stop_reason: '',
+            count: 0,
+            valid_key_count: 0,
+            upserted_count: 0,
+            new_raw_items: 0,
+            diagnostics: {},
+            error_message: '',
+          };
+          try {
+            const extracted = await fetchAndExtractRadarPage(browserPage, target, rule);
+            baseResult.count = Array.isArray(extracted.items) ? extracted.items.length : 0;
+            baseResult.valid_key_count = extracted.keyedItems.length;
+            baseResult.diagnostics = extracted.diagnostics;
+            if (extracted.unavailable.unavailable) {
+              failedPages += 1;
+              baseResult.status = 'failed';
+              baseResult.stop_reason = extracted.unavailable.reason;
+              baseResult.error_message = extracted.unavailable.message;
+              errors.push(`page#${page.id} ${target.url} 不可用：${extracted.unavailable.message}`);
+              pageResults.push(baseResult);
+              break;
+            }
+            if (extracted.keyedItems.length === 0) {
+              if (target.is_paginated) {
+                baseResult.status = 'stopped';
+                baseResult.stop_reason = 'empty_page';
+                baseResult.error_message = '当前页没有任何有效 normalized_url';
+                pageResults.push(baseResult);
+                break;
+              }
+              failedPages += 1;
+              baseResult.status = 'failed';
+              baseResult.stop_reason = 'no_valid_items';
+              baseResult.error_message = Number(extracted.diagnostics.matched_nodes || 0) > 0
+                ? '选择器命中了节点，但没有可用链接 href / normalized_url。'
+                : '提取结果为空，可能 selector 无匹配。';
+              errors.push(`page#${page.id} ${target.url} ${baseResult.error_message}`);
+              pageResults.push(baseResult);
+              break;
+            }
+            const isDuplicatePage = extracted.keyedItems.every((row) => seenKeysForPage.has(row.key));
+            if (target.is_paginated && isDuplicatePage) {
+              baseResult.status = 'stopped';
+              baseResult.stop_reason = 'duplicate_page_in_run';
+              baseResult.error_message = '当前分页去重后的 normalized_url 已全部在本次运行前序分页出现';
+              pageResults.push(baseResult);
+              break;
+            }
+
+            let pageCreated = 0;
+            let pageTotal = 0;
+            let skippedWithoutKey = 0;
+            const seenAt = Date.now();
+            for (const { key, item } of extracted.keyedItems) {
+              const rawName = String(item.raw_name || '').trim();
+              const normalizedRawName = normalizeRadarName(rawName);
+              const normalizedUrl = String(item.normalized_url || '').trim();
+              if (!key || !normalizedUrl) {
+                skippedWithoutKey += 1;
+                continue;
+              }
+              const upsert = db.upsertRadarRawItem({
+                project_id: projectId,
+                source_id: page.source_id,
+                page_id: page.id,
+                run_id: run.id,
+                raw_name: rawName,
+                raw_url: String(item.raw_url || '').trim(),
+                normalized_url: normalizedUrl,
+                normalized_raw_name: normalizedRawName,
+                seen_at: seenAt,
+              });
+              pageTotal += 1;
+              if (upsert.created) {
+                pageCreated += 1;
+              }
+            }
+            for (const { key } of extracted.keyedItems) {
+              seenKeysForPage.add(key);
+            }
+            if (skippedWithoutKey > 0) {
+              errors.push(`page#${page.id} ${target.url} 跳过 ${skippedWithoutKey} 个没有有效 item key 的条目`);
+            }
+            baseResult.upserted_count = pageTotal;
+            baseResult.new_raw_items = pageCreated;
+            pageResults.push(baseResult);
+            successPages += 1;
+            totalRawItems += pageTotal;
+            newRawItems += pageCreated;
+          } catch (err) {
+            failedPages += 1;
+            baseResult.status = 'failed';
+            baseResult.stop_reason = 'open_failed';
+            baseResult.error_message = err.message;
+            pageResults.push(baseResult);
+            errors.push(`page#${page.id} ${target.url} 处理失败：${err.message}`);
+            break;
           }
         }
-
-        if (pageTotal === 0) {
-          failedPages += 1;
-          errors.push(`page#${page.id} 选择器命中了节点，但没有可用链接 href。`);
-          continue;
-        }
-        if (skippedWithoutUrl > 0) {
-          errors.push(`page#${page.id} 跳过 ${skippedWithoutUrl} 个没有可用链接 href 的兼容条目`);
-        }
-
-        successPages += 1;
-        totalRawItems += pageTotal;
-        newRawItems += pageCreated;
       } catch (err) {
         failedPages += 1;
         errors.push(`page#${page.id} 处理失败：${err.message}`);
@@ -1845,6 +2098,7 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
     total_raw_items: totalRawItems,
     new_raw_items: newRawItems,
     errors,
+    page_results: pageResults,
   });
 }));
 
