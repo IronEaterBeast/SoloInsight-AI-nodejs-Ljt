@@ -339,8 +339,23 @@ function buildRadarAutoNormalizeSuggestion(rawItem) {
   };
 }
 
-function buildRadarAutoNormalizePreview(projectId) {
-  const rawItems = db.listRadarUnmappedRawItemsForAutoNormalize(projectId);
+function buildRadarAutoNormalizePreview(projectId, options = {}) {
+  const scope = String(options.scope || 'valuable').trim().toLowerCase();
+  const filters = options.filters && typeof options.filters === 'object' ? options.filters : {};
+  const rawItemFilters = scope === 'current_filter'
+    ? {
+        source_id: filters.source_id,
+        page_id: filters.page_id,
+        q: filters.q ?? filters.query,
+        review_status: filters.review_status ?? filters.reviewStatus ?? 'unread',
+        mapped_status: 'unmapped',
+      }
+    : {
+        review_status: 'all',
+        review_status_in: ['favorite', 'later'],
+        mapped_status: 'unmapped',
+      };
+  const rawItems = db.listRadarUnmappedRawItemsForAutoNormalize(projectId, rawItemFilters);
   const entities = db.listRadarEntities(projectId);
   const entityMapByNormalizedName = new Map();
   for (const entity of entities) {
@@ -403,6 +418,7 @@ function buildRadarAutoNormalizePreview(projectId) {
   const applicableRows = previewRows.filter((row) => row.actionType !== '跳过');
   const skippedCount = previewRows.length - applicableRows.length;
   return {
+    scope,
     totalUnmapped: rawItems.length,
     applicableCount: applicableRows.length,
     existingEntityCount,
@@ -1833,8 +1849,12 @@ app.get('/api/radar/projects/:projectId/raw-items', (req, res) => {
   try {
     const result = db.getRadarRawItems(projectId, {
       status: req.query.status,
+      review_status: req.query.review_status,
+      mapped_status: req.query.mapped_status,
       source_id: req.query.source_id,
+      page_id: req.query.page_id,
       q: req.query.q,
+      query: req.query.query,
       sort: req.query.sort,
       page: req.query.page,
       page_size: req.query.page_size,
@@ -1909,6 +1929,53 @@ app.get('/api/radar/projects/:projectId/summary', (req, res) => {
   }
 });
 
+app.post('/api/radar/raw-items/:rawItemId/review-status', (req, res) => {
+  const rawItemId = Number(req.params.rawItemId);
+  if (!Number.isInteger(rawItemId) || rawItemId <= 0) {
+    return badRequest(res, 'invalid radar raw item id');
+  }
+
+  try {
+    const options = {};
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'review_note')) {
+      options.review_note = normalizeOptionalText(req.body.review_note, 5000);
+    }
+    const rawItem = db.updateRadarRawItemReviewStatus(rawItemId, req.body?.review_status, options);
+    if (!rawItem) {
+      return res.status(404).json({ error: 'radar_raw_item_not_found' });
+    }
+    res.json({ ok: true, raw_item: rawItem });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.post('/api/radar/projects/:projectId/raw-items/bulk-review-status', (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  try {
+    const filters = req.body && typeof req.body.filters === 'object' ? req.body.filters : {};
+    const result = db.bulkUpdateRadarRawItemReviewStatus(projectId, req.body?.review_status, {
+      source_id: filters.source_id,
+      page_id: filters.page_id,
+      q: filters.q ?? filters.query,
+      review_status: filters.review_status ?? filters.reviewStatus,
+      mapped_status: filters.mapped_status ?? filters.mappedStatus,
+      status: filters.status,
+    });
+    res.json(result);
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
 app.post('/api/radar/projects/:projectId/auto-normalize-preview', (req, res) => {
   const projectId = Number(req.params.projectId);
   if (!Number.isInteger(projectId) || projectId <= 0) {
@@ -1920,7 +1987,10 @@ app.post('/api/radar/projects/:projectId/auto-normalize-preview', (req, res) => 
   }
 
   try {
-    const preview = buildRadarAutoNormalizePreview(projectId);
+    const preview = buildRadarAutoNormalizePreview(projectId, {
+      scope: req.body?.scope,
+      filters: req.body?.filters,
+    });
     res.json({
       totalUnmapped: preview.totalUnmapped,
       applicableCount: preview.applicableCount,
@@ -1946,7 +2016,10 @@ app.post('/api/radar/projects/:projectId/auto-normalize-apply', (req, res) => {
   }
 
   try {
-    const preview = buildRadarAutoNormalizePreview(projectId);
+    const preview = buildRadarAutoNormalizePreview(projectId, {
+      scope: req.body?.scope,
+      filters: req.body?.filters,
+    });
     const applyRows = preview.applicableRows.map((row) => ({
       raw_item_id: row.raw_item_id,
       suggested_unique_name: row.suggestedUniqueName,

@@ -983,21 +983,32 @@
           </div>
 
           <div class="section" style="margin-top: 14px;">
-            <h3>待归一化条目</h3>
+            <h3>链接发现 / 阅读队列</h3>
             <div class="help-box">
               <div><strong>说明：</strong>raw link 是原始发现证据；unique_name 由人工制定，系统不会自动判断别名。</div>
-              <div>统计以 unique_name 为准；URL 建议名批量归一化只按链接生成名称，不按重复显示文本合并。</div>
+              <div>默认只显示未阅链接。第一次采集的历史库存可以批量标为“不重要”，后续不会再回到未阅队列。</div>
+              <div>统计以 unique_name 为准；批量归一化默认只处理“收藏/稍后查看”的未归一化链接。</div>
               <div>链接型条目不使用 alias；旧版无链接条目的 alias 兼容数据在取消映射时会保留。</div>
             </div>
             <form id="radarRawItemFilterForm" style="margin-top: 12px;">
-              <label class="row">
-                <input type="checkbox" id="radarOnlyUnmappedChk" checked>
-                <span>只看未归一化</span>
-              </label>
+              <select id="radarRawItemReviewStatusSelect">
+                <option value="unread" selected>未阅</option>
+                <option value="later">稍后查看</option>
+                <option value="favorite">收藏</option>
+                <option value="irrelevant">不重要</option>
+                <option value="ignored">忽略</option>
+                <option value="all">全部</option>
+                <option value="unmapped">未归一化</option>
+              </select>
+              <select id="radarRawItemPageFilterSelect">
+                <option value="">全部页面</option>
+              </select>
               <input type="text" id="radarRawItemQueryInput" placeholder="搜索 raw_name" maxlength="200">
               <button type="submit" class="secondary">筛选</button>
               <button type="button" class="secondary" id="refreshRadarRawItemsBtn">刷新</button>
-              <button type="button" id="radarAutoNormalizeByUrlBtn">按 URL 建议名批量归一化</button>
+              <button type="button" class="danger" id="radarBulkIrrelevantBtn">当前筛选结果全部设为不重要</button>
+              <button type="button" id="radarAutoNormalizeValuableBtn">批量归一化收藏/稍后查看</button>
+              <button type="button" class="secondary" id="radarAutoNormalizeCurrentBtn">批量归一化当前筛选结果</button>
             </form>
             <div id="radarRawItemsList" style="margin-top: 12px;"></div>
             <div class="pagination">
@@ -1323,20 +1334,22 @@
       radarRawItems: [],
       radarEntities: [],
       radarRawItemPage: 1,
-      radarRawItemPageSize: 50,
+      radarRawItemPageSize: 10,
       radarRawItemTotal: 0,
       radarRawItemTotalPages: 1,
-      radarRawItemOnlyUnmapped: true,
+      radarRawItemReviewStatus: 'unread',
+      radarRawItemMappedStatus: 'all',
+      radarRawItemPageId: '',
       radarRawItemQuery: '',
       radarRecentRawItems: [],
       radarRecentRawItemPage: 1,
-      radarRecentRawItemPageSize: 20,
+      radarRecentRawItemPageSize: 10,
       radarRecentRawItemTotal: 0,
       radarRecentRawItemTotalPages: 1,
       radarRecentRawItemQuery: '',
       radarDistributionItems: [],
       radarDistributionPage: 1,
-      radarDistributionPageSize: 20,
+      radarDistributionPageSize: 10,
       radarDistributionTotal: 0,
       radarDistributionTotalPages: 1,
       radarDistributionQuery: '',
@@ -1762,7 +1775,9 @@
       state.radarRawItemPage = 1;
       state.radarRawItemTotal = 0;
       state.radarRawItemTotalPages = 1;
-      state.radarRawItemOnlyUnmapped = true;
+      state.radarRawItemReviewStatus = 'unread';
+      state.radarRawItemMappedStatus = 'all';
+      state.radarRawItemPageId = '';
       state.radarRawItemQuery = '';
       state.radarRecentRawItems = [];
       state.radarRecentRawItemPage = 1;
@@ -1775,7 +1790,8 @@
       state.radarDistributionTotalPages = 1;
       state.radarDistributionQuery = '';
       state.radarDistributionFilter = 'all';
-      $('#radarOnlyUnmappedChk').checked = true;
+      $('#radarRawItemReviewStatusSelect').value = 'unread';
+      $('#radarRawItemPageFilterSelect').value = '';
       $('#radarRawItemQueryInput').value = '';
       $('#radarRecentRawItemQueryInput').value = '';
       $('#radarDistQueryInput').value = '';
@@ -1795,7 +1811,7 @@
         <div class="meta">对象类型：${escapeHtml(radarObjectTypeText(project.object_type))}</div>
         <div class="meta">状态：${project.is_active === 0 ? '停用' : '启用'}</div>
         <div class="meta">创建时间：${escapeHtml(formatDbTime(project.created_at))}</div>
-        ${summary ? `<div class="meta">raw_item_count：${escapeHtml(summary.raw_item_count || 0)} | unmapped_raw_item_count：${escapeHtml(summary.unmapped_raw_item_count || 0)} | entity_count：${escapeHtml(summary.entity_count || 0)} | source_count：${escapeHtml(summary.source_count || 0)} | page_count：${escapeHtml(summary.page_count || 0)}</div>` : ''}
+        ${summary ? `<div class="meta">raw_item_count：${escapeHtml(summary.raw_item_count || 0)} | 未阅：${escapeHtml(summary.unread_raw_item_count || 0)} | 稍后查看：${escapeHtml(summary.later_raw_item_count || 0)} | 收藏：${escapeHtml(summary.favorite_raw_item_count || 0)} | 不重要：${escapeHtml(summary.irrelevant_raw_item_count || 0)} | 忽略：${escapeHtml(summary.ignored_raw_item_count || 0)} | 未归一化：${escapeHtml(summary.unmapped_raw_item_count || 0)} | entity_count：${escapeHtml(summary.entity_count || 0)} | source_count：${escapeHtml(summary.source_count || 0)} | page_count：${escapeHtml(summary.page_count || 0)}</div>` : ''}
         <div class="summary">${escapeHtml(project.description || '（无描述）')}</div>
       `;
     }
@@ -1908,6 +1924,8 @@
 
       $('#radarPageSourceSelect').innerHTML = `<option value="">选择采集源</option>${sourceOptions}`;
       $('#radarRulePageSelect').innerHTML = `<option value="">先选择页面</option>${options}`;
+      $('#radarRawItemPageFilterSelect').innerHTML = `<option value="">全部页面</option>${options}`;
+      $('#radarRawItemPageFilterSelect').value = String(state.radarRawItemPageId || '');
       if (state.selectedRadarRulePageId) {
         $('#radarRulePageSelect').value = String(state.selectedRadarRulePageId);
       }
@@ -2340,11 +2358,15 @@ uniqueLinks`;
         $('#confirmClearRadarProjectDataBtn').textContent = '确认清空';
         $('#radarRunResult').innerHTML = '';
         // 清空后主动回到待归一化初始筛选状态，避免误以为仍可沿用旧批量预览上下文。
-        state.radarRawItemOnlyUnmapped = true;
+        state.radarRawItemReviewStatus = 'unread';
+        state.radarRawItemMappedStatus = 'all';
+        state.radarRawItemPageId = '';
         state.radarRawItemQuery = '';
-        $('#radarOnlyUnmappedChk').checked = true;
+        $('#radarRawItemReviewStatusSelect').value = 'unread';
+        $('#radarRawItemPageFilterSelect').value = '';
         $('#radarRawItemQueryInput').value = '';
-        $('#radarAutoNormalizeByUrlBtn').disabled = false;
+        $('#radarAutoNormalizeValuableBtn').disabled = false;
+        $('#radarAutoNormalizeCurrentBtn').disabled = false;
         await Promise.all([
           loadRadarProjectSummary(),
           loadRadarEntities(),
@@ -2476,6 +2498,34 @@ uniqueLinks`;
       uniqueInput.value = matchedEntity ? '' : suggested;
     }
 
+    function radarReviewStatusText(value) {
+      const status = String(value || 'unread').trim().toLowerCase();
+      const map = {
+        unread: '未阅',
+        irrelevant: '不重要',
+        later: '稍后查看',
+        favorite: '收藏',
+        ignored: '忽略',
+      };
+      return map[status] || '未阅';
+    }
+
+    function getRadarRawItemCurrentFilters() {
+      const selected = String(state.radarRawItemReviewStatus || 'unread').trim().toLowerCase();
+      const filters = {
+        review_status: selected === 'unmapped' ? 'all' : selected,
+        mapped_status: selected === 'unmapped' ? 'unmapped' : (state.radarRawItemMappedStatus || 'all'),
+      };
+      if (state.radarRawItemPageId) {
+        filters.page_id = state.radarRawItemPageId;
+      }
+      const query = String(state.radarRawItemQuery || '').trim();
+      if (query) {
+        filters.query = query;
+      }
+      return filters;
+    }
+
     function renderRadarRawItems() {
       const items = Array.isArray(state.radarRawItems) ? state.radarRawItems : [];
       const currentProject = state.currentRadarProject || {};
@@ -2491,6 +2541,7 @@ uniqueLinks`;
                 <th>first_seen_at</th>
                 <th>last_seen_at</th>
                 <th>seen_count</th>
+                <th>阅读状态</th>
                 <th>raw_url</th>
                 <th>normalized_url</th>
                 <th>unique_name</th>
@@ -2504,9 +2555,20 @@ uniqueLinks`;
                 const matchedEntity = findRadarEntityMatchByUniqueName(suggestedUniqueName);
                 const selectedEntityId = matchedEntity ? String(matchedEntity.id) : '';
                 const defaultNewUniqueName = matchedEntity ? '' : suggestedUniqueName;
+                const reviewStatus = String(item.review_status || 'unread').trim().toLowerCase() || 'unread';
+                const reviewActions = `
+                  <div style="display:flex; flex-wrap:wrap; gap:6px; min-width: 260px;">
+                    <button type="button" class="secondary" onclick="setRadarRawItemReviewStatus(${item.id}, 'irrelevant')">不重要</button>
+                    <button type="button" class="secondary" onclick="setRadarRawItemReviewStatus(${item.id}, 'later')">稍后查看</button>
+                    <button type="button" class="secondary" onclick="setRadarRawItemReviewStatus(${item.id}, 'favorite')">收藏</button>
+                    <button type="button" class="secondary" onclick="setRadarRawItemReviewStatus(${item.id}, 'ignored')">忽略</button>
+                    <button type="button" class="secondary" onclick="setRadarRawItemReviewStatus(${item.id}, 'unread')">重新设为未阅</button>
+                  </div>
+                `;
                 const rowActions = isMapped
-                  ? `<button type="button" class="secondary" onclick="unmapRadarRawItem(${item.id})">取消映射</button>`
+                  ? `<div style="display:flex; flex-direction:column; gap:8px;">${reviewActions}<button type="button" class="secondary" onclick="unmapRadarRawItem(${item.id})">取消映射</button></div>`
                   : `<div style="display:flex; flex-direction:column; gap:8px; min-width: 260px;">
+                      ${reviewActions}
                       <form id="radarMapExistingForm-${item.id}" onsubmit="mapRadarRawItemToExisting(event, ${item.id})" style="display:flex; gap:8px; align-items:center;">
                         <select name="entity_id" required>${getRadarEntityOptionsHtml(selectedEntityId)}</select>
                         <button type="submit" class="secondary">归入已有</button>
@@ -2528,6 +2590,7 @@ uniqueLinks`;
                   <td>${escapeHtml(formatDbTime(item.first_seen_at))}</td>
                   <td>${escapeHtml(formatDbTime(item.last_seen_at))}</td>
                   <td>${escapeHtml(item.seen_count || 0)}</td>
+                  <td>${escapeHtml(radarReviewStatusText(reviewStatus))}</td>
                   <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
                   <td>${escapeHtml(item.normalized_url || '-')}</td>
                   <td>${escapeHtml(isMapped ? (item.unique_name || '-') : '未归一化')}</td>
@@ -2548,15 +2611,18 @@ uniqueLinks`;
       if (!projectId) return;
 
       const safePage = Math.max(1, Number(page) || 1);
-      const status = state.radarRawItemOnlyUnmapped ? 'unmapped' : 'all';
-      const query = String(state.radarRawItemQuery || '').trim();
+      const filters = getRadarRawItemCurrentFilters();
       const params = new URLSearchParams({
-        status,
+        review_status: filters.review_status || 'unread',
+        mapped_status: filters.mapped_status || 'all',
         page: String(safePage),
         page_size: String(state.radarRawItemPageSize),
       });
-      if (query) {
-        params.set('q', query);
+      if (filters.page_id) {
+        params.set('page_id', filters.page_id);
+      }
+      if (filters.query) {
+        params.set('q', filters.query);
       }
 
       const result = await api(`/api/radar/projects/${projectId}/raw-items?${params.toString()}`);
@@ -2566,6 +2632,51 @@ uniqueLinks`;
       state.radarRawItemTotal = Number(result.total) || 0;
       state.radarRawItemTotalPages = Math.max(1, Math.ceil(state.radarRawItemTotal / state.radarRawItemPageSize));
       renderRadarRawItems();
+    }
+
+    async function setRadarRawItemReviewStatus(rawItemId, reviewStatus) {
+      try {
+        await api(`/api/radar/raw-items/${rawItemId}/review-status`, {
+          method: 'POST',
+          body: JSON.stringify({ review_status: reviewStatus }),
+        });
+        showRadarNotice(`已设为${radarReviewStatusText(reviewStatus)}。`);
+        await Promise.all([
+          loadRadarProjectSummary(),
+          loadRadarRawItems(state.radarRawItemPage),
+        ]);
+      } catch (err) {
+        showRadarNotice(`更新阅读状态失败：${err.message}`, 'error');
+      }
+    }
+
+    async function bulkMarkCurrentRadarRawItemsIrrelevant() {
+      const projectId = state.currentRadarProjectId;
+      if (!projectId) {
+        showRadarNotice('请先进入一个雷达项目。', 'error');
+        return;
+      }
+      const confirmed = window.confirm('这会把当前筛选结果中的链接全部标记为“不重要”。它们以后默认不会出现在未阅队列中，但不会被删除。确认吗？');
+      if (!confirmed) return;
+
+      try {
+        const result = await api(`/api/radar/projects/${projectId}/raw-items/bulk-review-status`, {
+          method: 'POST',
+          body: JSON.stringify({
+            review_status: 'irrelevant',
+            filters: getRadarRawItemCurrentFilters(),
+          }),
+        });
+        await Promise.all([
+          loadRadarProjectSummary(),
+          loadRadarRawItems(1),
+          loadRadarEntityDistribution(1),
+          loadRadarRecentRawItems(1),
+        ]);
+        showRadarNotice(`已将 ${result.updatedCount || 0} 条链接标记为不重要。`);
+      } catch (err) {
+        showRadarNotice(`批量标记失败：${err.message}`, 'error');
+      }
     }
 
     async function mapRadarRawItemToExisting(event, rawItemId) {
@@ -2584,6 +2695,7 @@ uniqueLinks`;
         });
         showRadarNotice('已归入已有 unique_name。');
         await Promise.all([
+          loadRadarProjectSummary(),
           loadRadarRawItems(state.radarRawItemPage),
           loadRadarEntities(),
         ]);
@@ -2615,6 +2727,7 @@ uniqueLinks`;
         });
         showRadarNotice('已新建并归入 unique_name。');
         await Promise.all([
+          loadRadarProjectSummary(),
           loadRadarRawItems(state.radarRawItemPage),
           loadRadarEntities(),
         ]);
@@ -2623,16 +2736,24 @@ uniqueLinks`;
       }
     }
 
-    async function autoNormalizeRadarRawItemsByUrlSuggestion() {
+    async function autoNormalizeRadarRawItemsByUrlSuggestion(scope = 'valuable') {
       const projectId = state.currentRadarProjectId;
       if (!projectId) {
         showRadarNotice('请先进入一个雷达项目。', 'error');
         return;
       }
+      const isCurrentFilter = scope === 'current_filter';
+      if (isCurrentFilter) {
+        const confirmedCurrent = window.confirm('这会处理当前筛选结果中的未归一化链接，并按 URL 建议名创建或归入 unique_name。确认继续吗？');
+        if (!confirmedCurrent) return;
+      }
+      const requestBody = isCurrentFilter
+        ? { scope, filters: getRadarRawItemCurrentFilters() }
+        : { scope: 'valuable' };
       try {
         const preview = await api(`/api/radar/projects/${projectId}/auto-normalize-preview`, {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify(requestBody),
         });
         const samples = Array.isArray(preview.samples) ? preview.samples : [];
         const lines = samples.map((item, idx) => (
@@ -2640,7 +2761,7 @@ uniqueLinks`;
         ));
         const skipReasons = preview.skipReasons || {};
         const message = [
-          '批量归一化预览：',
+          isCurrentFilter ? '当前筛选结果批量归一化预览：' : '收藏/稍后查看批量归一化预览：',
           `未归一化总数：${preview.totalUnmapped || 0}`,
           `可执行：${preview.applicableCount || 0}`,
           `归入已有：${preview.existingEntityCount || 0}`,
@@ -2658,7 +2779,7 @@ uniqueLinks`;
 
         const result = await api(`/api/radar/projects/${projectId}/auto-normalize-apply`, {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify(requestBody),
         });
         await Promise.all([
           loadRadarProjectSummary(),
@@ -2684,7 +2805,10 @@ uniqueLinks`;
           body: JSON.stringify({}),
         });
         showRadarNotice('已取消映射。');
-        await loadRadarRawItems(state.radarRawItemPage);
+        await Promise.all([
+          loadRadarProjectSummary(),
+          loadRadarRawItems(state.radarRawItemPage),
+        ]);
       } catch (err) {
         showRadarNotice(`取消映射失败：${err.message}`, 'error');
       }
@@ -2733,7 +2857,8 @@ uniqueLinks`;
 
       const safePage = Math.max(1, Number(page) || 1);
       const params = new URLSearchParams({
-        status: 'all',
+        mapped_status: 'all',
+        review_status: 'all',
         sort: 'first_seen_desc',
         page: String(safePage),
         page_size: String(state.radarRecentRawItemPageSize),
@@ -4038,16 +4163,22 @@ uniqueLinks`;
     renderRadarSelectorConsoleSnippets();
     $('#radarRawItemFilterForm').addEventListener('submit', async (event) => {
       event.preventDefault();
-      state.radarRawItemOnlyUnmapped = $('#radarOnlyUnmappedChk').checked;
+      const selected = String($('#radarRawItemReviewStatusSelect').value || 'unread').trim().toLowerCase();
+      state.radarRawItemReviewStatus = selected;
+      state.radarRawItemMappedStatus = selected === 'unmapped' ? 'unmapped' : 'all';
+      state.radarRawItemPageId = String($('#radarRawItemPageFilterSelect').value || '').trim();
       state.radarRawItemQuery = String($('#radarRawItemQueryInput').value || '').trim();
       try {
         await loadRadarRawItems(1);
       } catch (err) {
-        showRadarNotice(`加载待归一化条目失败：${err.message}`, 'error');
+        showRadarNotice(`加载阅读队列失败：${err.message}`, 'error');
       }
     });
     $('#refreshRadarRawItemsBtn').addEventListener('click', async () => {
-      state.radarRawItemOnlyUnmapped = $('#radarOnlyUnmappedChk').checked;
+      const selected = String($('#radarRawItemReviewStatusSelect').value || 'unread').trim().toLowerCase();
+      state.radarRawItemReviewStatus = selected;
+      state.radarRawItemMappedStatus = selected === 'unmapped' ? 'unmapped' : 'all';
+      state.radarRawItemPageId = String($('#radarRawItemPageFilterSelect').value || '').trim();
       state.radarRawItemQuery = String($('#radarRawItemQueryInput').value || '').trim();
       try {
         await Promise.all([
@@ -4055,11 +4186,17 @@ uniqueLinks`;
           loadRadarRawItems(1),
         ]);
       } catch (err) {
-        showRadarNotice(`刷新待归一化数据失败：${err.message}`, 'error');
+        showRadarNotice(`刷新阅读队列失败：${err.message}`, 'error');
       }
     });
-    $('#radarAutoNormalizeByUrlBtn').addEventListener('click', () => {
-      autoNormalizeRadarRawItemsByUrlSuggestion();
+    $('#radarBulkIrrelevantBtn').addEventListener('click', () => {
+      bulkMarkCurrentRadarRawItemsIrrelevant();
+    });
+    $('#radarAutoNormalizeValuableBtn').addEventListener('click', () => {
+      autoNormalizeRadarRawItemsByUrlSuggestion('valuable');
+    });
+    $('#radarAutoNormalizeCurrentBtn').addEventListener('click', () => {
+      autoNormalizeRadarRawItemsByUrlSuggestion('current_filter');
     });
     $('#prevRadarRawItemsBtn').addEventListener('click', () => {
       loadRadarRawItems(Math.max(1, state.radarRawItemPage - 1))

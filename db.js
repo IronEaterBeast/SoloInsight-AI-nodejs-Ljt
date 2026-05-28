@@ -458,7 +458,7 @@ const timestampTableDefinitions = {
     `,
   },
   radar_raw_items: {
-    timestampColumns: ['first_seen_at', 'last_seen_at'],
+    timestampColumns: ['first_seen_at', 'last_seen_at', 'reviewed_at'],
     createSql: `
       CREATE TABLE radar_raw_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -474,6 +474,9 @@ const timestampTableDefinitions = {
         last_seen_at INTEGER NOT NULL,
         seen_count INTEGER DEFAULT 1,
         entity_id INTEGER,
+        review_status TEXT DEFAULT 'unread',
+        reviewed_at INTEGER,
+        review_note TEXT,
         FOREIGN KEY (project_id) REFERENCES radar_projects(id),
         FOREIGN KEY (source_id) REFERENCES radar_sources(id),
         FOREIGN KEY (page_id) REFERENCES radar_pages(id),
@@ -881,6 +884,9 @@ function initDb() {
       last_seen_at INTEGER NOT NULL,
       seen_count INTEGER DEFAULT 1,
       entity_id INTEGER,
+      review_status TEXT DEFAULT 'unread',
+      reviewed_at INTEGER,
+      review_note TEXT,
       FOREIGN KEY (project_id) REFERENCES radar_projects(id),
       FOREIGN KEY (source_id) REFERENCES radar_sources(id),
       FOREIGN KEY (page_id) REFERENCES radar_pages(id),
@@ -1439,6 +1445,9 @@ function initDb() {
     ['last_seen_at', 'INTEGER'],
     ['seen_count', 'INTEGER DEFAULT 1'],
     ['entity_id', 'INTEGER'],
+    ['review_status', "TEXT DEFAULT 'unread'"],
+    ['reviewed_at', 'INTEGER'],
+    ['review_note', 'TEXT'],
   ];
   for (const [column, definition] of radarRawItemMigrations) {
     if (!radarRawItemColumns.includes(column)) {
@@ -3126,6 +3135,89 @@ function updateRadarRun(id, data = {}) {
   return db.prepare('SELECT * FROM radar_runs WHERE id = ?').get(runId);
 }
 
+const RADAR_REVIEW_STATUSES = new Set(['unread', 'irrelevant', 'later', 'favorite', 'ignored']);
+
+function normalizeRadarReviewStatus(value, { allowAll = false, fallback = 'unread' } = {}) {
+  const status = String(value === undefined || value === null || value === '' ? fallback : value)
+    .trim()
+    .toLowerCase();
+  if (allowAll && status === 'all') return 'all';
+  if (!RADAR_REVIEW_STATUSES.has(status)) {
+    throw new Error('invalid radar raw item review_status');
+  }
+  return status;
+}
+
+function normalizeRadarMappedStatus(value, fallback = 'all') {
+  const status = String(value === undefined || value === null || value === '' ? fallback : value)
+    .trim()
+    .toLowerCase();
+  if (!['unmapped', 'mapped', 'all'].includes(status)) {
+    throw new Error('invalid radar raw item mapped_status');
+  }
+  return status;
+}
+
+function appendRadarRawItemFilters(where, params, filters = {}) {
+  const legacyStatus = filters.status;
+  const mappedStatus = normalizeRadarMappedStatus(filters.mapped_status ?? filters.mappedStatus ?? legacyStatus, legacyStatus ? 'unmapped' : 'all');
+  if (mappedStatus === 'unmapped') {
+    where.push('(ri.entity_id IS NULL OR re.id IS NULL)');
+  } else if (mappedStatus === 'mapped') {
+    where.push('ri.entity_id IS NOT NULL AND re.id IS NOT NULL');
+  }
+
+  const reviewStatus = normalizeRadarReviewStatus(filters.review_status ?? filters.reviewStatus, {
+    allowAll: true,
+    fallback: 'unread',
+  });
+  if (reviewStatus !== 'all') {
+    where.push("COALESCE(ri.review_status, 'unread') = @reviewStatus");
+    params.reviewStatus = reviewStatus;
+  }
+
+  if (filters.source_id !== undefined && filters.source_id !== null && filters.source_id !== '') {
+    const sourceId = Number(filters.source_id);
+    if (!Number.isInteger(sourceId) || sourceId <= 0) {
+      throw new Error('invalid source_id');
+    }
+    where.push('ri.source_id = @sourceId');
+    params.sourceId = sourceId;
+  }
+
+  if (filters.page_id !== undefined && filters.page_id !== null && filters.page_id !== '') {
+    const pageId = Number(filters.page_id);
+    if (!Number.isInteger(pageId) || pageId <= 0) {
+      throw new Error('invalid page_id');
+    }
+    where.push('ri.page_id = @pageId');
+    params.pageId = pageId;
+  }
+
+  const q = String(filters.q ?? filters.query ?? '').trim();
+  if (q) {
+    const escaped = q
+      .replace(/\\/g, '\\\\')
+      .replace(/%/g, '\\%')
+      .replace(/_/g, '\\_');
+    where.push("(ri.raw_name LIKE @q ESCAPE '\\' OR ri.raw_url LIKE @q ESCAPE '\\' OR ri.normalized_url LIKE @q ESCAPE '\\')");
+    params.q = `%${escaped}%`;
+  }
+
+  return { mappedStatus, reviewStatus };
+}
+
+function getRadarRawItemBaseFromSql() {
+  return `
+    FROM radar_raw_items ri
+    LEFT JOIN radar_sources rs ON rs.id = ri.source_id
+    LEFT JOIN radar_pages rp ON rp.id = ri.page_id
+    LEFT JOIN radar_entities re
+      ON re.id = ri.entity_id
+     AND re.deleted_at IS NULL
+  `;
+}
+
 function upsertRadarRawItem(data = {}) {
   const projectId = Number(data.project_id);
   const sourceId = Number(data.source_id);
@@ -3206,10 +3298,13 @@ function upsertRadarRawItem(data = {}) {
         first_seen_at,
         last_seen_at,
         seen_count,
-        entity_id
+        entity_id,
+        review_status,
+        reviewed_at,
+        review_note
       )
     VALUES
-      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 'unread', NULL, NULL)
   `).run(
     projectId,
     sourceId,
@@ -3244,30 +3339,7 @@ function getRadarRawItems(projectId, filters = {}) {
     limit: safePageSize,
     offset,
   };
-
-  const status = String(filters.status || 'unmapped').trim().toLowerCase();
-  if (status !== 'all') {
-    where.push('(ri.entity_id IS NULL OR re.id IS NULL)');
-  }
-
-  if (filters.source_id !== undefined && filters.source_id !== null && filters.source_id !== '') {
-    const sourceId = Number(filters.source_id);
-    if (!Number.isInteger(sourceId) || sourceId <= 0) {
-      throw new Error('invalid source_id');
-    }
-    where.push('ri.source_id = @sourceId');
-    params.sourceId = sourceId;
-  }
-
-  const q = String(filters.q || '').trim();
-  if (q) {
-    const escaped = q
-      .replace(/\\/g, '\\\\')
-      .replace(/%/g, '\\%')
-      .replace(/_/g, '\\_');
-    where.push("ri.raw_name LIKE @q ESCAPE '\\'");
-    params.q = `%${escaped}%`;
-  }
+  appendRadarRawItemFilters(where, params, filters);
 
   const sort = String(filters.sort || 'last_seen_desc').trim().toLowerCase();
   // v1 default ordering for manual normalization queue:
@@ -3288,14 +3360,7 @@ function getRadarRawItems(projectId, filters = {}) {
   }
 
   const whereSql = `WHERE ${where.join(' AND ')}`;
-  const baseFromSql = `
-    FROM radar_raw_items ri
-    LEFT JOIN radar_sources rs ON rs.id = ri.source_id
-    LEFT JOIN radar_pages rp ON rp.id = ri.page_id
-    LEFT JOIN radar_entities re
-      ON re.id = ri.entity_id
-     AND re.deleted_at IS NULL
-  `;
+  const baseFromSql = getRadarRawItemBaseFromSql();
 
   const total = db.prepare(`SELECT COUNT(*) AS count ${baseFromSql} ${whereSql}`).get(params).count;
 
@@ -3315,6 +3380,9 @@ function getRadarRawItems(projectId, filters = {}) {
       ri.last_seen_at,
       ri.seen_count,
       ri.entity_id,
+      COALESCE(ri.review_status, 'unread') AS review_status,
+      ri.reviewed_at,
+      COALESCE(ri.review_note, '') AS review_note,
       COALESCE(re.unique_name, '') AS unique_name
     ${baseFromSql}
     ${whereSql}
@@ -3343,31 +3411,112 @@ function getRadarRawItemById(id) {
   `).get(rawItemId);
 }
 
-function listRadarUnmappedRawItemsForAutoNormalize(projectId) {
+function updateRadarRawItemReviewStatus(rawItemId, reviewStatus, options = {}) {
+  const rid = Number(rawItemId);
+  if (!Number.isInteger(rid) || rid <= 0) {
+    throw new Error('invalid radar raw item id');
+  }
+  const status = normalizeRadarReviewStatus(reviewStatus);
+  const noteProvided = Object.prototype.hasOwnProperty.call(options, 'review_note')
+    || Object.prototype.hasOwnProperty.call(options, 'reviewNote');
+  const reviewNote = noteProvided
+    ? String(options.review_note ?? options.reviewNote ?? '').trim()
+    : null;
+  const reviewedAt = status === 'unread' ? null : nowTimestamp();
+
+  const existing = getRadarRawItemById(rid);
+  if (!existing) return null;
+
+  if (noteProvided) {
+    db.prepare(`
+      UPDATE radar_raw_items
+      SET review_status = ?,
+          reviewed_at = ?,
+          review_note = ?
+      WHERE id = ?
+    `).run(status, reviewedAt, reviewNote, rid);
+  } else {
+    db.prepare(`
+      UPDATE radar_raw_items
+      SET review_status = ?,
+          reviewed_at = ?
+      WHERE id = ?
+    `).run(status, reviewedAt, rid);
+  }
+
+  return getRadarRawItemById(rid);
+}
+
+function bulkUpdateRadarRawItemReviewStatus(projectId, reviewStatus, filters = {}) {
+  const pid = Number(projectId);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('invalid radar project id');
+  }
+  const status = normalizeRadarReviewStatus(reviewStatus);
+  const where = ['ri.project_id = @projectId'];
+  const params = {
+    projectId: pid,
+    targetReviewStatus: status,
+    reviewedAt: status === 'unread' ? null : nowTimestamp(),
+  };
+  appendRadarRawItemFilters(where, params, filters);
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const info = db.prepare(`
+    UPDATE radar_raw_items
+    SET review_status = @targetReviewStatus,
+        reviewed_at = @reviewedAt
+    WHERE id IN (
+      SELECT ri.id
+      ${getRadarRawItemBaseFromSql()}
+      ${whereSql}
+    )
+  `).run(params);
+  return {
+    updatedCount: Number(info.changes || 0),
+  };
+}
+
+function listRadarUnmappedRawItemsForAutoNormalize(projectId, filters = {}) {
   const pid = Number(projectId);
   if (!Number.isInteger(pid) || pid <= 0) {
     throw new Error('invalid radar project id');
   }
 
+  const where = ['ri.project_id = @projectId'];
+  const params = { projectId: pid };
+  appendRadarRawItemFilters(where, params, {
+    ...filters,
+    mapped_status: 'unmapped',
+    review_status: filters.review_status ?? filters.reviewStatus ?? 'all',
+  });
+  if (Array.isArray(filters.review_status_in) && filters.review_status_in.length) {
+    const statuses = filters.review_status_in.map((status) => normalizeRadarReviewStatus(status));
+    const placeholders = statuses.map((_, idx) => `@reviewStatusIn${idx}`);
+    statuses.forEach((status, idx) => {
+      params[`reviewStatusIn${idx}`] = status;
+    });
+    where.push(`COALESCE(ri.review_status, 'unread') IN (${placeholders.join(', ')})`);
+  }
+
   return db.prepare(`
     SELECT
-      id,
-      project_id,
-      source_id,
-      page_id,
-      raw_name,
-      raw_url,
-      normalized_url,
-      normalized_raw_name,
-      first_seen_at,
-      last_seen_at,
-      seen_count,
-      entity_id
-    FROM radar_raw_items
-    WHERE project_id = ?
-      AND entity_id IS NULL
-    ORDER BY id ASC
-  `).all(pid);
+      ri.id,
+      ri.project_id,
+      ri.source_id,
+      ri.page_id,
+      ri.raw_name,
+      ri.raw_url,
+      ri.normalized_url,
+      ri.normalized_raw_name,
+      ri.first_seen_at,
+      ri.last_seen_at,
+      ri.seen_count,
+      ri.entity_id,
+      COALESCE(ri.review_status, 'unread') AS review_status
+    ${getRadarRawItemBaseFromSql()}
+    WHERE ${where.join(' AND ')}
+    ORDER BY ri.id ASC
+  `).all(params);
 }
 
 function createRadarEntity(data = {}) {
@@ -3957,6 +4106,26 @@ function getRadarProjectSummary(projectId) {
       AND entity_id IS NULL
   `).get(pid).count;
 
+  const reviewStatusRows = db.prepare(`
+    SELECT COALESCE(review_status, 'unread') AS review_status, COUNT(*) AS count
+    FROM radar_raw_items
+    WHERE project_id = ?
+    GROUP BY COALESCE(review_status, 'unread')
+  `).all(pid);
+  const reviewCounts = {
+    unread: 0,
+    irrelevant: 0,
+    later: 0,
+    favorite: 0,
+    ignored: 0,
+  };
+  for (const row of reviewStatusRows) {
+    const status = String(row.review_status || 'unread');
+    if (Object.prototype.hasOwnProperty.call(reviewCounts, status)) {
+      reviewCounts[status] = Number(row.count || 0);
+    }
+  }
+
   const entityCount = db.prepare(`
     SELECT COUNT(*) AS count
     FROM radar_entities
@@ -3980,6 +4149,11 @@ function getRadarProjectSummary(projectId) {
 
   return {
     raw_item_count: rawItemCount,
+    unread_raw_item_count: reviewCounts.unread,
+    irrelevant_raw_item_count: reviewCounts.irrelevant,
+    later_raw_item_count: reviewCounts.later,
+    favorite_raw_item_count: reviewCounts.favorite,
+    ignored_raw_item_count: reviewCounts.ignored,
     unmapped_raw_item_count: unmappedRawItemCount,
     entity_count: entityCount,
     source_count: sourceCount,
@@ -4069,6 +4243,8 @@ module.exports = {
   updateRadarRun,
   upsertRadarRawItem,
   getRadarRawItemById,
+  updateRadarRawItemReviewStatus,
+  bulkUpdateRadarRawItemReviewStatus,
   listRadarUnmappedRawItemsForAutoNormalize,
   getRadarRawItems,
   createRadarEntity,
