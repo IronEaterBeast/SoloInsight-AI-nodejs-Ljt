@@ -1682,7 +1682,6 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
     }
   });
 
-  const run = db.createRadarRun(projectId);
   const errors = [];
   let totalPages = 0;
   let totalRawItems = 0;
@@ -1690,10 +1689,24 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
   let successPages = 0;
   let failedPages = 0;
 
-  const sources = db.listEnabledRadarSources(projectId);
+  const selectedSourceId = req.body?.source_id === undefined || req.body?.source_id === null || req.body?.source_id === ''
+    ? null
+    : Number(req.body.source_id);
+  if (selectedSourceId !== null && (!Number.isInteger(selectedSourceId) || selectedSourceId <= 0)) {
+    return badRequest(res, 'invalid radar source id');
+  }
+
+  let sources = db.listEnabledRadarSources(projectId);
+  if (selectedSourceId !== null) {
+    sources = sources.filter((item) => Number(item.id) === selectedSourceId);
+    if (sources.length === 0) {
+      return res.status(404).json({ error: 'radar_enabled_source_not_found' });
+    }
+  }
   const sourceIdSet = new Set(sources.map((item) => Number(item.id)));
   let pages = db.listEnabledRadarPages(projectId);
   pages = pages.filter((page) => sourceIdSet.has(Number(page.source_id)));
+  const run = db.createRadarRun(projectId);
 
   const detectionKeywords = [
     'login', 'sign in', 'captcha', 'verify', 'verification', 'cloudflare', 'access denied',

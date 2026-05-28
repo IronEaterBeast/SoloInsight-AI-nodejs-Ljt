@@ -906,6 +906,9 @@
           <div class="section" style="margin-top: 14px;">
             <div class="toolbar">
               <button type="button" class="secondary" id="backToRadarProjectsBtn">返回项目列表</button>
+              <select id="radarRunSourceSelect" title="选择本次采集范围">
+                <option value="">全部启用采集源</option>
+              </select>
               <button type="button" id="runRadarProjectBtn">运行一次采集</button>
               <button type="button" class="danger" id="clearRadarProjectDataBtn">清空本项目已采集数据</button>
             </div>
@@ -1326,6 +1329,11 @@
       radarSources: [],
       radarPages: [],
       radarExtractRules: [],
+      radarExtractTestResult: null,
+      radarExtractTestPage: 1,
+      radarExtractTestPageSize: 10,
+      radarConsoleSnippetStore: {},
+      radarConsoleSnippetSeq: 0,
       selectedRadarRulePageId: null,
       radarSourceEditId: null,
       radarPageEditId: null,
@@ -1921,8 +1929,13 @@
       const sourceOptions = (state.radarSources || [])
         .map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`)
         .join('');
+      const enabledSourceOptions = (state.radarSources || [])
+        .filter((item) => Number(item.is_active) !== 0)
+        .map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`)
+        .join('');
 
       $('#radarPageSourceSelect').innerHTML = `<option value="">选择采集源</option>${sourceOptions}`;
+      $('#radarRunSourceSelect').innerHTML = `<option value="">全部启用采集源</option>${enabledSourceOptions}`;
       $('#radarRulePageSelect').innerHTML = `<option value="">先选择页面</option>${options}`;
       $('#radarRawItemPageFilterSelect').innerHTML = `<option value="">全部页面</option>${options}`;
       $('#radarRawItemPageFilterSelect').value = String(state.radarRawItemPageId || '');
@@ -2221,20 +2234,38 @@ uniqueLinks`;
       const builder = type === 'xpath' ? buildXpathConsoleScript : buildCssConsoleScript;
       const previewScript = builder(selectorText, false);
       const outlineScript = builder(selectorText, true);
+      const previewKey = `snippet-${Date.now()}-${state.radarConsoleSnippetSeq += 1}`;
+      const outlineKey = `snippet-${Date.now()}-${state.radarConsoleSnippetSeq += 1}`;
+      state.radarConsoleSnippetStore[previewKey] = previewScript;
+      state.radarConsoleSnippetStore[outlineKey] = outlineScript;
       return `
         <div class="help-box" style="margin-top: 10px;">
           <div><strong>${escapeHtml(title)}（${escapeHtml(type.toUpperCase())}）</strong></div>
-          <div class="meta">把下面代码复制到浏览器 F12 Console，可验证当前规则命中了哪些链接元素。</div>
+          <div class="meta">点击复制后粘贴到浏览器 F12 Console，可验证当前规则命中了哪些链接元素。</div>
         </div>
         <div style="margin-top: 8px;">
           <div class="meta" style="margin-bottom: 6px;">1. 查看选择器选中的唯一链接元素：</div>
-          <textarea readonly rows="8">${escapeHtml(previewScript)}</textarea>
+          <button type="button" class="secondary" onclick="copyRadarConsoleSnippet('${previewKey}')">复制调试代码</button>
         </div>
         <div style="margin-top: 8px;">
           <div class="meta" style="margin-bottom: 6px;">2. 给选中元素加红框：</div>
-          <textarea readonly rows="9">${escapeHtml(outlineScript)}</textarea>
+          <button type="button" class="secondary" onclick="copyRadarConsoleSnippet('${outlineKey}')">复制红框代码</button>
         </div>
       `;
+    }
+
+    async function copyRadarConsoleSnippet(key) {
+      const text = state.radarConsoleSnippetStore?.[key] || '';
+      if (!text) {
+        showRadarNotice('没有可复制的调试代码。', 'error');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        showRadarNotice('已复制调试代码到剪贴板。');
+      } catch (err) {
+        showRadarNotice(`复制失败：${err.message}`, 'error');
+      }
     }
 
     function renderRadarSelectorConsoleSnippets() {
@@ -2296,6 +2327,7 @@ uniqueLinks`;
       if (!confirmed) return;
 
       const button = $('#runRadarProjectBtn');
+      const sourceId = String($('#radarRunSourceSelect')?.value || '').trim();
       button.disabled = true;
       button.textContent = '采集中';
       $('#radarRunResult').innerHTML = '<div class="empty">正在运行一次采集，请稍候...</div>';
@@ -2303,7 +2335,7 @@ uniqueLinks`;
       try {
         const result = await api(`/api/radar/projects/${projectId}/run`, {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify(sourceId ? { source_id: Number(sourceId) } : {}),
         });
         $('#radarRunResult').innerHTML = renderRadarRunResult(result);
         if (result.status === 'partial_success' || result.status === 'failed') {
@@ -2947,12 +2979,18 @@ uniqueLinks`;
 
     function renderRadarExtractTestResult(result) {
       const items = Array.isArray(result?.items) ? result.items : [];
-      const rows = items.length
+      const pageSize = Math.max(1, Number(state.radarExtractTestPageSize) || 10);
+      const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+      const currentPage = Math.min(totalPages, Math.max(1, Number(state.radarExtractTestPage) || 1));
+      state.radarExtractTestPage = currentPage;
+      const start = (currentPage - 1) * pageSize;
+      const visibleItems = items.slice(start, start + pageSize);
+      const rows = visibleItems.length
         ? `<table>
             <thead><tr><th>#</th><th>raw_name</th><th>raw_url</th><th>normalized_url</th></tr></thead>
             <tbody>
-              ${items.map((item, index) => `<tr>
-                <td>${index + 1}</td>
+              ${visibleItems.map((item, index) => `<tr>
+                <td>${start + index + 1}</td>
                 <td>${escapeHtml(item.raw_name || '')}</td>
                 <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
                 <td>${escapeHtml(item.normalized_url || '-')}</td>
@@ -2964,11 +3002,22 @@ uniqueLinks`;
       return `
         <div class="card">
           <h3>规则测试预览</h3>
-          <div class="meta">提取数量：${escapeHtml(result?.count ?? 0)}（仅展示前 50 条）</div>
+          <div class="meta">提取数量：${escapeHtml(result?.count ?? 0)}（服务端最多返回前 ${items.length} 条；每页显示 10 条）</div>
           ${result?.note ? `<div class="meta">${escapeHtml(result.note)}</div>` : ''}
           ${rows}
+          <div class="pagination">
+            <button type="button" class="secondary" onclick="changeRadarExtractTestPage(${currentPage - 1})" ${currentPage <= 1 ? 'disabled' : ''}>上一页</button>
+            <span class="meta">第 ${currentPage} / ${totalPages} 页，共 ${items.length} 条预览</span>
+            <button type="button" class="secondary" onclick="changeRadarExtractTestPage(${currentPage + 1})" ${currentPage >= totalPages ? 'disabled' : ''}>下一页</button>
+          </div>
         </div>
       `;
+    }
+
+    function changeRadarExtractTestPage(page) {
+      if (!state.radarExtractTestResult) return;
+      state.radarExtractTestPage = Math.max(1, Number(page) || 1);
+      $('#radarExtractTestResult').innerHTML = renderRadarExtractTestResult(state.radarExtractTestResult);
     }
 
     async function runRadarExtractTest() {
@@ -2996,6 +3045,8 @@ uniqueLinks`;
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        state.radarExtractTestResult = result;
+        state.radarExtractTestPage = 1;
         $('#radarExtractTestResult').innerHTML = renderRadarExtractTestResult(result);
       } catch (err) {
         $('#radarExtractTestResult').innerHTML = `<div class="empty">测试失败：${escapeHtml(err.message)}</div>`;
