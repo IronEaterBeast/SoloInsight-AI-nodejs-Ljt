@@ -957,8 +957,9 @@
             </div>
             <h3>项目概览</h3>
             <p class="meta">第一版为手动触发，不是定时任务。</p>
-            <p class="meta">当前为开发版手动采集，建议先测试规则；该接口暂未接入原有 preflight/SSE 流程，不支持定时任务。</p>
+            <p class="meta">当前为开发版手动采集，建议先测试规则；运行前会先打开采集源首页等待人工确认登录和访问状态，不支持定时任务。</p>
             <div id="radarProjectOverview" class="card"></div>
+            <div id="radarPreflightPanel" class="notice" style="display: none; margin-top: 12px;"></div>
             <div id="radarRunResult" style="margin-top: 12px;"></div>
           </div>
 
@@ -1494,6 +1495,8 @@
       radarDistributionQuery: '',
       radarDistributionFilter: 'all',
       radarNoticeTimer: null,
+      radarPreflightTaskId: null,
+      radarPreflightResolve: null,
     };
 
     const opportunityLabelText = {
@@ -1686,6 +1689,61 @@
       await api(`/api/preflight/${taskId}/${action}`, { method: 'POST' });
       appendLog(action === 'continue' ? '已确认继续任务' : '已取消任务');
       hidePreflightPanel();
+    }
+
+    function showRadarPreflightPanel(payload) {
+      const panel = $('#radarPreflightPanel');
+      if (!panel) return Promise.resolve(true);
+      state.radarPreflightTaskId = payload.taskId;
+      const pages = Array.isArray(payload.pages) ? payload.pages : [];
+      const rows = pages.length
+        ? `<ul>${pages.map((page) => `<li>${escapeHtml(page.sourceName || '-')}: <a href="${escapeHtml(page.url)}" target="_blank" rel="noreferrer">${escapeHtml(page.url)}</a>${page.opened ? '' : `（打开失败：${escapeHtml(page.error || '')}）`}</li>`).join('')}</ul>`
+        : '';
+      panel.style.display = 'block';
+      panel.innerHTML = `
+        <strong>雷达人工确认：任务已暂停</strong>
+        <div>${escapeHtml(payload.message || '请检查页面状态。')}</div>
+        <div class="meta">请在几分钟内完成确认；超时后需重新点击“运行一次采集”。</div>
+        ${rows}
+        <div class="actions" style="margin-top: 10px;">
+          <button type="button" id="continueRadarPreflightBtn">确认继续</button>
+          <button type="button" id="cancelRadarPreflightBtn" class="danger">取消任务</button>
+        </div>
+      `;
+      return new Promise((resolve) => {
+        state.radarPreflightResolve = resolve;
+        $('#continueRadarPreflightBtn').addEventListener('click', () => resolveRadarPreflight('continue'));
+        $('#cancelRadarPreflightBtn').addEventListener('click', () => resolveRadarPreflight('cancel'));
+      });
+    }
+
+    function hideRadarPreflightPanel() {
+      state.radarPreflightTaskId = null;
+      state.radarPreflightResolve = null;
+      const panel = $('#radarPreflightPanel');
+      if (!panel) return;
+      panel.style.display = 'none';
+      panel.innerHTML = '';
+    }
+
+    async function resolveRadarPreflight(action) {
+      const taskId = state.radarPreflightTaskId;
+      const resolve = state.radarPreflightResolve;
+      if (!taskId || !resolve) return;
+      const continueBtn = $('#continueRadarPreflightBtn');
+      const cancelBtn = $('#cancelRadarPreflightBtn');
+      if (continueBtn) continueBtn.disabled = true;
+      if (cancelBtn) cancelBtn.disabled = true;
+      try {
+        await api(`/api/preflight/${taskId}/${action}`, { method: 'POST' });
+        appendRadarLog(action === 'continue' ? '已确认雷达预检，继续采集任务' : '已取消雷达采集任务', action === 'continue' ? 'success' : 'warning');
+        resolve(action === 'continue');
+      } catch (err) {
+        showRadarNotice(`处理雷达预检失败：${err.message}`, 'error');
+        resolve(false);
+      } finally {
+        hideRadarPreflightPanel();
+      }
     }
 
     function formatDbTime(value) {
@@ -2724,14 +2782,34 @@ uniqueLinks`;
 
       const button = $('#runRadarProjectBtn');
       const sourceId = String($('#radarRunSourceSelect')?.value || '').trim();
+      const requestBody = sourceId ? { source_id: Number(sourceId) } : {};
       button.disabled = true;
-      button.textContent = '采集中';
-      $('#radarRunResult').innerHTML = '<div class="empty">正在运行一次采集，请稍候...</div>';
+      button.textContent = '检查登录';
+      $('#radarPreflightPanel').style.display = 'none';
+      $('#radarRunResult').innerHTML = '<div class="empty">正在打开采集源首页，请在浏览器中检查登录状态和访问验证...</div>';
 
       try {
+        const preflight = await api(`/api/radar/projects/${projectId}/run-preflight`, {
+          method: 'POST',
+          body: JSON.stringify(requestBody),
+        });
+        if (preflight?.skipped) {
+          appendRadarLog(preflight.message || '没有可预先打开的雷达采集源首页，直接继续任务。', 'warning');
+        } else {
+          showRadarNotice('已打开雷达采集源首页，等待人工确认。', 'info');
+          const shouldContinue = await showRadarPreflightPanel(preflight);
+          if (!shouldContinue) {
+            $('#radarRunResult').innerHTML = '<div class="empty">已取消本次雷达采集。</div>';
+            showRadarNotice('已取消本次雷达采集。', 'warning');
+            return;
+          }
+        }
+
+        button.textContent = '采集中';
+        $('#radarRunResult').innerHTML = '<div class="empty">正在运行一次采集，请稍候...</div>';
         const result = await api(`/api/radar/projects/${projectId}/run`, {
           method: 'POST',
-          body: JSON.stringify(sourceId ? { source_id: Number(sourceId) } : {}),
+          body: JSON.stringify(requestBody),
         });
         $('#radarRunResult').innerHTML = renderRadarRunResult(result);
         if (result.status === 'partial_success' || result.status === 'failed') {
@@ -2745,6 +2823,7 @@ uniqueLinks`;
       } finally {
         button.disabled = false;
         button.textContent = '运行一次采集';
+        hideRadarPreflightPanel();
         Promise.all([
           loadRadarRawItems(state.radarRawItemPage),
           loadRadarRecentRawItems(),

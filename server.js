@@ -476,6 +476,7 @@ const RADAR_PAGE_STABILITY_POLL_MS = 500;
 const RADAR_PAGE_STABILITY_STABLE_MS = 1500;
 const RADAR_PAGE_STABILITY_MIN_TEXT_LENGTH = 100;
 const RADAR_PAGE_STABILITY_MIN_HTML_LENGTH = 2000;
+const PREFLIGHT_AUTODELETE_TIMEOUT_MS = 8 * 60 * 1000;
 const RADAR_STRONG_UNAVAILABLE_KEYWORDS = [
   'captcha', 'verify you are human', 'verification required', 'cloudflare', 'access denied',
   'forbidden', 'unauthorized', 'too many requests',
@@ -484,6 +485,33 @@ const RADAR_STRONG_UNAVAILABLE_KEYWORDS = [
 const RADAR_WEAK_UNAVAILABLE_KEYWORDS = [
   'login', 'sign in', '登录', '请登录',
 ];
+
+async function finalizePreflightTask(taskId, options = {}) {
+  const task = preflightTasks.get(taskId);
+  if (!task) return false;
+  if (task.finalizingPromise) {
+    await task.finalizingPromise;
+    return true;
+  }
+  const decision = options.decision;
+  task.finalizingPromise = (async () => {
+    if (task.timeoutTimer) {
+      clearTimeout(task.timeoutTimer);
+      task.timeoutTimer = null;
+    }
+    preflightTasks.delete(taskId);
+    if (decision && typeof task.resolveDecision === 'function') {
+      task.resolveDecision(decision);
+    }
+    if (task.cleanupDone || typeof task.cleanup !== 'function') {
+      return;
+    }
+    task.cleanupDone = true;
+    await task.cleanup();
+  })();
+  await task.finalizingPromise;
+  return true;
+}
 
 function normalizeRadarPageNumber(value, fallback, fieldName) {
   const num = Number(value === undefined || value === null || value === '' ? fallback : value);
@@ -1292,17 +1320,30 @@ async function discoverSourcePosts(source, page, res, task) {
   return stats;
 }
 
-function createPreflightTask() {
+function createPreflightTask(options = {}) {
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   let resolveDecision;
   const promise = new Promise((resolve) => {
     resolveDecision = resolve;
   });
-  preflightTasks.set(id, {
+  const taskRecord = {
     id,
     createdAt: Date.now(),
     resolveDecision,
-  });
+    cleanup: typeof options.cleanup === 'function' ? options.cleanup : null,
+    autoDelete: Boolean(options.autoDelete),
+    cleanupDone: false,
+    finalizingPromise: null,
+    timeoutTimer: null,
+  };
+  preflightTasks.set(id, taskRecord);
+  const timeoutMs = Number(options.timeoutMs || 0);
+  if (taskRecord.autoDelete && timeoutMs > 0) {
+    taskRecord.timeoutTimer = setTimeout(() => {
+      finalizePreflightTask(id, { decision: 'cancel' })
+        .catch((err) => console.error('[Preflight] 自动清理失败:', err));
+    }, timeoutMs);
+  }
   return { id, promise };
 }
 
@@ -1374,6 +1415,23 @@ async function runPreflight(session, sources, mode, res, task) {
     throw new TaskCanceledError();
   }
   sendLog(res, '人工确认完成，继续执行采集任务');
+}
+
+function buildRadarRunPreflightEntries(sources = [], pages = []) {
+  return sources
+    .map((source) => {
+      const sourceId = Number(source.id);
+      const fallbackPage = pages.find((page) => Number(page.source_id) === sourceId);
+      const rawUrl = String(source.base_url || fallbackPage?.url || '').trim();
+      if (!rawUrl) return null;
+      return {
+        sourceId,
+        sourceName: source.name,
+        mode: 'radar',
+        url: rawUrl,
+      };
+    })
+    .filter(Boolean);
 }
 
 async function analyzeDueSourcePosts(source, page, res, task) {
@@ -2205,6 +2263,72 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
   }
 }));
 
+app.post('/api/radar/projects/:projectId/run-preflight', asyncHandler(async (req, res) => {
+  const projectId = Number(req.params.projectId);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return badRequest(res, 'invalid radar project id');
+  }
+
+  const project = db.getRadarProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: 'radar_project_not_found' });
+  }
+
+  const selectedSourceId = req.body?.source_id === undefined || req.body?.source_id === null || req.body?.source_id === ''
+    ? null
+    : Number(req.body.source_id);
+  if (selectedSourceId !== null && (!Number.isInteger(selectedSourceId) || selectedSourceId <= 0)) {
+    return badRequest(res, 'invalid radar source id');
+  }
+
+  let sources = db.listEnabledRadarSources(projectId);
+  if (selectedSourceId !== null) {
+    sources = sources.filter((item) => Number(item.id) === selectedSourceId);
+    if (sources.length === 0) {
+      return res.status(404).json({ error: 'radar_enabled_source_not_found' });
+    }
+  }
+  const sourceIdSet = new Set(sources.map((item) => Number(item.id)));
+  let pages = db.listEnabledRadarPages(projectId);
+  pages = pages.filter((page) => sourceIdSet.has(Number(page.source_id)));
+  const entries = buildRadarRunPreflightEntries(sources, pages);
+  if (entries.length === 0) {
+    return res.json({
+      skipped: true,
+      pages: [],
+      message: '没有可预先打开的雷达采集源首页，直接继续任务。',
+    });
+  }
+
+  let session = null;
+  try {
+    session = await launchBrowserSession();
+    const openedPages = await openPreflightPages(session, entries);
+    const preflightTask = createPreflightTask({
+      autoDelete: true,
+      timeoutMs: PREFLIGHT_AUTODELETE_TIMEOUT_MS,
+      cleanup: async () => {
+        if (session) {
+          await closeBrowserSession(session).catch((err) => console.error('[Chrome] 雷达预检关闭失败:', err));
+          session = null;
+        }
+      },
+    });
+    res.json({
+      skipped: false,
+      type: 'paused_preflight',
+      taskId: preflightTask.id,
+      pages: openedPages,
+      message: '请在几分钟内检查并确认每个雷达采集源首页是否已登录、是否通过 Cloudflare / 真人验证、是否能正常看到内容。超时后需重新点击运行。',
+    });
+  } catch (err) {
+    if (session) {
+      await closeBrowserSession(session).catch((closeErr) => console.error('[Chrome] 雷达预检关闭失败:', closeErr));
+    }
+    throw err;
+  }
+}));
+
 app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => {
   const projectId = Number(req.params.projectId);
   if (!Number.isInteger(projectId) || projectId <= 0) {
@@ -2924,23 +3048,31 @@ app.delete('/api/radar/extract-rules/:id', (req, res) => {
   }
 });
 
-app.post('/api/preflight/:id/continue', (req, res) => {
+app.post('/api/preflight/:id/continue', asyncHandler(async (req, res) => {
   const task = preflightTasks.get(req.params.id);
   if (!task) {
     return res.status(404).json({ error: 'preflight_task_not_found' });
   }
-  task.resolveDecision('continue');
+  if (task.autoDelete) {
+    await finalizePreflightTask(req.params.id, { decision: 'continue' });
+  } else {
+    task.resolveDecision('continue');
+  }
   res.json({ ok: true });
-});
+}));
 
-app.post('/api/preflight/:id/cancel', (req, res) => {
+app.post('/api/preflight/:id/cancel', asyncHandler(async (req, res) => {
   const task = preflightTasks.get(req.params.id);
   if (!task) {
     return res.status(404).json({ error: 'preflight_task_not_found' });
   }
-  task.resolveDecision('cancel');
+  if (task.autoDelete) {
+    await finalizePreflightTask(req.params.id, { decision: 'cancel' });
+  } else {
+    task.resolveDecision('cancel');
+  }
   res.json({ ok: true });
-});
+}));
 
 app.post('/api/sources', (req, res) => {
   try {
