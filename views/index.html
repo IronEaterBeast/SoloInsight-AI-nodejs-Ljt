@@ -955,10 +955,7 @@
               <button type="button" id="runRadarProjectBtn">运行一次采集</button>
               <button type="button" class="danger" id="clearRadarProjectDataBtn">清空本项目已采集数据</button>
             </div>
-            <h3>项目概览</h3>
-            <p class="meta">第一版为手动触发，不是定时任务。</p>
-            <p class="meta">当前为开发版手动采集，建议先测试规则；运行前会先打开采集源首页等待人工确认登录和访问状态，不支持定时任务。</p>
-            <div id="radarProjectOverview" class="card"></div>
+            <p class="meta">第一版为手动触发，不是定时任务；项目概览和运行结果都会统一写入上方信息框。</p>
             <div id="radarPreflightPanel" class="notice" style="display: none; margin-top: 12px;"></div>
             <div id="radarRunResult" style="margin-top: 12px;"></div>
           </div>
@@ -1624,6 +1621,12 @@
       log.scrollTop = log.scrollHeight;
     }
 
+    function appendRadarLogLines(lines = [], type = '') {
+      (Array.isArray(lines) ? lines : [])
+        .filter((line) => String(line || '').trim())
+        .forEach((line) => appendRadarLog(line, type));
+    }
+
     function getLogLineClass(message) {
       const text = String(message || '');
       if (text.includes('合并至已有机会')) return 'opportunity-merged';
@@ -1968,9 +1971,12 @@
       $('#radarProjectListView').style.display = 'none';
       $('#radarProjectDetailView').style.display = 'block';
       $('#radarProjectToolbar').style.display = 'none';
-      renderRadarProjectOverview(project);
+      $('#radarLog').innerHTML = '';
       $('#radarRunResult').innerHTML = '';
-      loadRadarProjectConfig().catch((err) => showRadarNotice(`加载项目配置失败：${err.message}`, 'error'));
+      appendRadarLog(`已进入雷达项目：${String(project.name || '-')}`, 'info');
+      loadRadarProjectConfig()
+        .then(() => appendRadarProjectOverviewLog(state.currentRadarProject))
+        .catch((err) => showRadarNotice(`加载项目配置失败：${err.message}`, 'error'));
     }
 
     function backToRadarProjects() {
@@ -2029,19 +2035,81 @@
       $('#radarRunResult').innerHTML = '';
       $('#radarRecentRawItemsList').innerHTML = '';
       $('#radarDistributionList').innerHTML = '';
+      const radarLog = $('#radarLog');
+      if (radarLog) radarLog.innerHTML = '';
       loadRadarProjects().catch((err) => showRadarNotice(`刷新项目失败：${err.message}`, 'error'));
     }
 
-    function renderRadarProjectOverview(project) {
-      const summary = state.radarProjectSummary || null;
-      $('#radarProjectOverview').innerHTML = `
-        <div class="meta">名称：${escapeHtml(project.name || '-')}</div>
-        <div class="meta">对象类型：${escapeHtml(radarObjectTypeText(project.object_type))}</div>
-        <div class="meta">状态：${project.is_active === 0 ? '停用' : '启用'}</div>
-        <div class="meta">创建时间：${escapeHtml(formatDbTime(project.created_at))}</div>
-        ${summary ? `<div class="meta">raw_item_count：${escapeHtml(summary.raw_item_count || 0)} | 未阅：${escapeHtml(summary.unread_raw_item_count || 0)} | 稍后查看：${escapeHtml(summary.later_raw_item_count || 0)} | 收藏：${escapeHtml(summary.favorite_raw_item_count || 0)} | 不重要：${escapeHtml(summary.irrelevant_raw_item_count || 0)} | 忽略：${escapeHtml(summary.ignored_raw_item_count || 0)} | 未归一化：${escapeHtml(summary.unmapped_raw_item_count || 0)} | entity_count：${escapeHtml(summary.entity_count || 0)} | source_count：${escapeHtml(summary.source_count || 0)} | page_count：${escapeHtml(summary.page_count || 0)}</div>` : ''}
-        <div class="summary">${escapeHtml(project.description || '（无描述）')}</div>
-      `;
+    function buildRadarProjectOverviewLines(project, summary = null) {
+      if (!project) return [];
+      const lines = [
+        `当前项目：${String(project.name || '-')} | 对象类型：${radarObjectTypeText(project.object_type)} | 状态：${project.is_active === 0 ? '停用' : '启用'}`,
+        `创建时间：${formatDbTime(project.created_at)} | 描述：${String(project.description || '（无描述）')}`,
+      ];
+      if (summary) {
+        lines.push(
+          `项目汇总：raw_item_count=${Number(summary.raw_item_count || 0)} | 未阅=${Number(summary.unread_raw_item_count || 0)} | 稍后查看=${Number(summary.later_raw_item_count || 0)} | 收藏=${Number(summary.favorite_raw_item_count || 0)} | 不重要=${Number(summary.irrelevant_raw_item_count || 0)} | 忽略=${Number(summary.ignored_raw_item_count || 0)} | 未归一化=${Number(summary.unmapped_raw_item_count || 0)} | entity_count=${Number(summary.entity_count || 0)} | source_count=${Number(summary.source_count || 0)} | page_count=${Number(summary.page_count || 0)}`,
+        );
+      }
+      return lines;
+    }
+
+    function appendRadarProjectOverviewLog(project) {
+      appendRadarLogLines(buildRadarProjectOverviewLines(project, state.radarProjectSummary || null), 'info');
+    }
+
+    function appendRadarRunPlanLog(selectedSourceId = '') {
+      const selected = String(selectedSourceId || '').trim();
+      const sources = (state.radarSources || []).filter((item) => Number(item.is_active) !== 0);
+      const targetSources = selected
+        ? sources.filter((item) => String(item.id) === selected)
+        : sources;
+      const sourceIdSet = new Set(targetSources.map((item) => Number(item.id)));
+      const pages = (state.radarPages || []).filter((item) => Number(item.is_active) !== 0 && sourceIdSet.has(Number(item.source_id)));
+      const lines = [
+        `准备运行雷达采集：采集源 ${targetSources.length} 个，采集页面 ${pages.length} 个。`,
+      ];
+      targetSources.forEach((source) => {
+        lines.push(`采集源：${String(source.name || '未命名采集源')} | 首页：${String(source.base_url || '（无 base_url）')}`);
+        pages
+          .filter((page) => Number(page.source_id) === Number(source.id))
+          .forEach((page) => {
+            const pageMode = Number(page.pagination_enabled || 0) === 1
+              ? `分页 ${Number(page.page_start || 1)}-${Number(page.page_start || 1) + Math.max(0, Number(page.page_limit || 1) - 1)}`
+              : '单页';
+            lines.push(`页面：${String(page.name || '未命名页面')} | ${pageMode} | ${String(page.url || page.url_template || '-')}`);
+          });
+      });
+      appendRadarLogLines(lines, 'info');
+    }
+
+    function appendRadarRunResultLog(result) {
+      appendRadarLog(
+        `采集结果：status=${String(result?.status || '-')} | run_id=${String(result?.run_id ?? '-')} | total_pages=${Number(result?.total_pages || 0)} | total_raw_items=${Number(result?.total_raw_items || 0)} | new_raw_items=${Number(result?.new_raw_items || 0)}`,
+        result?.status === 'failed' ? 'error' : (result?.status === 'partial_success' ? 'warning' : 'success'),
+      );
+      const pageResults = Array.isArray(result?.page_results) ? result.page_results : [];
+      pageResults.forEach((row) => {
+        appendRadarLog(
+          [
+            `页面=${String(row.radar_page_name || row.radar_page_id || '-')}`,
+            `分页=${String(row.page_number ?? '单页')}`,
+            `状态=${String(row.status || '-')}`,
+            `URL=${String(row.url || '-')}`,
+            `等待=${String(row.page_wait_status || '-')}/${Number(row.page_wait_waited_ms || 0)}ms`,
+            `正文/HTML=${Number(row.bodyTextLength || 0)}/${Number(row.bodyHtmlLength || 0)}`,
+            `节点=${Number(row.matched_nodes || 0)}`,
+            `提取=${Number(row.count || 0)}`,
+            `有效key=${Number(row.valid_key_count || 0)}`,
+            `入库=${Number(row.upserted_count || 0)}`,
+            `新增=${Number(row.new_raw_items || 0)}`,
+            `停止原因/错误=${String([row.stop_reason, row.error_message].filter(Boolean).join('：') || '-')}`,
+          ].join(' | '),
+          row.status === 'failed' ? 'error' : (row.status === 'stopped' ? 'warning' : 'success'),
+        );
+      });
+      const errors = Array.isArray(result?.errors) ? result.errors : [];
+      errors.forEach((err) => appendRadarLog(`运行错误：${String(err || '')}`, 'error'));
     }
 
     async function loadRadarProjectSummary() {
@@ -2049,7 +2117,6 @@
       if (!projectId || !state.currentRadarProject) return;
       const summary = await api(`/api/radar/projects/${projectId}/summary`);
       state.radarProjectSummary = summary || null;
-      renderRadarProjectOverview(state.currentRadarProject);
     }
 
     async function loadRadarProjectConfig() {
@@ -2786,7 +2853,9 @@ uniqueLinks`;
       button.disabled = true;
       button.textContent = '检查登录';
       $('#radarPreflightPanel').style.display = 'none';
-      $('#radarRunResult').innerHTML = '<div class="empty">正在打开采集源首页，请在浏览器中检查登录状态和访问验证...</div>';
+      $('#radarRunResult').innerHTML = '';
+      appendRadarRunPlanLog(sourceId);
+      appendRadarLog('正在打开采集源首页，请在浏览器中检查登录状态和访问验证。', 'info');
 
       try {
         const preflight = await api(`/api/radar/projects/${projectId}/run-preflight`, {
@@ -2806,19 +2875,19 @@ uniqueLinks`;
         }
 
         button.textContent = '采集中';
-        $('#radarRunResult').innerHTML = '<div class="empty">正在运行一次采集，请稍候...</div>';
+        appendRadarLog('开始正式采集：将按上面列出的采集源和页面顺序处理。', 'info');
         const result = await api(`/api/radar/projects/${projectId}/run`, {
           method: 'POST',
           body: JSON.stringify(requestBody),
         });
-        $('#radarRunResult').innerHTML = renderRadarRunResult(result);
+        appendRadarRunResultLog(result);
         if (result.status === 'partial_success' || result.status === 'failed') {
-          showRadarNotice('本次采集存在错误，请查看下方运行结果。', 'error');
+          showRadarNotice('采集运行完成，但存在失败或停止的页面。', 'error');
         } else {
           showRadarNotice('采集运行完成。');
         }
       } catch (err) {
-        $('#radarRunResult').innerHTML = `<div class="empty">运行失败：${escapeHtml(err.message)}</div>`;
+        appendRadarLog(`运行失败：${String(err?.message || err)}`, 'error');
         showRadarNotice(`运行采集失败：${err.message}`, 'error');
       } finally {
         button.disabled = false;
