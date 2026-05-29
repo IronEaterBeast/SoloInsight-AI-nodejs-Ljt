@@ -476,9 +476,17 @@
     }
 
     .log-line {
-      padding: 1px 4px;
+      padding: 4px 8px;
       border-left: 3px solid transparent;
+      border-radius: 6px;
       min-height: 1.6em;
+      background: rgba(247, 230, 191, 0.06);
+    }
+
+    .log-line.info {
+      border-left-color: #b89f5a;
+      color: #f7e6bf;
+      background: rgba(247, 230, 191, 0.1);
     }
 
     .log-line.opportunity-new {
@@ -497,22 +505,22 @@
 
     .log-line.error {
       border-left-color: #ff715d;
-      color: #ffd1c9;
+      color: #ffe0d8;
       font-weight: 800;
-      background: rgba(255, 90, 72, 0.18);
+      background: rgba(255, 111, 93, 0.24);
     }
 
     .log-line.success {
-      border-left-color: #d8be67;
-      color: #ffe9a8;
+      border-left-color: #69c483;
+      color: #daf7e2;
       font-weight: 700;
-      background: rgba(216, 190, 103, 0.12);
+      background: rgba(102, 211, 143, 0.22);
     }
 
     .log-line.skipped {
-      border-left-color: #a49378;
-      color: #d5c6aa;
-      background: rgba(164, 147, 120, 0.1);
+      border-left-color: #e0b85e;
+      color: #ffe9b5;
+      background: rgba(224, 184, 94, 0.2);
     }
 
     .url-row.observing {
@@ -1614,7 +1622,9 @@
         ? 'error'
         : type === 'warning'
           ? 'skipped'
-          : '';
+          : type === 'success'
+            ? 'success'
+            : 'info';
       line.className = `log-line ${statusClass}`.trim();
       line.innerHTML = linkifyLogText(`[${time}] ${message}`);
       log.appendChild(line);
