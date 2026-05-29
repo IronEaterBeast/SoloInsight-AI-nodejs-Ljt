@@ -476,10 +476,13 @@ const RADAR_PAGE_STABILITY_POLL_MS = 500;
 const RADAR_PAGE_STABILITY_STABLE_MS = 1500;
 const RADAR_PAGE_STABILITY_MIN_TEXT_LENGTH = 100;
 const RADAR_PAGE_STABILITY_MIN_HTML_LENGTH = 2000;
-const RADAR_UNAVAILABLE_KEYWORDS = [
-  'login', 'sign in', 'captcha', 'verify', 'verification', 'cloudflare', 'access denied',
+const RADAR_STRONG_UNAVAILABLE_KEYWORDS = [
+  'captcha', 'verify you are human', 'verification required', 'cloudflare', 'access denied',
   'forbidden', 'unauthorized', 'too many requests',
-  '请登录', '登录', '验证码', '人机验证', '访问受限', '拒绝访问',
+  '验证码', '人机验证', '访问受限', '拒绝访问',
+];
+const RADAR_WEAK_UNAVAILABLE_KEYWORDS = [
+  'login', 'sign in', '登录', '请登录',
 ];
 
 function normalizeRadarPageNumber(value, fallback, fieldName) {
@@ -593,11 +596,45 @@ function classifyRadarPageUnavailable({ rawHtml = '', bodyText = '', diagnostics
   if (String(diagnostics.selector_error || '').trim()) {
     return { unavailable: true, reason: 'selector_error', message: String(diagnostics.selector_error || '').trim() };
   }
-  const hasUnavailableKeyword = RADAR_UNAVAILABLE_KEYWORDS.some((keyword) => normalizedBodyText.includes(keyword));
-  if (validKeyCount === 0 && hasUnavailableKeyword) {
-    return { unavailable: true, reason: 'access_or_verification', message: '疑似登录页/验证页或访问受限页' };
+  const strongSignals = RADAR_STRONG_UNAVAILABLE_KEYWORDS
+    .filter((keyword) => normalizedBodyText.includes(String(keyword).toLowerCase()));
+  const weakSignals = RADAR_WEAK_UNAVAILABLE_KEYWORDS
+    .filter((keyword) => normalizedBodyText.includes(String(keyword).toLowerCase()));
+  diagnostics.unavailable_signals = {
+    strong: strongSignals,
+    weak: weakSignals,
+  };
+  if (validKeyCount === 0 && strongSignals.length > 0) {
+    return {
+      unavailable: true,
+      reason: 'access_or_verification',
+      message: `疑似验证码、人机验证或访问受限页：${strongSignals.slice(0, 3).join(', ')}`,
+    };
   }
   return { unavailable: false, reason: '', message: '' };
+}
+
+function getRadarNoValidItemsMessage(diagnostics = {}) {
+  return Number(diagnostics.matched_nodes || 0) > 0
+    ? '选择器命中了节点，但没有可用链接 href / normalized_url。'
+    : '提取结果为空，可能 selector 无匹配或页面尚未渲染出列表。';
+}
+
+function buildRadarPageDiagnosticsSummary(extracted = {}) {
+  const diagnostics = extracted.diagnostics || {};
+  const pageWait = diagnostics.page_wait || {};
+  const snapshot = pageWait.last_snapshot || {};
+  const count = Array.isArray(extracted.items) ? extracted.items.length : 0;
+  const validKeyCount = Array.isArray(extracted.keyedItems) ? extracted.keyedItems.length : 0;
+  return {
+    page_wait_status: pageWait.status || '',
+    page_wait_waited_ms: Number(pageWait.waited_ms || 0),
+    bodyTextLength: Number(snapshot.bodyTextLength || 0),
+    bodyHtmlLength: Number(snapshot.bodyHtmlLength || 0),
+    matched_nodes: Number(diagnostics.matched_nodes || 0),
+    count,
+    valid_key_count: validKeyCount,
+  };
 }
 
 function sleep(ms) {
@@ -2086,9 +2123,7 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
         const unavailable = extracted.unavailable;
         const note = unavailable.unavailable
           ? unavailable.message
-          : (extracted.keyedItems.length === 0 && Number(extracted.diagnostics.matched_nodes || 0) > 0
-            ? '选择器命中了节点，但没有可用链接 href / normalized_url。'
-            : (extracted.keyedItems.length === 0 ? '提取结果为空，可能 selector 无匹配。' : ''));
+          : (extracted.keyedItems.length === 0 ? getRadarNoValidItemsMessage(extracted.diagnostics) : '');
         const resultRow = {
           page_number: target.page_number,
           url: target.url,
@@ -2100,18 +2135,17 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
           diagnostics: extracted.diagnostics,
           error_message: unavailable.message,
           stop_reason: unavailable.unavailable ? unavailable.reason : '',
+          ...buildRadarPageDiagnosticsSummary(extracted),
         };
         if (!unavailable.unavailable && extracted.keyedItems.length === 0) {
           if (target.is_paginated) {
             resultRow.status = 'stopped';
             resultRow.stop_reason = 'empty_page';
-            resultRow.error_message = '当前页没有任何有效 normalized_url';
+            resultRow.error_message = getRadarNoValidItemsMessage(extracted.diagnostics);
           } else {
             resultRow.status = 'failed';
             resultRow.stop_reason = 'no_valid_items';
-            resultRow.error_message = Number(extracted.diagnostics.matched_nodes || 0) > 0
-              ? '选择器命中了节点，但没有可用链接 href / normalized_url。'
-              : '提取结果为空，可能 selector 无匹配。';
+            resultRow.error_message = getRadarNoValidItemsMessage(extracted.diagnostics);
           }
           resultRow.note = resultRow.error_message;
           pageResults.push(resultRow);
@@ -2145,6 +2179,11 @@ app.post('/api/radar/pages/:pageId/extract-test', asyncHandler(async (req, res) 
           diagnostics: err.recovery ? { page_recovery: err.recovery } : {},
           error_message: err.message,
           stop_reason: err.code || 'open_failed',
+          page_wait_status: '',
+          page_wait_waited_ms: 0,
+          bodyTextLength: 0,
+          bodyHtmlLength: 0,
+          matched_nodes: 0,
         });
         break;
       }
@@ -2265,11 +2304,15 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
             new_raw_items: 0,
             diagnostics: {},
             error_message: '',
+            page_wait_status: '',
+            page_wait_waited_ms: 0,
+            bodyTextLength: 0,
+            bodyHtmlLength: 0,
+            matched_nodes: 0,
           };
           try {
             const extracted = await fetchAndExtractRadarPageWithRecovery(pageRef, target, rule);
-            baseResult.count = Array.isArray(extracted.items) ? extracted.items.length : 0;
-            baseResult.valid_key_count = extracted.keyedItems.length;
+            Object.assign(baseResult, buildRadarPageDiagnosticsSummary(extracted));
             baseResult.diagnostics = extracted.diagnostics;
             if (extracted.unavailable.unavailable) {
               failedPages += 1;
@@ -2284,16 +2327,14 @@ app.post('/api/radar/projects/:projectId/run', asyncHandler(async (req, res) => 
               if (target.is_paginated) {
                 baseResult.status = 'stopped';
                 baseResult.stop_reason = 'empty_page';
-                baseResult.error_message = '当前页没有任何有效 normalized_url';
+                baseResult.error_message = getRadarNoValidItemsMessage(extracted.diagnostics);
                 pageResults.push(baseResult);
                 break;
               }
               failedPages += 1;
               baseResult.status = 'failed';
               baseResult.stop_reason = 'no_valid_items';
-              baseResult.error_message = Number(extracted.diagnostics.matched_nodes || 0) > 0
-                ? '选择器命中了节点，但没有可用链接 href / normalized_url。'
-                : '提取结果为空，可能 selector 无匹配。';
+              baseResult.error_message = getRadarNoValidItemsMessage(extracted.diagnostics);
               errors.push(`page#${page.id} ${target.url} ${baseResult.error_message}`);
               pageResults.push(baseResult);
               break;

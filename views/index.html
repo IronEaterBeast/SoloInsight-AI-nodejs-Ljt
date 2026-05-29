@@ -2665,6 +2665,9 @@ uniqueLinks`;
                 <th>分页</th>
                 <th>URL</th>
                 <th>状态</th>
+                <th>等待</th>
+                <th>正文/HTML</th>
+                <th>节点</th>
                 <th>提取</th>
                 <th>有效 key</th>
                 <th>入库</th>
@@ -2679,6 +2682,9 @@ uniqueLinks`;
                   <td>${escapeHtml(row.page_number ?? '单页')}</td>
                   <td>${row.url ? `<a href="${escapeHtml(row.url)}" target="_blank" rel="noreferrer">${escapeHtml(row.url)}</a>` : '-'}</td>
                   <td>${escapeHtml(row.status || '-')}</td>
+                  <td>${escapeHtml(row.page_wait_status || '-')}${row.page_wait_waited_ms ? `<br><span class="meta">${escapeHtml(row.page_wait_waited_ms)}ms</span>` : ''}</td>
+                  <td>${escapeHtml(row.bodyTextLength ?? 0)} / ${escapeHtml(row.bodyHtmlLength ?? 0)}</td>
+                  <td>${escapeHtml(row.matched_nodes ?? 0)}</td>
                   <td>${escapeHtml(row.count || 0)}</td>
                   <td>${escapeHtml(row.valid_key_count || 0)}</td>
                   <td>${escapeHtml(row.upserted_count || 0)}</td>
@@ -3399,12 +3405,15 @@ uniqueLinks`;
         : '<div class="empty">没有匹配到条目。</div>';
       const pageSummaryHtml = pageResults.length
         ? `<table style="margin-bottom: 10px;">
-            <thead><tr><th>分页</th><th>URL</th><th>状态</th><th>提取</th><th>有效 key</th><th>停止原因/错误</th></tr></thead>
+            <thead><tr><th>分页</th><th>URL</th><th>状态</th><th>等待</th><th>正文/HTML</th><th>节点</th><th>提取</th><th>有效 key</th><th>停止原因/错误</th></tr></thead>
             <tbody>
               ${pageResults.map((pageResult) => `<tr>
                 <td>${escapeHtml(pageResult.page_number ?? '单页')}</td>
                 <td>${pageResult.url ? `<a href="${escapeHtml(pageResult.url)}" target="_blank" rel="noreferrer">${escapeHtml(pageResult.url)}</a>` : '-'}</td>
                 <td>${escapeHtml(pageResult.status || '-')}</td>
+                <td>${escapeHtml(pageResult.page_wait_status || '-')}${pageResult.page_wait_waited_ms ? `<br><span class="meta">${escapeHtml(pageResult.page_wait_waited_ms)}ms</span>` : ''}</td>
+                <td>${escapeHtml(pageResult.bodyTextLength ?? 0)} / ${escapeHtml(pageResult.bodyHtmlLength ?? 0)}</td>
+                <td>${escapeHtml(pageResult.matched_nodes ?? 0)}</td>
                 <td>${escapeHtml(pageResult.count || 0)}</td>
                 <td>${escapeHtml(pageResult.valid_key_count || 0)}</td>
                 <td>${escapeHtml([pageResult.stop_reason, pageResult.error_message || pageResult.note].filter(Boolean).join('：') || '-')}</td>
