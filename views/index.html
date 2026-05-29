@@ -938,6 +938,10 @@
           <button type="button" id="openRadarProjectBtn">新建项目</button>
         </div>
         <div id="radarNotice" class="notice"></div>
+        <div class="toolbar" style="margin-top: 14px;">
+          <button type="button" class="secondary" id="clearRadarLogBtn">清空信息框</button>
+        </div>
+        <div id="radarLog" class="log" style="margin-top: 14px;"></div>
         <div id="radarProjectListView">
           <div id="radarProjectList" class="grid" style="margin-top: 14px;"></div>
         </div>
@@ -1601,6 +1605,22 @@
       log.scrollTop = log.scrollHeight;
     }
 
+    function appendRadarLog(message, type = '') {
+      const log = $('#radarLog');
+      if (!log) return;
+      const time = new Date().toLocaleTimeString();
+      const line = document.createElement('div');
+      const statusClass = type === 'error'
+        ? 'error'
+        : type === 'warning'
+          ? 'skipped'
+          : '';
+      line.className = `log-line ${statusClass}`.trim();
+      line.innerHTML = linkifyLogText(`[${time}] ${message}`);
+      log.appendChild(line);
+      log.scrollTop = log.scrollHeight;
+    }
+
     function getLogLineClass(message) {
       const text = String(message || '');
       if (text.includes('合并至已有机会')) return 'opportunity-merged';
@@ -1741,6 +1761,7 @@
     function showRadarNotice(message, type = 'success') {
       const notice = $('#radarNotice');
       if (!notice) return;
+      appendRadarLog(message, type);
       if (notice.parentElement !== document.body) {
         document.body.appendChild(notice);
       }
@@ -4455,6 +4476,13 @@ uniqueLinks`;
       $('#crawlLog').innerHTML = '';
     }
 
+    function clearRadarLog() {
+      if (!confirm('确认清空信息框吗？')) return;
+      const log = $('#radarLog');
+      if (!log) return;
+      log.innerHTML = '';
+    }
+
     function discoverSource(id, button) {
       postSse(`/api/crawl/source/${id}/discover`, button);
     }
@@ -4920,6 +4948,7 @@ uniqueLinks`;
     $('#analyzeAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/analyze', event.currentTarget));
     $('#stopCrawlBtn').addEventListener('click', stopCurrentCrawl);
     $('#clearCrawlLogBtn').addEventListener('click', clearCrawlLog);
+    $('#clearRadarLogBtn').addEventListener('click', clearRadarLog);
     $('#clearDataConfirm').addEventListener('change', (event) => {
       $('#confirmClearDataBtn').disabled = !event.currentTarget.checked;
     });
