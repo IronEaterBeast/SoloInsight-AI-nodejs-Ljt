@@ -470,6 +470,7 @@ const RADAR_PAGE_LIMIT_MAX = 100;
 const RADAR_EXTRACT_TEST_LIMIT_DEFAULT = 3;
 const RADAR_PAGE_NAVIGATION_TIMEOUT_MS = 30000;
 const RADAR_PAGE_OPEN_TIMEOUT_MS = 45000;
+const RADAR_PAGE_BODY_ATTACH_TIMEOUT_MS = 20000;
 const RADAR_PAGE_STABILITY_MAX_WAIT_MS = 15000;
 const RADAR_PAGE_STABILITY_MIN_WAIT_MS = 3000;
 const RADAR_PAGE_STABILITY_POLL_MS = 500;
@@ -686,6 +687,13 @@ function classifyRadarPageOpenError(err) {
       retryable: false,
     };
   }
+  if (err?.code === 'body_not_attached') {
+    return {
+      code: 'body_not_attached',
+      message: `页面 body 未挂载：${message}`,
+      retryable: true,
+    };
+  }
   if (lower.includes('browser has been closed') || lower.includes('browser closed') || lower.includes('browser disconnected')) {
     return {
       code: 'browser_disconnected',
@@ -754,7 +762,17 @@ async function openRadarPageWithRetry(browserPage, url, maxAttempts = 2) {
         RADAR_PAGE_OPEN_TIMEOUT_MS,
         '打开页面超时',
       );
-      await browserPage.waitForSelector('body', { timeout: 10000 });
+      try {
+        await browserPage.waitForSelector('body', {
+          state: 'attached',
+          timeout: RADAR_PAGE_BODY_ATTACH_TIMEOUT_MS,
+        });
+      } catch (err) {
+        const bodyMissingError = new Error(`页面结构异常：document.body 在 ${RADAR_PAGE_BODY_ATTACH_TIMEOUT_MS}ms 内未出现`);
+        bodyMissingError.code = 'body_not_attached';
+        bodyMissingError.cause = err;
+        throw bodyMissingError;
+      }
       return { attempts: attempt };
     } catch (err) {
       lastError = createRadarPageOpenError(err, attempt, maxAttempts);
