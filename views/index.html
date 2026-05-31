@@ -31,6 +31,42 @@
         linear-gradient(135deg, #fbf3df 0%, #efe1c3 45%, #f8ecd0 100%);
     }
 
+    body.modal-open {
+      overflow: hidden;
+    }
+
+    #appBusyBar {
+      position: fixed;
+      inset: 0 0 auto;
+      z-index: 1600;
+      height: 3px;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease;
+    }
+
+    #appBusyBar::after {
+      content: "";
+      display: block;
+      width: 34%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, var(--clay), var(--sky), transparent);
+      transform: translateX(-110%);
+    }
+
+    #appBusyBar.active {
+      opacity: 1;
+    }
+
+    #appBusyBar.active::after {
+      animation: busy-sweep 1.1s ease-in-out infinite;
+    }
+
+    @keyframes busy-sweep {
+      to { transform: translateX(310%); }
+    }
+
     header {
       padding: 34px clamp(18px, 4vw, 52px) 18px;
     }
@@ -88,8 +124,16 @@
     }
 
     .tabs {
+      position: sticky;
+      top: 0;
+      z-index: 700;
       overflow-x: auto;
-      padding: 10px 0 18px;
+      margin: 0 -12px 18px;
+      padding: 10px 12px;
+      background: rgba(247, 240, 223, 0.88);
+      border-bottom: 1px solid rgba(222, 208, 184, 0.82);
+      backdrop-filter: blur(14px);
+      scrollbar-width: thin;
     }
 
     .tab,
@@ -114,6 +158,16 @@
     .tab:hover,
     button:hover:not(:disabled) {
       transform: translateY(-1px);
+    }
+
+    .tab:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    a:focus-visible {
+      outline: 3px solid rgba(47, 111, 137, 0.42);
+      outline-offset: 2px;
     }
 
     .tab.active,
@@ -318,8 +372,20 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      overflow: hidden;
       border-radius: 8px;
+    }
+
+    .table-scroll {
+      max-width: 100%;
+      overflow-x: auto;
+      border: 1px solid rgba(222, 208, 184, 0.72);
+      border-radius: 8px;
+      background: rgba(255, 253, 246, 0.52);
+      scrollbar-width: thin;
+    }
+
+    .table-scroll table {
+      min-width: 680px;
     }
 
     th,
@@ -680,9 +746,20 @@
     }
 
     @media (max-width: 720px) {
+      header { padding-top: 24px; }
       .hero { grid-template-columns: 1fr; }
-      input, select, button { width: 100%; }
-      table { display: block; overflow-x: auto; }
+      .tabs { margin-inline: -18px; padding-inline: 18px; }
+      .tabs .tab { width: auto; flex: 0 0 auto; }
+      input, select, textarea, form > button { width: 100%; }
+      .actions button,
+      .row button,
+      .pagination button { width: auto; flex: 1 1 auto; }
+      .filter-field { width: 100%; }
+      .filter-field input { width: 100%; }
+      .toolbar,
+      .section,
+      .card,
+      .source-item { padding: 14px; }
       #radarNotice {
         top: 64px;
         right: 8px;
@@ -717,6 +794,7 @@
   </style>
 </head>
 <body>
+  <div id="appBusyBar" role="progressbar" aria-label="正在加载" aria-hidden="true"></div>
   <header>
     <div class="hero">
       <div>
@@ -731,12 +809,12 @@
   </header>
 
   <main>
-    <nav class="tabs">
-      <button class="tab active" data-tab="opportunities">机会情报</button>
-      <button class="tab" data-tab="manage">采集管理</button>
-      <button class="tab" data-tab="radar">垂直市场雷达</button>
-      <button class="tab" data-tab="settings">设置</button>
-      <button class="tab" data-tab="stats">统计</button>
+    <nav class="tabs" role="tablist" aria-label="主要功能">
+      <button class="tab active" data-tab="opportunities" role="tab" aria-selected="true">机会情报</button>
+      <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
+      <button class="tab" data-tab="radar" role="tab" aria-selected="false">垂直市场雷达</button>
+      <button class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
+      <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
     </nav>
 
     <section id="panel-opportunities" class="panel active">
@@ -867,7 +945,7 @@
 
       <div id="ruleArea" style="display: none;">
         <div class="section">
-          <h2>1. URL过滤规则：<span id="selectedSourceName"></span></h2>
+          <h2>1. URL过滤规则：<span class="selected-source-name"></span></h2>
           <form id="urlRuleForm">
             <select name="ruleType">
               <option value="include">include</option>
@@ -885,7 +963,7 @@
         </div>
 
         <div class="section">
-          <h2>2.URL替换规则：<span id="selectedSourceName"></span></h2>
+          <h2>2.URL替换规则：<span class="selected-source-name"></span></h2>
           <form id="urlReplaceRuleForm">
             <input name="pattern" placeholder="正则表达式" required>
             <input name="replacement" placeholder="替换为（可留空）">
@@ -900,7 +978,7 @@
         </div>
 
         <div class="section">
-          <h2>3.URL采集流程测试：<span id="selectedSourceName"></span></h2>
+          <h2>3.URL采集流程测试：<span class="selected-source-name"></span></h2>
           <form id="urlPipelineTestForm">
             <input name="url" placeholder="输入列表页URL，采集该页面所有链接后依次测试过滤和替换规则" required style="min-width: min(720px, 100%);">
             <button type="submit" class="secondary" id="testUrlPipelineBtn">采集页面链接并测试</button>
@@ -909,7 +987,7 @@
         </div>
 
         <div class="section">
-          <h2>4.帖子内容页清洗规则：<span id="selectedSourceName"></span></h2>
+          <h2>4.帖子内容页清洗规则：<span class="selected-source-name"></span></h2>
           <form id="cleanRuleForm">
             <select name="ruleType">
               <option value="content_root">content_root（包含/保留正文区域）</option>
@@ -1499,9 +1577,11 @@
       radarDistributionTotalPages: 1,
       radarDistributionQuery: '',
       radarDistributionFilter: 'all',
-      radarNoticeTimer: null,
       radarPreflightTaskId: null,
       radarPreflightResolve: null,
+      activeApiRequests: 0,
+      modalReturnFocus: null,
+      activeModalElement: null,
     };
 
     const opportunityLabelText = {
@@ -1531,50 +1611,132 @@
         .replaceAll("'", '&#039;');
     }
 
-    async function api(url, options = {}) {
-      const response = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        ...options,
-      });
+    const noticeTimers = new WeakMap();
 
-      if (!response.ok) {
-        throw new Error(await response.text());
+    function setAppBusy(isBusy) {
+      state.activeApiRequests = Math.max(0, state.activeApiRequests + (isBusy ? 1 : -1));
+      const bar = $('#appBusyBar');
+      if (!bar) return;
+      const active = state.activeApiRequests > 0;
+      bar.classList.toggle('active', active);
+      bar.setAttribute('aria-hidden', active ? 'false' : 'true');
+    }
+
+    function showNotice(selector, message, type = 'success', options = {}) {
+      const notice = $(selector);
+      if (!notice) return;
+      notice.textContent = String(message || '');
+      notice.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
+      notice.classList.remove('error', 'warning', 'info');
+      if (type === 'error' || type === 'warning' || type === 'info') {
+        notice.classList.add(type);
       }
+      notice.style.display = 'block';
+      const previousTimer = noticeTimers.get(notice);
+      if (previousTimer) clearTimeout(previousTimer);
+      if (options.sticky) return;
+      const delay = type === 'error' ? 12000 : 5000;
+      noticeTimers.set(notice, setTimeout(() => {
+        notice.style.display = 'none';
+        noticeTimers.delete(notice);
+      }, delay));
+    }
 
-      return response.json();
+    function enhanceTables(root = document) {
+      root.querySelectorAll?.('table').forEach((table) => {
+        if (table.parentElement?.classList.contains('table-scroll')) return;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'table-scroll';
+        wrapper.tabIndex = 0;
+        wrapper.setAttribute('role', 'region');
+        wrapper.setAttribute('aria-label', '可横向滚动的数据表格');
+        table.parentNode.insertBefore(wrapper, table);
+        wrapper.appendChild(table);
+      });
+    }
+
+    function syncModalState() {
+      const activeModal = document.querySelector('.modal-backdrop.active');
+      const previousModal = state.activeModalElement;
+      document.body.classList.toggle('modal-open', Boolean(activeModal));
+      document.querySelectorAll('.modal-backdrop').forEach((modal) => {
+        modal.setAttribute('aria-hidden', modal.classList.contains('active') ? 'false' : 'true');
+      });
+      state.activeModalElement = activeModal || null;
+      if (previousModal && !activeModal && state.modalReturnFocus?.isConnected) {
+        state.modalReturnFocus.focus();
+        state.modalReturnFocus = null;
+      }
+    }
+
+    function closeTopModal() {
+      const modal = document.querySelector('.modal-backdrop.active');
+      if (!modal) return false;
+      const cancelButton = modal.querySelector('[id^="cancel"], [id^="close"]');
+      if (cancelButton && !cancelButton.disabled) {
+        cancelButton.click();
+      } else {
+        modal.classList.remove('active');
+        syncModalState();
+      }
+      return true;
+    }
+
+    async function api(url, options = {}) {
+      setAppBusy(true);
+      try {
+        const response = await fetch(url, {
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          ...options,
+        });
+
+        if (!response.ok) {
+          throw new Error(await response.text());
+        }
+
+        return response.json();
+      } finally {
+        setAppBusy(false);
+      }
     }
 
     function setActiveTab(tab) {
       state.activeTab = tab;
-      document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.dataset.tab === tab));
+      sessionStorage.setItem('activeTab', tab);
+      if (window.location.hash !== `#${tab}`) {
+        history.replaceState(null, '', `#${tab}`);
+      }
+      document.querySelectorAll('.tab').forEach((item) => {
+        const active = item.dataset.tab === tab;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
       document.querySelectorAll('.panel').forEach((item) => item.classList.toggle('active', item.id === `panel-${tab}`));
 
       if (tab === 'opportunities') {
         renderOpportunityMode();
-        if (!state.opportunityValidationMode) loadOpportunities(1);
+        if (!state.opportunityValidationMode) {
+          loadOpportunities(1).catch((err) => showOpportunityNotice(`加载失败：${err.message}`, 'error'));
+        }
       }
       if (tab === 'manage') {
-        loadSources();
-        loadHardRejectRules();
+        loadSources().catch((err) => showSourceNotice(`加载采集源失败：${err.message}`, 'error'));
+        loadHardRejectRules().catch((err) => showSourceNotice(`加载硬过滤关键词失败：${err.message}`, 'error'));
       }
       if (tab === 'radar') {
-        loadRadarProjects();
+        loadRadarProjects().catch((err) => showRadarNotice(`加载雷达项目失败：${err.message}`, 'error'));
       }
       if (tab !== 'radar') {
         const radarNotice = $('#radarNotice');
         if (radarNotice) radarNotice.style.display = 'none';
-        if (state.radarNoticeTimer) {
-          clearTimeout(state.radarNoticeTimer);
-          state.radarNoticeTimer = null;
-        }
       }
       if (tab === 'settings') {
         $('#settingsNotice').style.display = 'none';
         loadAiEndpoints();
         loadAiEndpointStats();
       }
-      if (tab === 'stats') loadStats();
+      if (tab === 'stats') loadStats().catch((err) => console.error(err));
     }
 
     function renderOpportunityMode() {
@@ -1801,32 +1963,19 @@
     }
 
     function showSourceNotice(message, type = 'success') {
-      const notice = $('#sourceNotice');
-      notice.textContent = message;
-      notice.classList.toggle('error', type === 'error');
-      notice.style.display = 'block';
+      showNotice('#sourceNotice', message, type);
     }
 
     function showSettingsNotice(message, type = 'success') {
-      const notice = $('#settingsNotice');
-      notice.textContent = message;
-      notice.classList.toggle('error', type === 'error');
-      notice.style.display = 'block';
+      showNotice('#settingsNotice', message, type);
     }
 
     function showAiEndpointNotice(message, type = 'success') {
-      const notice = $('#aiEndpointNotice');
-      notice.textContent = message;
-      notice.classList.toggle('error', type === 'error');
-      notice.style.display = 'block';
+      showNotice('#aiEndpointNotice', message, type);
     }
 
     function showOpportunityNotice(message, type = 'success') {
-      const notice = $('#opportunityNotice');
-      if (!notice) return;
-      notice.textContent = message;
-      notice.classList.toggle('error', type === 'error');
-      notice.style.display = 'block';
+      showNotice('#opportunityNotice', message, type);
     }
 
     function showRadarNotice(message, type = 'success') {
@@ -1836,24 +1985,7 @@
       if (notice.parentElement !== document.body) {
         document.body.appendChild(notice);
       }
-      notice.textContent = String(message || '');
-      notice.setAttribute('aria-live', 'polite');
-      notice.classList.remove('error', 'warning', 'info');
-      if (type === 'error' || type === 'warning' || type === 'info') {
-        notice.classList.add(type);
-      }
-      notice.style.display = 'block';
-      if (state.radarNoticeTimer) {
-        clearTimeout(state.radarNoticeTimer);
-        state.radarNoticeTimer = null;
-      }
-      const hideDelay = type === 'error' ? 10000 : 4000;
-      state.radarNoticeTimer = setTimeout(() => {
-        const currentNotice = $('#radarNotice');
-        if (!currentNotice) return;
-        currentNotice.style.display = 'none';
-        state.radarNoticeTimer = null;
-      }, hideDelay);
+      showNotice('#radarNotice', message, type);
     }
 
     function radarObjectTypeText(value) {
@@ -1882,8 +2014,14 @@
     }
 
     async function loadRadarProjects() {
-      state.radarProjects = await api('/api/radar/projects');
-      renderRadarProjects();
+      $('#radarProjectList').innerHTML = '<div class="empty">正在加载雷达项目...</div>';
+      try {
+        state.radarProjects = await api('/api/radar/projects');
+        renderRadarProjects();
+      } catch (err) {
+        $('#radarProjectList').innerHTML = `<div class="empty">雷达项目加载失败：${escapeHtml(err.message)}</div>`;
+        throw err;
+      }
     }
 
     function openRadarProjectModal(id = null) {
@@ -3885,21 +4023,27 @@ uniqueLinks`;
         return;
       }
       $('#opportunityNotice').style.display = 'none';
-      const data = await api(`/api/opportunities?${opportunityFilterQuery(page).toString()}`);
-      const list = data.items || [];
-      $('#opportunityList').innerHTML = list.length
-        ? list.map(renderOpportunityCard).join('')
-        : '<div class="empty">暂时没有符合条件的机会。</div>';
+      $('#opportunityList').innerHTML = '<div class="empty">正在加载机会情报...</div>';
+      try {
+        const data = await api(`/api/opportunities?${opportunityFilterQuery(page).toString()}`);
+        const list = data.items || [];
+        $('#opportunityList').innerHTML = list.length
+          ? list.map(renderOpportunityCard).join('')
+          : '<div class="empty">暂时没有符合条件的机会。</div>';
 
-      state.opportunityPage = data.page;
-      state.opportunityTotalPages = data.totalPages;
-      $('#opportunityPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
-      $('#prevOpportunityBtn').disabled = data.page <= 1;
-      $('#nextOpportunityBtn').disabled = data.page >= data.totalPages;
+        state.opportunityPage = data.page;
+        state.opportunityTotalPages = data.totalPages;
+        $('#opportunityPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
+        $('#prevOpportunityBtn').disabled = data.page <= 1;
+        $('#nextOpportunityBtn').disabled = data.page >= data.totalPages;
 
-      const labelFilter = new FormData($('#opportunityFilterForm')).get('label');
-      if (labelFilter === 'pending') {
-        setText('#heroPending', data.total);
+        const labelFilter = new FormData($('#opportunityFilterForm')).get('label');
+        if (labelFilter === 'pending') {
+          setText('#heroPending', data.total);
+        }
+      } catch (err) {
+        $('#opportunityList').innerHTML = `<div class="empty">机会情报加载失败：${escapeHtml(err.message)}</div>`;
+        throw err;
       }
     }
 
@@ -4076,12 +4220,18 @@ uniqueLinks`;
     }
 
     async function loadSources() {
-      state.sources = await api('/api/sources');
-      if (state.selectedSource) {
-        state.selectedSource = state.sources.find((item) => item.id === state.selectedSource.id) || null;
+      $('#sourceList').innerHTML = '<div class="empty">正在加载采集源...</div>';
+      try {
+        state.sources = await api('/api/sources');
+        if (state.selectedSource) {
+          state.selectedSource = state.sources.find((item) => item.id === state.selectedSource.id) || null;
+        }
+        renderCrawlTriggerButtons();
+        renderSources();
+      } catch (err) {
+        $('#sourceList').innerHTML = `<div class="empty">采集源加载失败：${escapeHtml(err.message)}</div>`;
+        throw err;
       }
-      renderCrawlTriggerButtons();
-      renderSources();
     }
 
     function renderCrawlTriggerButtons() {
@@ -4133,7 +4283,9 @@ uniqueLinks`;
       state.urlReplaceRules = [];
       state.cleanRules = [];
       $('#ruleArea').style.display = state.selectedSource ? 'block' : 'none';
-      $('#selectedSourceName').textContent = state.selectedSource?.name || '';
+      document.querySelectorAll('.selected-source-name').forEach((element) => {
+        element.textContent = state.selectedSource?.name || '';
+      });
       renderSources();
       await Promise.all([loadUrlRules(), loadUrlReplaceRules(), loadCleanRules()]);
     }
@@ -4726,7 +4878,9 @@ uniqueLinks`;
         $('#sourceList').innerHTML = '<div class="empty">暂无采集源。</div>';
         $('#hardRejectRuleList').innerHTML = '<div class="empty">暂无硬过滤关键词。未配置时，硬过滤不会按关键词拒绝机会。</div>';
         $('#ruleArea').style.display = 'none';
-        $('#selectedSourceName').textContent = '';
+        document.querySelectorAll('.selected-source-name').forEach((element) => {
+          element.textContent = '';
+        });
         showSettingsNotice('数据库已重置。');
         appendLog(`数据库已重置：${JSON.stringify(result.result || {})}`);
         await loadOpportunities(1);
@@ -4739,6 +4893,16 @@ uniqueLinks`;
 
     document.querySelectorAll('.tab').forEach((tab) => {
       tab.addEventListener('click', () => setActiveTab(tab.dataset.tab));
+      tab.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        const tabs = [...document.querySelectorAll('.tab')];
+        const currentIndex = tabs.indexOf(event.currentTarget);
+        const direction = event.key === 'ArrowRight' ? 1 : -1;
+        const next = tabs[(currentIndex + direction + tabs.length) % tabs.length];
+        next.focus();
+        setActiveTab(next.dataset.tab);
+      });
     });
 
     $('#opportunityFilterForm').addEventListener('submit', (event) => {
@@ -5179,8 +5343,52 @@ uniqueLinks`;
     });
     updateBackToTopButton();
 
+    const uiObserver = new MutationObserver(() => {
+      enhanceTables(document);
+      syncModalState();
+    });
+    uiObserver.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    document.addEventListener('click', (event) => {
+      const trigger = event.target.closest('button, a, input, select');
+      if (trigger && !trigger.closest('.modal-backdrop')) {
+        state.modalReturnFocus = trigger;
+      }
+    }, true);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && closeTopModal()) {
+        event.preventDefault();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const activeModal = document.querySelector('.modal-backdrop.active');
+        if (!activeModal) return;
+        const focusable = [...activeModal.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]',
+        )].filter((element) => element.offsetParent !== null);
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    });
+    enhanceTables(document);
+    syncModalState();
+
     renderOpportunityMode();
-    loadOpportunities(1).catch((err) => console.error(err));
+    const availableTabs = new Set([...document.querySelectorAll('.tab')].map((tab) => tab.dataset.tab));
+    const requestedTab = String(window.location.hash || '').replace(/^#/, '') || sessionStorage.getItem('activeTab') || 'opportunities';
+    setActiveTab(availableTabs.has(requestedTab) ? requestedTab : 'opportunities');
   </script>
 </body>
 </html>
