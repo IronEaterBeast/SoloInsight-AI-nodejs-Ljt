@@ -197,9 +197,10 @@ radar_projects
  -> radar_sources + radar_pages
  -> radar_extract_rules                               优先 selector_type + selector_text
  -> POST /api/radar/pages/:pageId/extract-test       预览链接及 normalized_url，不写入
+ -> POST /api/radar/projects/:projectId/run-preflight 在真实 Chrome 打开来源首页供人工确认
  -> POST /api/radar/projects/:projectId/run           手动运行启用页面
- -> radar_runs + radar_raw_items                      按 raw link 身份保存/更新出现次数
- -> 人工 map 或按 URL 建议名批量 map 到 radar_entities(unique_name)
+ -> radar_runs + radar_raw_items                      按 raw link 身份保存/更新出现次数，新条目默认 unread
+ -> 人工筛选 review_status，逐条 map 或按 URL 建议名批量 map 到 radar_entities(unique_name)
  -> radar_observations；无链接旧数据可继续使用 radar_entity_aliases
  -> 基于 radar_raw_items 当前 entity_id / unique_name 映射计算跨站分布
 ```
@@ -207,14 +208,16 @@ radar_projects
 重要语义：
 
 - 雷达监控的是页面链接新增，不是文本名称新增。`raw_name` 是链接显示文本，可以重复；`raw_url` 是绝对链接；`normalized_url` 是自动生成的技术去重字段，不是业务归一化名称。
+- 页面支持普通单页或 URL 模板分页。分页配置由 `pagination_enabled`、`url_template`、`page_start`、`page_limit` 控制；测试和正式运行遇到空页，或当前分页链接全部已在本次前序分页出现时，会提前停止。
 - 新规则优先使用 `selector_type = css | xpath` 与 `selector_text`。旧字段 `item_selector`、`name_selector`、`link_selector`、`attr_name` 仍保留，仅用于兼容历史规则。
 - `radarExtractor.js` 对新规则提取选择器命中的链接并返回 `raw_name`、`raw_url`、`normalized_url`；同一次提取按 `normalized_url` 去重。基础 XPath 支持应通过“测试规则”先验证，复杂真实页面结果异常时优先改用 CSS selector。
 - 正式运行只写入有可用 `normalized_url` 的链接项。同一 source 下相同 `normalized_url` 重复出现会更新 `last_seen_at`、`seen_count` 和本次 `run_id`，不会因所在 page 不同而新建 raw item；同名但链接不同的条目必须分别保留。
+- 新 raw item 默认进入 `review_status = unread` 阅读队列；用户可改为 `irrelevant`、`later`、`favorite` 或 `ignored`。阅读状态与 entity 映射相互独立，默认批量 URL 建议名归一化仅处理 `favorite` / `later` 的未归一化链接，也支持对当前筛选结果显式执行。
 - `unique_name` 完全由人工决定，可以按游戏或“游戏 + 商品类型”粒度建立，例如 `World of Warcraft`、`World of Warcraft Gold`、`World of Warcraft Accounts`、`Albion Online Silver` 或 `Path of Exile Boosting`。
 - 带 `normalized_url` 的链接型 raw item 在 map 时不再按 `raw_name` 创建 alias，使多个 `Gold` 可以映射到不同 `unique_name`；旧版无链接 raw item 的 alias 兼容逻辑仍保留。
 - URL 建议名批量归一化同样不读取或写入 alias，只按每条链接生成的建议名复用或新建 entity，避免相同显示文本将不同链接串并。
 - 正式运行没有提取到可用链接时不写 raw item；选择器命中节点但没有 href 时会给出明确提示，并仍可区分普通无匹配与疑似登录/验证页面。
-- 当前运行接口是普通 JSON 请求，不是 SSE，也未接入原有 `runPreflight()`；取消只在请求真正中止或响应连接提前关闭时停止后续页面。
+- 雷达 UI 在正式运行前调用独立 `run-preflight` 接口，通过真实 Chrome 打开相关来源首页并复用 `/api/preflight/:id/continue` 与 `/cancel` 完成人工确认。正式 `run` 接口仍是普通 JSON 请求，不接入采集管理的 SSE；取消只在正式请求真正中止或响应连接提前关闭时停止后续页面。
 - `unmap` 将 `radar_raw_items.entity_id` 设为 `NULL`；旧版无链接条目的已有 alias 兼容记录可保留。删除 entity 会在同一操作中清空关联 raw item 映射并删除其 aliases。
 - `radar_observations` 是可保留的历史辅助记录；正式跨站分布依赖 `radar_raw_items.entity_id` 与未删除 entity 的 `unique_name`，不是 URL，也不是 observation。
 - 项目级清空采集数据会事务删除该项目的 runs、raw items、entities、aliases 与 observations，同时保留项目、来源、页面和提取规则配置。
@@ -365,10 +368,10 @@ business_model, traffic_channel, risk_points
 | `ai_request_logs` | AI 分析/检测追踪与统计 | `request_type` 区分正式与检测 |
 | `radar_projects` | 雷达项目及对象类型 | 软删除字段 `deleted_at` |
 | `radar_sources` | 项目内雷达来源 | 归属 `project_id`，可启停/软删除 |
-| `radar_pages` | 来源内页面 URL | 归属项目和来源，可启停/软删除 |
+| `radar_pages` | 来源内页面 URL 或分页模板 | 归属项目和来源，可启停/软删除；分页由 `pagination_enabled`、`url_template`、`page_start`、`page_limit` 控制 |
 | `radar_extract_rules` | CSS/XPath 链接提取规则 | 优先使用 `selector_type`/`selector_text`；旧 item/name/link/attr 字段仅兼容历史数据 |
 | `radar_runs` | 手动采集运行结果 | 记录运行状态及 raw item 数量 |
-| `radar_raw_items` | 原始链接证据和当前人工映射 | `raw_name` 可重复；同一 source 下按非空 `normalized_url` 去重；可选 `entity_id` |
+| `radar_raw_items` | 原始链接证据、阅读队列和当前人工映射 | `raw_name` 可重复；同一 source 下按非空 `normalized_url` 去重；可选 `entity_id`；含 `review_status` |
 | `radar_entities` | 人工规范对象 `unique_name` | 项目内活动名称唯一，可软删除 |
 | `radar_entity_aliases` | 旧版无链接 raw item 的 alias 兼容映射 | 链接型 raw item 不按重复 `raw_name` 自动建立 alias |
 | `radar_observations` | 已映射观察历史 | 仅作辅助历史，不作为正式分布统计依据 |
@@ -420,6 +423,7 @@ business_model, traffic_channel, risk_points
 雷达映射约束：
 
 - `normalized_url` 由系统根据 `raw_url` 自动规范化生成，只负责 raw link 技术去重；它不等于用户定义的 `unique_name`。
+- `review_status` 是人工阅读队列状态，合法值为 `unread`、`irrelevant`、`later`、`favorite`、`ignored`；它不替代 `entity_id` 映射。
 - 文本相同不代表 raw item 相同。例如多个 `Gold` 只要 `normalized_url` 不同，就应保留为独立 raw item 并允许映射到不同 entity。
 - `radar_raw_items` 不因 entity 删除而删除；entity 被删除时其 `entity_id` 会清空，使条目重新进入未归一化列表。
 - 查询 raw items 时只连接未删除的 `radar_entities`；即使旧数据仍残留已删除 `entity_id`，也不会显示已删除的 `unique_name`，且会被视为未归一化。
@@ -493,9 +497,12 @@ business_model, traffic_channel, risk_points
 | `GET/POST` | `/api/radar/pages/:pageId/extract-rules` | 列出/创建规则；新规则传 `selector_type` 与 `selector_text`，旧 selector 字段仅兼容 |
 | `PUT/DELETE` | `/api/radar/extract-rules/:id` | 修改或删除链接提取规则 |
 | `POST` | `/api/radar/pages/:pageId/extract-test` | 预览 `raw_name`/`raw_url`/`normalized_url`；不写库；无可用 href 会提示 |
-| `POST` | `/api/radar/projects/:projectId/run` | 手动运行启用页面；仅写有规范 URL 的 raw links 并返回 JSON 统计 |
+| `POST` | `/api/radar/projects/:projectId/run-preflight` | 打开相关来源首页供人工检查登录和访问验证；使用通用 preflight continue/cancel |
+| `POST` | `/api/radar/projects/:projectId/run` | 手动运行启用页面，可传 `source_id` 只运行单一来源；仅写有规范 URL 的 raw links 并返回 JSON 统计 |
 | `DELETE` | `/api/radar/projects/:projectId/collected-data` | 清空项目结果数据并保留采集配置；要求 `confirm: true` |
-| `GET` | `/api/radar/projects/:projectId/raw-items` | 分页读取 raw links 及当前人工映射，可过滤未归一化 |
+| `GET` | `/api/radar/projects/:projectId/raw-items` | 分页读取 raw links，可按阅读状态、映射状态、页面和关键词过滤 |
+| `POST` | `/api/radar/raw-items/:rawItemId/review-status` | 更新单条阅读状态，可附带 `review_note` |
+| `POST` | `/api/radar/projects/:projectId/raw-items/bulk-review-status` | 按筛选条件批量更新阅读状态 |
 | `POST` | `/api/radar/projects/:projectId/auto-normalize-preview` | 预览按 URL 建议名批量归一化；不写库 |
 | `POST` | `/api/radar/projects/:projectId/auto-normalize-apply` | 事务执行按 URL 建议名批量归一化；链接条目不使用 alias |
 | `GET/POST` | `/api/radar/projects/:projectId/entities` | 列出/创建规范实体 |
@@ -523,14 +530,15 @@ business_model, traffic_channel, risk_points
 
 ## 9. 前端结构
 
-`views/index.html` 是没有构建步骤的单文件应用，包含四个主要 tab：
+`views/index.html` 是没有构建步骤的单文件应用，包含五个主要 tab：
 
 | Tab | 功能 |
 | --- | --- |
 | 机会情报 | 筛选/分页机会、查看来源、标签与拒绝原因、手动新增机会 |
 | 采集管理 | 采集源、规则、人工确认、发现/分析触发、SSE 日志 |
 | 垂直市场雷达 | 雷达项目、来源/页面、CSS/XPath 链接 selector、raw link 手动映射与 `unique_name` 跨站分布 |
-| 设置/统计区域 | endpoint 脱敏展示和检测、数据库重置、总体与采集源统计 |
+| 设置 | endpoint 脱敏展示和检测、数据库重置 |
+| 统计 | 总体与采集源统计 |
 
 前端通过统一 `api()` 封装普通 JSON 请求，通过 `postSse()` 读取采集任务事件流。新增 API 字段时应检查：
 
@@ -539,7 +547,7 @@ business_model, traffic_channel, risk_points
 - SSE 日志是否会暴露不应显示或长期写日志的内容。
 - 删除、清空、重置等破坏性动作是否仍需确认。
 
-雷达页面通过普通 `api()` 请求处理，不使用 `postSse()`。新规则表单提交 `selector_type` / `selector_text`，提取预览和待归一化条目展示链接及 `normalized_url`；后者只是原始去重证据，跨站视图仍展示人工 `unique_name` 聚合。不要将其运行中的客户端连接判定写成 `req.close` 即取消：普通 POST 请求读取结束即可触发请求关闭事件；当前实现以请求 `aborted` 或未完成响应的 `res.close` 判断真正中断。
+雷达页面通过普通 `api()` 请求处理，不使用 `postSse()`。新规则表单提交 `selector_type` / `selector_text`，提取预览和阅读队列展示链接及 `normalized_url`；后者只是原始去重证据，跨站视图仍展示人工 `unique_name` 聚合。运行前 UI 会先调用独立 `run-preflight`，再调用正式 JSON `run`。不要将正式运行中的客户端连接判定写成 `req.close` 即取消：普通 POST 请求读取结束即可触发请求关闭事件；当前实现以请求 `aborted` 或未完成响应的 `res.close` 判断真正中断。
 
 ## 10. 配置与秘密处理
 
@@ -567,13 +575,13 @@ business_model, traffic_channel, risk_points
 下面事项适合在新功能研究前先确认或作为单独修复任务处理：
 
 1. URL 流程测试与正式发现顺序不一致。正式发现及 `discover-test` 为“替换 -> 过滤”；`/api/sources/:sid/url-pipeline-test` 和对应 UI 当前为“过滤 -> 替换”。依赖该测试页面评估新 URL 规则时可能得到错误预期。
-2. README 的拒绝反馈表述存在旧信息。当前 `db.initDb()` 会删除旧的 `rejected_patterns` 表，拒绝原因实际存于 `opportunities.rejection_reason`，反馈摘要由标记为 `rejected` 或 `ai_rejected` 的机会生成。
+2. `db.initDb()` 会删除旧的 `rejected_patterns` 表。拒绝原因实际存于 `opportunities.rejection_reason`，反馈摘要由标记为 `rejected` 或 `ai_rejected` 的机会生成；新增反馈能力不要重新依赖旧表。
 3. 字段命名有历史负担。`max_pages` 目前是分析帖子条数上限，`discover_page_limit` 目前是发现 URL 新增条数上限；不要仅凭字段名增加分页功能。
 4. `posts` 不保存失败、无价值或仅被硬过滤的帖子，也不保存原始/清洗正文。研究审计、回放、重新分析或训练数据功能时，需先决定新的持久化模型和隐私边界。
 5. AI 内容会通过 SSE 展示并写入运行日志。研究隐私、脱敏、多用户或外部部署功能时，应优先重新评估日志策略。
 6. 向量失败时系统会继续按新机会入库，不带向量的机会以后不会参与相似度匹配。研究去重质量或离线补向量功能时要处理这种历史数据。
 7. 手动机会故意不与自动机会合并。任何自动聚合/编辑能力都必须避免覆盖 `manual_notes` 或用户人工判断。
-8. 雷达当前是开发版手动链接发现流程：`run` 未接入原有 preflight/SSE，未支持定时任务；用户可确认后按 URL 路径建议名批量归一化，但系统不进行语义归并；扩展真实站点运行前需明确人工确认和取消语义。
+8. 雷达当前是开发版手动链接发现流程：UI 已有独立 `run-preflight` 人工确认，但正式 `run` 仍是同步 JSON 而非 SSE，也未支持定时任务；用户可按 URL 路径建议名批量归一化，但系统不进行语义归并。扩展无人值守或长任务前需重新设计任务状态与取消语义。
 9. 设置页数据库重置的当前清理表集合不含 `radar_*`。进行雷达回归时不要把重置按钮当作雷达数据清理工具，优先使用隔离数据库。
 10. 雷达 XPath 为基础支持。应先用 `extract-test` 验证具体页面；复杂真实 HTML 若提取结果异常，优先采用 CSS selector，不应假定 XPath 对所有站点 DOM 都稳定兼容。
 
@@ -636,7 +644,7 @@ business_model, traffic_channel, risk_points
 | --- | --- |
 | 普通 JS 逻辑 | 对改动 JS 文件运行 `node --check <file>` |
 | URL 规则/采集/清洗 | 启动 `npm run fake-site`，调用相关测试接口或执行 `npm run test:crawler` |
-| 垂直市场雷达 | 运行 `node scripts/test-radar-extractor.js`；使用 `radar-marketplace-links.html` 验证 CSS/XPath 预览、重复 `Gold` 链接分离、重复运行 URL 去重、分别映射到 `World of Warcraft Gold` / `World of Warcraft Accounts` 后仍按 `unique_name` 分布 |
+| 垂直市场雷达 | 运行 `node scripts/test-radar-extractor.js`；使用 fake-site 验证 CSS/XPath 与分页预览、运行前人工预检、单来源运行、重复 `Gold` 链接分离、重复运行 URL 去重、阅读状态筛选、分别映射到 `World of Warcraft Gold` / `World of Warcraft Accounts` 后仍按 `unique_name` 分布 |
 | API/UI/数据库 | 启动 `npm start`，手工检查相关 API 与页面操作 |
 | AI 输出或 endpoint | 明确是否具备有效 API 配置；检查检测接口与一条正式分析日志 |
 | 向量逻辑 | 明确模型是否已缓存或允许下载；测试新建与相似复用两条路径 |

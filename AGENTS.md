@@ -44,7 +44,7 @@ npm run test:crawler
 | `db.js` | SQLite 建表、迁移、查询和业务写入 |
 | `crawler.js` | Playwright 连接 Chrome、列表页和内容页采集 |
 | `cleaner.js` | 内容清洗规则、轻量语义 HTML 输出、截断逻辑 |
-| `ai.js` | DeepSeek 兼容调用、JSON 解析和 AI 输出归一化 |
+| `ai.js` | OpenAI-compatible 多 endpoint 调用、JSON 解析和 AI 输出归一化 |
 | `opportunityRules.js` | 程序侧评分和硬过滤关键词判断 |
 | `vectorizer.js` | 本地向量模型加载、向量生成和相似机会判断 |
 | `urlRewriter.js` | URL 正则替换 |
@@ -71,14 +71,16 @@ npm run test:crawler
 
 ### 垂直市场雷达不变量
 
-1. 雷达是独立的手动链接发现流：`radar_projects` 下配置来源、页面与 CSS/XPath 链接提取规则，新规则优先使用 `selector_type`（`css` / `xpath`）和 `selector_text`；旧 `item_selector`、`name_selector`、`link_selector`、`attr_name` 字段仅用于兼容历史数据。
-2. 当前 `POST /api/radar/projects/:projectId/run` 返回普通 JSON，不接入原有 preflight/SSE；规则预览接口不入库，正式运行才写 `radar_runs` 与 raw items。
+1. 雷达是独立的手动链接发现流：`radar_projects` 下配置来源、页面与 CSS/XPath 链接提取规则；页面支持普通单页或 URL 模板分页，新规则优先使用 `selector_type`（`css` / `xpath`）和 `selector_text`；旧 `item_selector`、`name_selector`、`link_selector`、`attr_name` 字段仅用于兼容历史数据。
+2. 雷达 UI 正式运行前会先调用 `POST /api/radar/projects/:projectId/run-preflight`，在真实 Chrome 打开相关来源首页供用户确认登录和访问验证；之后 `POST /api/radar/projects/:projectId/run` 仍返回普通 JSON，不接入原有 SSE。规则预览接口不入库，正式运行才写 `radar_runs` 与 raw items。
 3. `raw_name` 是链接文本，可以重复；`raw_url` 是绝对原始链接；`normalized_url` 是系统自动生成的 raw link 技术去重字段，不等于人工业务对象 `unique_name`。
 4. 链接型 raw item 不以 `raw_name` 为唯一判断：同一 source 下相同非空 `normalized_url` 重复出现时更新出现次数与时间，不重复创建；链接不同的 `Gold` / `Gold` 必须保留为不同 raw item。
 5. `unique_name` 的粒度完全由人工决定，可以是游戏，也可以是游戏加商品类型。跨站统计只基于当前映射到有效 entity 的 `radar_raw_items.entity_id` / `unique_name` 聚合，不按 URL 聚合，未归一化条目不能进入统计。
 6. 带 `normalized_url` 的链接型 raw item 映射时不按 `raw_name` 创建 alias，避免重复文本互相冲突；旧版无链接 raw item 的 alias 兼容逻辑可以继续保留。`unmap` 只清空当前映射；删除 entity 必须同步清空关联 raw item 映射并删除其 alias。
 7. XPath 为基础支持，真实复杂页面应先通过规则预览验证；若 XPath 提取异常，优先尝试 CSS selector，不要假设对所有真实 HTML 都可靠。
-8. `radar_observations` 可作为历史辅助记录保留，正式跨站统计不能改回依赖 observation 残留。雷达仍不调用 AI、不做语义自动归并，也不进入机会分析、向量去重或 AI 日志链路；用户确认触发的 URL 建议名批量归一化仅按链接生成名称。
+8. 新增 raw item 默认进入 `review_status = unread` 阅读队列；合法状态为 `unread`、`irrelevant`、`later`、`favorite`、`ignored`。阅读状态与 entity 映射是两个独立维度；URL 建议名批量归一化默认只处理 `favorite` / `later` 的未归一化链接，也可显式处理当前筛选结果。
+9. 雷达页面分页由 `pagination_enabled`、`url_template`、`page_start`、`page_limit` 控制；分页遇到空页或本次运行内重复页会提前停止。不要把普通单页 URL、分页模板和原有帖子发现链路的分页语义混在一起。
+10. `radar_observations` 可作为历史辅助记录保留，正式跨站统计不能改回依赖 observation 残留。雷达仍不调用 AI、不做语义自动归并，也不进入机会分析、向量去重或 AI 日志链路；用户确认触发的 URL 建议名批量归一化仅按链接生成名称。
 
 ## 数据与配置边界
 
@@ -97,7 +99,7 @@ npm run test:crawler
 - 如果改 URL 规则、清洗规则或采集顺序，优先用 `fake-site/` 或清洗测试接口验证，不要直接拿真实站点做唯一回归样本。
 - 如果改 AI 输出结构，先检查 `ai.js` 的归一化逻辑，再检查 `server.js` 入库路径和 `opportunityRules.js` 的程序评分与过滤。
 - 如果改向量去重逻辑，确认 `opportunity_vectors` 与 `post_opportunities` 的关系仍然成立，避免把同一机会拆散或丢失来源关联。
-- 如果改雷达提取、归一化或统计，检查 `radarExtractor.js`、`server.js`、`db.js` 和 UI 契约，并守住 raw link / `normalized_url` 去重、人工 `unique_name` 映射、兼容 alias/delete/unmap 与跨站统计语义。
+- 如果改雷达提取、阅读队列、归一化或统计，检查 `radarExtractor.js`、`server.js`、`db.js` 和 UI 契约，并守住 raw link / `normalized_url` 去重、`review_status` 与 entity 映射分离、人工 `unique_name` 映射、兼容 alias/delete/unmap 与跨站统计语义。
 - 保持现有 Windows 本地工作流可用。批处理脚本、Chrome 调试端口和托盘管理器不是主业务核心，但常是用户实际入口。
 - 仓库目前没有完整自动化测试套件。不要把“命令能启动”包装成“全流程已验证”。
 
@@ -107,7 +109,7 @@ npm run test:crawler
 
 - 普通 JavaScript 改动：对改过的 JS 文件运行 `node --check <file>`。
 - 采集模块改动：优先启动 `npm run fake-site`，再用相关服务流程或 `npm run test:crawler` 做针对性验证。
-- 雷达改动：运行 `node scripts/test-radar-extractor.js`；启动 `npm run fake-site` 后使用 `fake-site/RADAR_TEST_PAGES.md` 的 marketplace 链接页验证 CSS/XPath 提取、重复文本不同链接、新发现去重、人工映射和跨站统计路径。
+- 雷达改动：运行 `node scripts/test-radar-extractor.js`；启动 `npm run fake-site` 后使用 `fake-site/RADAR_TEST_PAGES.md` 的 marketplace 链接页验证 CSS/XPath 提取、运行前人工预检、重复文本不同链接、新发现去重、阅读状态筛选、人工映射和跨站统计路径。
 - API、UI 或数据库改动：启动 `npm start`，检查相关接口或页面路径是否仍可工作。
 - 涉及真实采集、AI 分析、模型首次下载或登录态的验证，需要明确说明外部依赖是否实际具备。
 
