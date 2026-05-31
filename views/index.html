@@ -187,6 +187,12 @@
       background: #fff8e8;
     }
 
+    .secondary.active {
+      color: #fff8e8;
+      background: var(--sky);
+      border-color: var(--sky);
+    }
+
     .danger {
       color: #fff8e8;
       background: var(--clay);
@@ -367,6 +373,75 @@
       color: var(--moss);
       font-size: 13px;
       font-weight: 700;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      color: var(--muted);
+      background: rgba(36, 32, 24, 0.07);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .status-chip.success,
+    .status-chip.favorite {
+      color: #365f48;
+      background: rgba(73, 128, 98, 0.16);
+    }
+
+    .status-chip.warning,
+    .status-chip.later {
+      color: #79531e;
+      background: rgba(201, 131, 55, 0.18);
+    }
+
+    .status-chip.danger,
+    .status-chip.irrelevant,
+    .status-chip.ignored {
+      color: var(--clay-dark);
+      background: rgba(184, 92, 56, 0.14);
+    }
+
+    .workspace-nav {
+      position: sticky;
+      top: 62px;
+      z-index: 620;
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      margin: 0 0 14px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 251, 240, 0.92);
+      box-shadow: 0 10px 26px rgba(60, 42, 20, 0.1);
+      backdrop-filter: blur(12px);
+      scrollbar-width: thin;
+    }
+
+    .workspace-nav button {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+
+    .summary-strip {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
+    .summary-strip .status-chip {
+      padding: 6px 10px;
+    }
+
+    .section-anchor {
+      scroll-margin-top: 128px;
     }
 
     table {
@@ -749,6 +824,7 @@
       header { padding-top: 24px; }
       .hero { grid-template-columns: 1fr; }
       .tabs { margin-inline: -18px; padding-inline: 18px; }
+      .workspace-nav { top: 58px; margin-inline: -4px; }
       .tabs .tab { width: auto; flex: 0 0 auto; }
       input, select, textarea, form > button { width: 100%; }
       .actions button,
@@ -906,6 +982,7 @@
         <button id="analyzeAllBtn">分析全部到期帖子</button>
         <button id="stopCrawlBtn" class="danger" disabled>停止任务</button>
         <button id="clearCrawlLogBtn" class="secondary">清空信息框</button>
+        <span id="crawlTaskStatus" class="status-chip">当前空闲</span>
         <div id="preflightPanel" class="notice" style="display: none; margin-top: 14px;"></div>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
@@ -944,7 +1021,14 @@
       </div>
 
       <div id="ruleArea" style="display: none;">
-        <div class="section">
+        <nav class="workspace-nav" aria-label="采集规则快捷导航">
+          <span class="status-chip">当前采集源：<strong class="selected-source-name"></strong></span>
+          <button type="button" class="secondary" onclick="scrollToSection('urlFilterRulesSection')">URL 过滤</button>
+          <button type="button" class="secondary" onclick="scrollToSection('urlReplaceRulesSection')">URL 替换</button>
+          <button type="button" class="secondary" onclick="scrollToSection('urlPipelineTestSection')">流程测试</button>
+          <button type="button" class="secondary" onclick="scrollToSection('contentCleanRulesSection')">正文清洗</button>
+        </nav>
+        <div class="section section-anchor" id="urlFilterRulesSection">
           <h2>1. URL过滤规则：<span class="selected-source-name"></span></h2>
           <form id="urlRuleForm">
             <select name="ruleType">
@@ -962,7 +1046,7 @@
           <div id="urlTestResult" style="margin-top: 12px;"></div>
         </div>
 
-        <div class="section">
+        <div class="section section-anchor" id="urlReplaceRulesSection">
           <h2>2.URL替换规则：<span class="selected-source-name"></span></h2>
           <form id="urlReplaceRuleForm">
             <input name="pattern" placeholder="正则表达式" required>
@@ -977,7 +1061,7 @@
           <div id="urlReplaceTestResult" style="margin-top: 12px;"></div>
         </div>
 
-        <div class="section">
+        <div class="section section-anchor" id="urlPipelineTestSection">
           <h2>3.URL采集流程测试：<span class="selected-source-name"></span></h2>
           <form id="urlPipelineTestForm">
             <input name="url" placeholder="输入列表页URL，采集该页面所有链接后依次测试过滤和替换规则" required style="min-width: min(720px, 100%);">
@@ -986,7 +1070,7 @@
           <div id="urlPipelineTestResult" style="margin-top: 12px;"></div>
         </div>
 
-        <div class="section">
+        <div class="section section-anchor" id="contentCleanRulesSection">
           <h2>4.帖子内容页清洗规则：<span class="selected-source-name"></span></h2>
           <form id="cleanRuleForm">
             <select name="ruleType">
@@ -1032,7 +1116,16 @@
           <div id="radarProjectList" class="grid" style="margin-top: 14px;"></div>
         </div>
         <div id="radarProjectDetailView" style="display: none;">
-          <div class="section" style="margin-top: 14px;">
+          <nav class="workspace-nav" aria-label="雷达项目快捷导航">
+            <button type="button" class="secondary" onclick="scrollToSection('radarRunSection')">运行</button>
+            <button type="button" class="secondary" onclick="scrollToSection('radarSourcesSection')">采集源</button>
+            <button type="button" class="secondary" onclick="scrollToSection('radarPagesSection')">页面</button>
+            <button type="button" class="secondary" onclick="scrollToSection('radarRulesSection')">规则</button>
+            <button type="button" class="secondary" onclick="scrollToSection('radarQueueSection')">阅读队列</button>
+            <button type="button" class="secondary" onclick="scrollToSection('radarRecentSection')">新发现</button>
+            <button type="button" class="secondary" onclick="scrollToSection('radarDistributionSection')">跨站分布</button>
+          </nav>
+          <div class="section section-anchor" id="radarRunSection" style="margin-top: 14px;">
             <div class="toolbar">
               <button type="button" class="secondary" id="backToRadarProjectsBtn">返回项目列表</button>
               <select id="radarRunSourceSelect" title="选择本次采集范围">
@@ -1042,11 +1135,12 @@
               <button type="button" class="danger" id="clearRadarProjectDataBtn">清空本项目已采集数据</button>
             </div>
             <p class="meta">第一版为手动触发，不是定时任务；项目概览和运行结果都会统一写入上方信息框。</p>
+            <div id="radarProjectSummaryBar" class="summary-strip"></div>
             <div id="radarPreflightPanel" class="notice" style="display: none; margin-top: 12px;"></div>
             <div id="radarRunResult" style="margin-top: 12px;"></div>
           </div>
 
-          <div class="section" style="margin-top: 14px;">
+          <div class="section section-anchor" id="radarSourcesSection" style="margin-top: 14px;">
             <h3>采集源</h3>
             <form id="radarSourceForm">
               <input name="name" placeholder="采集源名称" required maxlength="200">
@@ -1081,7 +1175,7 @@
             <div id="radarSourceList" style="margin-top: 14px;"></div>
           </div>
 
-          <div class="section" style="margin-top: 14px;">
+          <div class="section section-anchor" id="radarPagesSection" style="margin-top: 14px;">
             <h3>采集页面</h3>
             <form id="radarPageForm">
               <select name="source_id" required id="radarPageSourceSelect">
@@ -1161,7 +1255,7 @@
             <div id="radarPageList" style="margin-top: 14px;"></div>
           </div>
 
-          <div class="section" style="margin-top: 14px;">
+          <div class="section section-anchor" id="radarRulesSection" style="margin-top: 14px;">
             <h3>提取规则</h3>
             <div class="help-box">
               <div>雷达监控的是页面链接新增。系统会提取选择器命中的链接文本和 href；文本可以重复，链接用于原始去重；跨站分布仍以人工归一化后的 <code>unique_name</code> 为准。</div>
@@ -1193,7 +1287,7 @@
             <div id="radarExtractRuleList" class="grid" style="margin-top: 14px;"></div>
           </div>
 
-          <div class="section" style="margin-top: 14px;">
+          <div class="section section-anchor" id="radarQueueSection" style="margin-top: 14px;">
             <h3>链接发现 / 阅读队列</h3>
             <div class="help-box">
               <div><strong>说明：</strong>raw link 是原始发现证据；unique_name 由人工制定，系统不会自动判断别名。</div>
@@ -1229,7 +1323,7 @@
             </div>
           </div>
 
-          <div class="section" style="margin-top: 14px;">
+          <div class="section section-anchor" id="radarRecentSection" style="margin-top: 14px;">
             <h3>新发现</h3>
             <p class="meta">第一版的新发现以 raw item 首次出现时间（first_seen_at）为准。只有归一化后，才会进入正式 unique_name 统计。</p>
             <form id="radarRecentRawItemFilterForm" style="margin-top: 12px;">
@@ -1245,7 +1339,7 @@
             </div>
           </div>
 
-          <div class="section" style="margin-top: 14px;">
+          <div class="section section-anchor" id="radarDistributionSection" style="margin-top: 14px;">
             <h3>跨站分布</h3>
             <div class="help-box">
               <div>跨站分布只统计已经人工归一化的 unique_name。</div>
@@ -1297,6 +1391,7 @@
     </section>
 
     <section id="panel-stats" class="panel">
+      <div id="statsNotice" class="notice"></div>
       <div class="section">
         <h2>总体统计</h2>
         <div id="statsCards" class="grid"></div>
@@ -1602,6 +1697,18 @@
       if (element) element.textContent = value;
     }
 
+    function scrollToSection(id) {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function setCrawlTaskStatus(text, type = '') {
+      const status = $('#crawlTaskStatus');
+      if (!status) return;
+      status.textContent = text;
+      status.classList.remove('success', 'warning', 'danger');
+      if (type) status.classList.add(type);
+    }
+
     function escapeHtml(value) {
       return String(value ?? '')
         .replaceAll('&', '&amp;')
@@ -1609,6 +1716,13 @@
         .replaceAll('>', '&gt;')
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&#039;');
+    }
+
+    function renderRetryState(message, action) {
+      return `<div class="empty">
+        <div>${escapeHtml(message)}</div>
+        <button type="button" class="secondary" style="margin-top: 10px;" onclick="${action}">重新加载</button>
+      </div>`;
     }
 
     const noticeTimers = new WeakMap();
@@ -1978,6 +2092,21 @@
       showNotice('#opportunityNotice', message, type);
     }
 
+    function showActiveError(message) {
+      const text = String(message || '操作失败');
+      if (state.activeTab === 'radar') {
+        showRadarNotice(text, 'error');
+      } else if (state.activeTab === 'settings') {
+        showSettingsNotice(text, 'error');
+      } else if (state.activeTab === 'opportunities') {
+        showOpportunityNotice(text, 'error');
+      } else if (state.activeTab === 'stats') {
+        showNotice('#statsNotice', text, 'error');
+      } else {
+        showSourceNotice(text, 'error');
+      }
+    }
+
     function showRadarNotice(message, type = 'success') {
       const notice = $('#radarNotice');
       if (!notice) return;
@@ -2019,7 +2148,7 @@
         state.radarProjects = await api('/api/radar/projects');
         renderRadarProjects();
       } catch (err) {
-        $('#radarProjectList').innerHTML = `<div class="empty">雷达项目加载失败：${escapeHtml(err.message)}</div>`;
+        $('#radarProjectList').innerHTML = renderRetryState(`雷达项目加载失败：${err.message}`, "loadRadarProjects().catch((err) => showRadarNotice(`加载失败：${err.message}`, 'error'))");
         throw err;
       }
     }
@@ -2183,6 +2312,7 @@
       $('#radarRunResult').innerHTML = '';
       $('#radarRecentRawItemsList').innerHTML = '';
       $('#radarDistributionList').innerHTML = '';
+      $('#radarProjectSummaryBar').innerHTML = '';
       const radarLog = $('#radarLog');
       if (radarLog) radarLog.innerHTML = '';
       loadRadarProjects().catch((err) => showRadarNotice(`刷新项目失败：${err.message}`, 'error'));
@@ -2204,6 +2334,24 @@
 
     function appendRadarProjectOverviewLog(project) {
       appendRadarLogLines(buildRadarProjectOverviewLines(project, state.radarProjectSummary || null), 'info');
+    }
+
+    function renderRadarProjectSummary() {
+      const summary = state.radarProjectSummary || {};
+      const container = $('#radarProjectSummaryBar');
+      if (!container) return;
+      container.innerHTML = [
+        ['全部链接', summary.raw_item_count || 0, ''],
+        ['未阅', summary.unread_raw_item_count || 0, 'warning'],
+        ['稍后查看', summary.later_raw_item_count || 0, 'later'],
+        ['收藏', summary.favorite_raw_item_count || 0, 'favorite'],
+        ['不重要', summary.irrelevant_raw_item_count || 0, 'irrelevant'],
+        ['忽略', summary.ignored_raw_item_count || 0, 'ignored'],
+        ['未归一化', summary.unmapped_raw_item_count || 0, ''],
+        ['对象', summary.entity_count || 0, 'success'],
+      ].map(([label, value, className]) => (
+        `<span class="status-chip ${className}">${escapeHtml(label)}：${escapeHtml(value)}</span>`
+      )).join('');
     }
 
     function appendRadarRunPlanLog(selectedSourceId = '') {
@@ -2265,6 +2413,7 @@
       if (!projectId || !state.currentRadarProject) return;
       const summary = await api(`/api/radar/projects/${projectId}/summary`);
       state.radarProjectSummary = summary || null;
+      renderRadarProjectSummary();
     }
 
     async function loadRadarProjectConfig() {
@@ -3314,7 +3463,7 @@ uniqueLinks`;
                   <td>${escapeHtml(formatDbTime(item.first_seen_at))}</td>
                   <td>${escapeHtml(formatDbTime(item.last_seen_at))}</td>
                   <td>${escapeHtml(item.seen_count || 0)}</td>
-                  <td>${escapeHtml(radarReviewStatusText(reviewStatus))}</td>
+                  <td><span class="status-chip ${escapeHtml(reviewStatus)}">${escapeHtml(radarReviewStatusText(reviewStatus))}</span></td>
                   <td>${item.raw_url ? `<a href="${escapeHtml(item.raw_url)}" target="_blank" rel="noreferrer">${escapeHtml(item.raw_url)}</a>` : '-'}</td>
                   <td>${escapeHtml(item.normalized_url || '-')}</td>
                   <td>${escapeHtml(isMapped ? (item.unique_name || '-') : '未归一化')}</td>
@@ -3333,6 +3482,7 @@ uniqueLinks`;
     async function loadRadarRawItems(page = 1) {
       const projectId = state.currentRadarProjectId;
       if (!projectId) return;
+      $('#radarRawItemsList').innerHTML = '<div class="empty">正在加载阅读队列...</div>';
 
       const safePage = Math.max(1, Number(page) || 1);
       const filters = getRadarRawItemCurrentFilters();
@@ -3349,13 +3499,18 @@ uniqueLinks`;
         params.set('q', filters.query);
       }
 
-      const result = await api(`/api/radar/projects/${projectId}/raw-items?${params.toString()}`);
-      state.radarRawItems = Array.isArray(result.items) ? result.items : [];
-      state.radarRawItemPage = Number(result.page) || safePage;
-      state.radarRawItemPageSize = Number(result.page_size) || state.radarRawItemPageSize;
-      state.radarRawItemTotal = Number(result.total) || 0;
-      state.radarRawItemTotalPages = Math.max(1, Math.ceil(state.radarRawItemTotal / state.radarRawItemPageSize));
-      renderRadarRawItems();
+      try {
+        const result = await api(`/api/radar/projects/${projectId}/raw-items?${params.toString()}`);
+        state.radarRawItems = Array.isArray(result.items) ? result.items : [];
+        state.radarRawItemPage = Number(result.page) || safePage;
+        state.radarRawItemPageSize = Number(result.page_size) || state.radarRawItemPageSize;
+        state.radarRawItemTotal = Number(result.total) || 0;
+        state.radarRawItemTotalPages = Math.max(1, Math.ceil(state.radarRawItemTotal / state.radarRawItemPageSize));
+        renderRadarRawItems();
+      } catch (err) {
+        $('#radarRawItemsList').innerHTML = renderRetryState(`阅读队列加载失败：${err.message}`, "loadRadarRawItems(state.radarRawItemPage).catch((err) => showRadarNotice(`加载失败：${err.message}`, 'error'))");
+        throw err;
+      }
     }
 
     async function setRadarRawItemReviewStatus(rawItemId, reviewStatus) {
@@ -3578,6 +3733,7 @@ uniqueLinks`;
     async function loadRadarRecentRawItems(page = 1) {
       const projectId = state.currentRadarProjectId;
       if (!projectId) return;
+      $('#radarRecentRawItemsList').innerHTML = '<div class="empty">正在加载新发现...</div>';
 
       const safePage = Math.max(1, Number(page) || 1);
       const params = new URLSearchParams({
@@ -3589,13 +3745,18 @@ uniqueLinks`;
       });
       const query = String(state.radarRecentRawItemQuery || '').trim();
       if (query) params.set('q', query);
-      const result = await api(`/api/radar/projects/${projectId}/raw-items?${params.toString()}`);
-      state.radarRecentRawItems = Array.isArray(result.items) ? result.items : [];
-      state.radarRecentRawItemPage = Number(result.page) || safePage;
-      state.radarRecentRawItemPageSize = Number(result.page_size) || state.radarRecentRawItemPageSize;
-      state.radarRecentRawItemTotal = Number(result.total) || 0;
-      state.radarRecentRawItemTotalPages = Math.max(1, Math.ceil(state.radarRecentRawItemTotal / state.radarRecentRawItemPageSize));
-      renderRadarRecentRawItems();
+      try {
+        const result = await api(`/api/radar/projects/${projectId}/raw-items?${params.toString()}`);
+        state.radarRecentRawItems = Array.isArray(result.items) ? result.items : [];
+        state.radarRecentRawItemPage = Number(result.page) || safePage;
+        state.radarRecentRawItemPageSize = Number(result.page_size) || state.radarRecentRawItemPageSize;
+        state.radarRecentRawItemTotal = Number(result.total) || 0;
+        state.radarRecentRawItemTotalPages = Math.max(1, Math.ceil(state.radarRecentRawItemTotal / state.radarRecentRawItemPageSize));
+        renderRadarRecentRawItems();
+      } catch (err) {
+        $('#radarRecentRawItemsList').innerHTML = renderRetryState(`新发现加载失败：${err.message}`, "loadRadarRecentRawItems(state.radarRecentRawItemPage).catch((err) => showRadarNotice(`加载失败：${err.message}`, 'error'))");
+        throw err;
+      }
     }
 
     function renderRadarDistributionFilterButtons() {
@@ -3645,6 +3806,7 @@ uniqueLinks`;
     async function loadRadarEntityDistribution(page = 1) {
       const projectId = state.currentRadarProjectId;
       if (!projectId) return;
+      $('#radarDistributionList').innerHTML = '<div class="empty">正在加载跨站分布...</div>';
 
       const params = new URLSearchParams({
         page: String(Math.max(1, Number(page) || 1)),
@@ -3660,13 +3822,18 @@ uniqueLinks`;
         params.set('q', query);
       }
 
-      const result = await api(`/api/radar/projects/${projectId}/entities/distribution?${params.toString()}`);
-      state.radarDistributionItems = Array.isArray(result.items) ? result.items : [];
-      state.radarDistributionPage = Number(result.page) || 1;
-      state.radarDistributionPageSize = Number(result.page_size) || state.radarDistributionPageSize;
-      state.radarDistributionTotal = Number(result.total) || 0;
-      state.radarDistributionTotalPages = Math.max(1, Math.ceil(state.radarDistributionTotal / state.radarDistributionPageSize));
-      renderRadarEntityDistribution();
+      try {
+        const result = await api(`/api/radar/projects/${projectId}/entities/distribution?${params.toString()}`);
+        state.radarDistributionItems = Array.isArray(result.items) ? result.items : [];
+        state.radarDistributionPage = Number(result.page) || 1;
+        state.radarDistributionPageSize = Number(result.page_size) || state.radarDistributionPageSize;
+        state.radarDistributionTotal = Number(result.total) || 0;
+        state.radarDistributionTotalPages = Math.max(1, Math.ceil(state.radarDistributionTotal / state.radarDistributionPageSize));
+        renderRadarEntityDistribution();
+      } catch (err) {
+        $('#radarDistributionList').innerHTML = renderRetryState(`跨站分布加载失败：${err.message}`, "loadRadarEntityDistribution(state.radarDistributionPage).catch((err) => showRadarNotice(`加载失败：${err.message}`, 'error'))");
+        throw err;
+      }
     }
 
     function renderRadarExtractTestResult(result) {
@@ -3830,6 +3997,7 @@ uniqueLinks`;
     }
 
     async function loadAiEndpoints() {
+      $('#aiEndpointList').innerHTML = '<div class="empty">正在读取 AI 配置...</div>';
       try {
         const result = await api('/api/settings/ai-endpoints');
         // 刷新配置后丢弃旧检测结果，避免配置数组调整顺序后结果错挂到其它 endpoint。
@@ -3838,6 +4006,7 @@ uniqueLinks`;
         setText('#aiEndpointSummary', `已配置可用 AI：${result.configuredCount || 0} 个；数组中共列出：${result.listedCount || 0} 项`);
         renderAiEndpoints();
       } catch (err) {
+        $('#aiEndpointList').innerHTML = renderRetryState(`AI 配置读取失败：${err.message}`, "loadAiEndpoints()");
         showAiEndpointNotice(`读取 AI 配置失败：${err.message}`, 'error');
       }
     }
@@ -3847,6 +4016,7 @@ uniqueLinks`;
     }
 
     async function loadAiEndpointStats() {
+      $('#aiEndpointStats').innerHTML = '<div class="empty">正在读取 AI 请求统计...</div>';
       try {
         const rows = await api('/api/ai-endpoint-stats');
         $('#aiEndpointStats').innerHTML = rows.length
@@ -3880,7 +4050,7 @@ uniqueLinks`;
             </table>`
           : '<div class="empty">暂无 AI 请求历史记录。</div>';
       } catch (err) {
-        $('#aiEndpointStats').innerHTML = `<div class="empty">读取 AI 统计失败：${escapeHtml(err.message)}</div>`;
+        $('#aiEndpointStats').innerHTML = renderRetryState(`读取 AI 统计失败：${err.message}`, "loadAiEndpointStats()");
       }
     }
 
@@ -4042,7 +4212,7 @@ uniqueLinks`;
           setText('#heroPending', data.total);
         }
       } catch (err) {
-        $('#opportunityList').innerHTML = `<div class="empty">机会情报加载失败：${escapeHtml(err.message)}</div>`;
+        $('#opportunityList').innerHTML = renderRetryState(`机会情报加载失败：${err.message}`, "loadOpportunities(state.opportunityPage).catch((err) => showOpportunityNotice(`加载失败：${err.message}`, 'error'))");
         throw err;
       }
     }
@@ -4212,7 +4382,7 @@ uniqueLinks`;
         await setOpportunityLabel(state.rejectOpportunityTarget.id, state.rejectOpportunityTarget.label, reason);
         closeRejectOpportunityModal();
       } catch (err) {
-        window.alert(`保存失败：${err.message}`);
+        showOpportunityNotice(`保存失败：${err.message}`, 'error');
       } finally {
         button.disabled = false;
         button.textContent = '保存';
@@ -4229,7 +4399,7 @@ uniqueLinks`;
         renderCrawlTriggerButtons();
         renderSources();
       } catch (err) {
-        $('#sourceList').innerHTML = `<div class="empty">采集源加载失败：${escapeHtml(err.message)}</div>`;
+        $('#sourceList').innerHTML = renderRetryState(`采集源加载失败：${err.message}`, "loadSources().catch((err) => showSourceNotice(`加载失败：${err.message}`, 'error'))");
         throw err;
       }
     }
@@ -4737,6 +4907,7 @@ uniqueLinks`;
       state.crawlAbortController = new AbortController();
       button.disabled = true;
       $('#stopCrawlBtn').disabled = false;
+      setCrawlTaskStatus('任务运行中', 'warning');
       renderSources();
       appendLog(`开始请求：${url}`);
 
@@ -4745,6 +4916,9 @@ uniqueLinks`;
           method: 'POST',
           signal: state.crawlAbortController.signal,
         });
+        if (!response.ok || !response.body) {
+          throw new Error(await response.text() || `HTTP ${response.status}`);
+        }
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -4765,14 +4939,17 @@ uniqueLinks`;
             if (payload.type === 'done') {
               hidePreflightPanel();
               appendLog(`完成：${JSON.stringify(payload.stats)}`);
+              setCrawlTaskStatus('任务已完成', 'success');
             }
           }
         }
       } catch (err) {
         if (err.name === 'AbortError') {
           appendLog('任务已被手动停止');
+          setCrawlTaskStatus('任务已停止', 'danger');
         } else {
           appendLog(`请求失败：${err.message}`);
+          setCrawlTaskStatus('任务失败', 'danger');
         }
       } finally {
         hidePreflightPanel();
@@ -4780,6 +4957,9 @@ uniqueLinks`;
         state.crawlAbortController = null;
         button.disabled = false;
         $('#stopCrawlBtn').disabled = true;
+        setTimeout(() => {
+          if (!state.crawling) setCrawlTaskStatus('当前空闲');
+        }, 1800);
         await loadSources();
         await loadOpportunities(1);
       }
@@ -4811,24 +4991,27 @@ uniqueLinks`;
     }
 
     async function loadStats() {
-      const [stats, sources] = await Promise.all([
-        api('/api/stats'),
-        api('/api/sources'),
-      ]);
+      $('#statsCards').innerHTML = '<div class="empty">正在加载总体统计...</div>';
+      $('#sourceStats').innerHTML = '<div class="empty">正在加载采集源统计...</div>';
+      try {
+        const [stats, sources] = await Promise.all([
+          api('/api/stats'),
+          api('/api/sources'),
+        ]);
 
-      $('#statsCards').innerHTML = [
-        ['总帖子', stats.totalPosts],
-        ['总机会', stats.totalOpportunities],
-        ['待查看', stats.pending],
-        ['重点关注', stats.focus],
-        ['可以考虑', stats.consider],
-        ['稍后再看', stats.later],
-        ['AI筛选后不合适', stats.ai_rejected],
-        ['不适合', stats.rejected],
-      ].map(([name, value]) => `<div class="card"><span class="meta">${name}</span><h3>${escapeHtml(value)}</h3></div>`).join('');
+        $('#statsCards').innerHTML = [
+          ['总帖子', stats.totalPosts],
+          ['总机会', stats.totalOpportunities],
+          ['待查看', stats.pending],
+          ['重点关注', stats.focus],
+          ['可以考虑', stats.consider],
+          ['稍后再看', stats.later],
+          ['AI筛选后不合适', stats.ai_rejected],
+          ['不适合', stats.rejected],
+        ].map(([name, value]) => `<div class="card"><span class="meta">${name}</span><h3>${escapeHtml(value)}</h3></div>`).join('');
 
-      $('#sourceStats').innerHTML = sources.length
-        ? `<table>
+        $('#sourceStats').innerHTML = sources.length
+          ? `<table>
             <thead><tr><th>名称</th><th>URL</th><th>观察池</th><th>到期</th><th>已见URL</th><th>入库帖子</th><th>有价值</th><th>命中率</th><th>最后发现</th><th>最后分析</th></tr></thead>
             <tbody>${sources.map((source) => `<tr>
               <td>${escapeHtml(source.name)}</td>
@@ -4843,7 +5026,12 @@ uniqueLinks`;
               <td>${escapeHtml(formatDbTime(source.last_analyzed_at || source.last_crawled_at))}</td>
             </tr>`).join('')}</tbody>
           </table>`
-        : '<div class="empty">暂无采集源统计。</div>';
+          : '<div class="empty">暂无采集源统计。</div>';
+      } catch (err) {
+        $('#statsCards').innerHTML = renderRetryState(`总体统计加载失败：${err.message}`, "loadStats().catch((err) => showActiveError(`加载失败：${err.message}`))");
+        $('#sourceStats').innerHTML = `<div class="empty">采集源统计加载失败：${escapeHtml(err.message)}</div>`;
+        throw err;
+      }
     }
 
     function openResetDatabaseModal() {
@@ -5381,6 +5569,11 @@ uniqueLinks`;
           first.focus();
         }
       }
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+      const message = event.reason?.message || String(event.reason || '操作失败');
+      showActiveError(`操作失败：${message}`);
+      event.preventDefault();
     });
     enhanceTables(document);
     syncModalState();
