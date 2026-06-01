@@ -1,6 +1,8 @@
 const OpenAI = require('openai');
 const config = require('./config');
 
+let activeAiEndpointId = String(config.ACTIVE_AI_ENDPOINT_ID || '').trim();
+
 function stripJsonMarkdown(content) {
   // 有些模型会把 JSON 包在 ```json ... ``` 代码块里，这里先做一层“去壳”。
   return (content || '')
@@ -144,6 +146,8 @@ function normalizeAiEndpoint(endpoint, index = 0) {
 
   // provider: 供应商标识（仅用于日志与归因，不参与请求鉴权）。
   const provider = String(endpoint.provider || `provider_${index + 1}`).trim();
+  // id: 稳定标识，供设置页切换使用；显式配置可以避免数组调整顺序后选错接口。
+  const id = String(endpoint.id || `${provider}:${endpoint.model || 'unknown'}:${index}`).trim();
   // apiKey/baseURL/model: 发请求最小三要素，缺一不可。
   const apiKey = String(endpoint.apiKey || '').trim();
   const baseURL = String(endpoint.baseURL || '').trim();
@@ -165,6 +169,7 @@ function normalizeAiEndpoint(endpoint, index = 0) {
 
   return {
     index,
+    id,
     provider,
     apiKey,
     baseURL,
@@ -176,11 +181,23 @@ function normalizeAiEndpoint(endpoint, index = 0) {
 }
 
 function getAiEndpoints() {
-  // 应用只有 config.AI_ENDPOINTS 这一条配置入口；每条会先 normalize 后再参与随机路由。
+  // 应用只有 config.AI_ENDPOINTS 这一条配置入口；每条会先 normalize 后再进入可选池。
   // raw: 来自配置层的原始 endpoint 列表（可能含脏数据）。
   const raw = Array.isArray(config.AI_ENDPOINTS) ? config.AI_ENDPOINTS : [];
   // list: 清洗后可用的 endpoint 列表。
   return raw.map((item, index) => normalizeAiEndpoint(item, index)).filter(Boolean);
+}
+
+function getActiveAiEndpoint() {
+  const endpoints = getAiEndpoints();
+  return endpoints.find((endpoint) => endpoint.id === activeAiEndpointId) || endpoints[0] || null;
+}
+
+function setActiveAiEndpoint(index) {
+  const endpoint = getAiEndpoints().find((item) => item.index === index);
+  if (!endpoint) return null;
+  activeAiEndpointId = endpoint.id;
+  return endpoint;
 }
 
 function sanitizeDisplayBaseUrl(value) {
@@ -207,6 +224,7 @@ function getSafeAiEndpointConfigs() {
 
     return {
       index,
+      id: String(item.id || normalized?.id || '').trim(),
       provider: String(item.provider || `provider_${index + 1}`).trim(),
       baseURL: sanitizeDisplayBaseUrl(item.baseURL),
       baseURLHost: getBaseUrlHost(item.baseURL),
@@ -215,12 +233,13 @@ function getSafeAiEndpointConfigs() {
       supportsThinking: parseBooleanLike(item.supportsThinking, false),
       hasApiKey: Boolean(String(item.apiKey || '').trim()),
       usable: Boolean(normalized),
+      isActive: Boolean(normalized && normalized.id === getActiveAiEndpoint()?.id),
     };
   });
 }
 
 async function testAiEndpoint(index, signal = undefined) {
-  // 设置页检测使用最小合法分析 JSON，同时验证连通性和输出格式。
+  // 设置页只发送 hello 并确认模型有响应，不把业务 JSON 格式要求混入连通性检测。
   const safeConfigs = getSafeAiEndpointConfigs();
   const safeConfig = safeConfigs[index];
   const raw = Array.isArray(config.AI_ENDPOINTS) ? config.AI_ENDPOINTS : [];
@@ -244,16 +263,12 @@ async function testAiEndpoint(index, signal = undefined) {
     });
     const request = {
       model: endpoint.model,
-      max_tokens: 40,
+      max_tokens: 80,
       temperature: 0,
       messages: [
         {
-          role: 'system',
-          content: '你正在执行接口格式检测。只返回JSON，不要markdown或解释。',
-        },
-        {
           role: 'user',
-          content: '请只返回这个最小合法JSON：{"is_valuable":false}',
+          content: 'hello',
         },
       ],
     };
@@ -281,26 +296,13 @@ async function testAiEndpoint(index, signal = undefined) {
       };
     }
 
-    const parsed = parseJsonResponse(responseText);
-    if (!parsed) {
-      return {
-        index,
-        aiMeta,
-        ok: false,
-        status: 'parse_error',
-        duration_ms: Date.now() - startedAt,
-        error_message: '模型返回内容无法解析为 JSON',
-      };
-    }
-
-    const normalized = normalizeAnalysis(parsed);
     return {
       index,
       aiMeta,
-      ok: Boolean(normalized),
-      status: normalized ? 'success' : 'format_error',
+      ok: true,
+      status: 'success',
       duration_ms: Date.now() - startedAt,
-      error_message: normalized ? '' : '模型返回 JSON 不符合系统分析格式',
+      error_message: '',
     };
   } catch (err) {
     return {
@@ -318,13 +320,6 @@ async function testAiEndpoint(index, signal = undefined) {
       error_message: err?.message || String(err),
     };
   }
-}
-
-function pickRandomAiEndpoint(endpoints) {
-  // 每次请求随机选择一个 endpoint，实现不同模型/思考开关的轮询对比。
-  // index: 本次随机命中的配置下标。
-  const index = Math.floor(Math.random() * endpoints.length);
-  return endpoints[index];
 }
 
 async function analyzePost(title, content, rejectedSummary, sourceType = 'unknown', signal = undefined, onEndpointSelected = undefined) {
@@ -348,8 +343,8 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
     };
   }
 
-  // endpoint: 本次请求实际使用的单条配置。
-  const endpoint = pickRandomAiEndpoint(endpoints);
+  // endpoint: 设置页当前选中的接口；配置失效时自动回退到第一个可用接口。
+  const endpoint = getActiveAiEndpoint();
   // 返回给上层的路由元信息：后续会写入日志表和 opportunities，便于质量评估。
   // aiMeta: 写入日志和机会表的路由元信息。
   const aiMeta = {
@@ -612,6 +607,7 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
 module.exports = {
   analyzePost,
   getSafeAiEndpointConfigs,
+  setActiveAiEndpoint,
   testAiEndpoint,
   parseBooleanLike,
 };

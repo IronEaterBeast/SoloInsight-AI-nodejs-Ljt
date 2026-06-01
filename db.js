@@ -60,6 +60,16 @@ function setMeta(key, value) {
   `).run(key, String(value));
 }
 
+function getAppSetting(key) {
+  return getMeta(String(key || '').trim());
+}
+
+function setAppSetting(key, value) {
+  const normalizedKey = String(key || '').trim();
+  if (!normalizedKey) throw new Error('app setting key is required');
+  setMeta(normalizedKey, value);
+}
+
 function migrateTimestampColumn(table, column) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((item) => item.name);
   if (!columns.includes(column)) return;
@@ -4205,6 +4215,8 @@ function getRadarProjectSummary(projectId) {
 
 module.exports = {
   initDb,
+  getAppSetting,
+  setAppSetting,
   addSource,
   getSources,
   getSourceById,

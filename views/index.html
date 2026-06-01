@@ -542,6 +542,22 @@
       margin-top: auto;
     }
 
+    .ai-endpoint-card.active {
+      border-color: var(--moss);
+      box-shadow: 0 0 0 3px rgba(96, 114, 79, 0.14);
+    }
+
+    .ai-endpoint-badge {
+      display: inline-flex;
+      margin-bottom: 8px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      color: var(--moss);
+      background: rgba(96, 114, 79, 0.14);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
     .ai-endpoint-status {
       padding: 9px 11px;
       border-radius: 8px;
@@ -1370,7 +1386,7 @@
     <section id="panel-settings" class="panel">
       <div class="section">
         <h2>AI 接口配置</h2>
-        <p class="meta">这里仅展示安全配置，不显示 API Key 内容。检测会验证连通性与最小 JSON 格式，并记录为 AI 请求历史。</p>
+        <p class="meta">这里仅展示安全配置，不显示 API Key 内容。选择后立即影响后续 AI 分析，并会在服务重启后保持上次选择。检测会向模型发送 hello 并记录为 AI 请求历史。</p>
         <div class="actions" style="margin-bottom: 14px;">
           <button id="testAllAiEndpointsBtn">检测全部 AI</button>
           <button id="reloadAiEndpointsBtn" class="secondary">刷新配置和统计</button>
@@ -1379,7 +1395,7 @@
         <div id="aiEndpointNotice" class="notice"></div>
         <div id="aiEndpointList" class="grid" style="margin-top: 14px;"></div>
         <h3 style="margin-top: 24px;">历史请求统计</h3>
-        <p class="meta">主表中的请求数、成功率、有价值率和平均值只统计正式帖子分析；右侧检测列单独统计设置页格式检测。</p>
+        <p class="meta">主表中的请求数、成功率、有价值率和平均值只统计正式帖子分析；右侧检测列单独统计设置页 hello 连通性检测。</p>
         <div id="aiEndpointStats" style="overflow-x: auto;"></div>
       </div>
       <div class="section">
@@ -3978,7 +3994,8 @@ uniqueLinks`;
         ? endpoints.map((endpoint) => {
           const result = state.aiEndpointResults[endpoint.index];
           const statusClass = result ? (result.ok ? 'success' : 'error') : '';
-          return `<div class="card ai-endpoint-card">
+          return `<div class="card ai-endpoint-card ${endpoint.isActive ? 'active' : ''}">
+            ${endpoint.isActive ? '<div class="ai-endpoint-badge">当前使用中</div>' : ''}
             <h3>${escapeHtml(endpoint.provider || `AI ${endpoint.index + 1}`)}</h3>
             <div class="meta">
               模型：${escapeHtml(endpoint.model || '-')}<br>
@@ -3989,7 +4006,8 @@ uniqueLinks`;
             </div>
             <div class="ai-endpoint-status ${statusClass}">${aiEndpointStatusText(result)}</div>
             <div class="actions">
-              <button class="secondary" onclick="testSingleAiEndpoint(${endpoint.index}, this)" ${endpoint.usable ? '' : 'disabled'}>检测这个 AI</button>
+              <button onclick="selectAiEndpoint(${endpoint.index}, this)" ${endpoint.usable || endpoint.isActive ? '' : 'disabled'} ${endpoint.isActive ? 'disabled' : ''}>${endpoint.isActive ? '正在使用' : '切换使用'}</button>
+              <button class="secondary" onclick="testSingleAiEndpoint(${endpoint.index}, this)" ${endpoint.usable ? '' : 'disabled'}>发送 hello 测试</button>
             </div>
           </div>`;
         }).join('')
@@ -4056,7 +4074,7 @@ uniqueLinks`;
 
     async function testSingleAiEndpoint(index, button) {
       button.disabled = true;
-      button.textContent = '检测中...';
+      button.textContent = '发送中...';
       try {
         const result = await api(`/api/settings/ai-endpoints/${index}/test`, { method: 'POST' });
         state.aiEndpointResults[index] = result;
@@ -4066,7 +4084,22 @@ uniqueLinks`;
         showAiEndpointNotice(`检测失败：${err.message}`, 'error');
       } finally {
         button.disabled = false;
-        button.textContent = '检测这个 AI';
+        button.textContent = '发送 hello 测试';
+      }
+    }
+
+    async function selectAiEndpoint(index, button) {
+      button.disabled = true;
+      button.textContent = '切换中...';
+      try {
+        await api(`/api/settings/ai-endpoints/${index}/select`, { method: 'POST' });
+        await loadAiEndpoints();
+        const endpoint = state.aiEndpoints.find((item) => item.index === index);
+        showAiEndpointNotice(`已切换为 ${endpoint?.provider || 'AI'} / ${endpoint?.model || '-'}。后续分析会使用这个接口。`, 'success');
+      } catch (err) {
+        showAiEndpointNotice(`切换 AI 失败：${err.message}`, 'error');
+        button.disabled = false;
+        button.textContent = '切换使用';
       }
     }
 

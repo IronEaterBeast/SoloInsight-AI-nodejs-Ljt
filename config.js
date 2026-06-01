@@ -21,8 +21,8 @@ function enumFromEnv(name, fallback, allowed) {
 /*
  * 日常使用时，只需要修改这个数组。
  *
- * 每一项表示一个可以被随机选中的 AI 接口。需要多个模型或不同 thinking
- * 配置时，复制对象并修改其中字段即可。apiKey 为空的项不会参与调用。
+ * 每一项表示一个可以在设置页切换的 AI 接口。需要多个模型或不同 thinking
+ * 配置时，复制对象并修改 id 与其它字段即可。apiKey 为空的项不会参与调用。
  *
  * 第一项中的 DEEPSEEK_* 环境变量只用于兼容旧的启动方式：
  * - 直接修改 config.js：把 apiKey 的 '' 改为真实 key；
@@ -30,6 +30,7 @@ function enumFromEnv(name, fallback, allowed) {
  */
 const configuredAiEndpoints = [
   {
+    id: 'deepseek-default',
     provider: 'deepseek',
     apiKey: process.env.DEEPSEEK_API_KEY || 'sk-ec28ee3caba446d1a4198ff2bf1912d9', // 直接配置时，在 '' 中填写 DeepSeek key。
     baseURL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
@@ -37,18 +38,20 @@ const configuredAiEndpoints = [
     thinkingType: enumFromEnv('DEEPSEEK_THINKING_TYPE', 'disabled', ['enabled', 'disabled']),
     supportsThinking: true,
   },
-  // 新增接口示例（取消注释并填写 key 后才会使用）：
-  // {
-  //   provider: 'openai',
-  //   apiKey: '',
-  //   baseURL: 'https://api.openai.com/v1',
-  //   model: 'gpt-5.4',
-  //   thinkingType: 'disabled',
-  //   supportsThinking: false,
-  // },
+  {
+    id: 'openrouter-default',
+    provider: 'openrouter',
+    apiKey: process.env.OPENROUTER_API_KEY || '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', // 直接配置时，在 '' 中填写 OpenRouter key。
+    baseURL: process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
+    model: process.env.OPENROUTER_CHAT_MODEL || 'openai/gpt-5.5',
+    thinkingType: 'disabled',
+    supportsThinking: false,
+  },
 ];
 
 module.exports = {
+  // 服务启动后的默认接口；网页切换只影响当前运行中的服务进程。
+  ACTIVE_AI_ENDPOINT_ID: process.env.ACTIVE_AI_ENDPOINT_ID || 'deepseek-default',
   // 程序实际读取的唯一 AI 配置池。系统环境变量 AI_ENDPOINTS 可整体覆盖上方数组。
   AI_ENDPOINTS: (() => {
     // Windows 下若使用环境变量覆盖，建议使用单行 JSON，避免转义问题。

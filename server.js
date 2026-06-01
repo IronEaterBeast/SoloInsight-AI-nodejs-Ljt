@@ -12,6 +12,7 @@ const { extractRadarItems, normalizeRadarName } = require('./radarExtractor');
 const {
   analyzePost,
   getSafeAiEndpointConfigs,
+  setActiveAiEndpoint,
   testAiEndpoint,
 } = require('./ai');
 const {
@@ -31,6 +32,15 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 db.initDb();
+
+const savedAiEndpointId = db.getAppSetting('active_ai_endpoint_id');
+if (savedAiEndpointId) {
+  const savedEndpoint = getSafeAiEndpointConfigs()
+    .find((endpoint) => endpoint.id === savedAiEndpointId && endpoint.usable);
+  if (savedEndpoint) {
+    setActiveAiEndpoint(savedEndpoint.index);
+  }
+}
 
 const runtimeLogDir = path.join(__dirname, 'runtime-logs-delete-periodically');
 const preflightTasks = new Map();
@@ -1665,7 +1675,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
         : null,
     });
     if (aiMeta) {
-      // SSE 输出当前路由，便于实时观察随机分配是否符合预期。
+      // SSE 输出当前接口，便于确认设置页切换已经生效。
       sendLog(res, `AI路由：${aiMeta.provider}/${aiMeta.model} (thinking=${aiMeta.thinking_type})`);
     }
 
@@ -3248,6 +3258,25 @@ app.post('/api/settings/ai-endpoints/:index/test', asyncHandler(async (req, res)
 
   res.json(await testAiEndpointWithTimeout(index));
 }));
+
+app.post('/api/settings/ai-endpoints/:index/select', (req, res) => {
+  const index = Number(req.params.index);
+  if (!Number.isInteger(index) || index < 0) {
+    return badRequest(res, 'invalid ai endpoint index');
+  }
+
+  const endpoint = setActiveAiEndpoint(index);
+  if (!endpoint) {
+    return badRequest(res, 'ai endpoint is not usable');
+  }
+
+  db.setAppSetting('active_ai_endpoint_id', endpoint.id);
+  res.json({
+    ok: true,
+    activeEndpointIndex: endpoint.index,
+    activeEndpointId: endpoint.id,
+  });
+});
 
 app.post('/api/settings/ai-endpoints/test-all', asyncHandler(async (req, res) => {
   const endpoints = getSafeAiEndpointConfigs();

@@ -14,7 +14,7 @@
 - SQLite 本地数据库
 - Playwright 连接本机真实 Chrome
 - cheerio HTML 内容清洗
-- DeepSeek / OpenAI-compatible API，支持多 endpoint 随机路由
+- DeepSeek / OpenAI-compatible API，支持多 endpoint 配置与网页切换
 - 本地向量模型 `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
 - 原生 HTML/CSS/JS Web 界面
 
@@ -41,13 +41,14 @@
 npm install
 ```
 
-2. 配置 AI 接口（支持多 endpoint 随机路由）。
+2. 配置 AI 接口（支持多 endpoint 配置与网页切换）。
 
 最简单的配置方法是直接打开 `config.js`，修改 `configuredAiEndpoints` 数组。至少填写一个接口的 `apiKey`：
 
 ```js
 const configuredAiEndpoints = [
   {
+    id: 'deepseek-default',
     provider: 'deepseek',
     apiKey: '你的key',
     baseURL: 'https://api.deepseek.com',
@@ -58,11 +59,12 @@ const configuredAiEndpoints = [
 ];
 ```
 
-需要比较多个接口时，在数组里继续添加对象；程序每次分析会从所有有效对象中随机选择一个：
+需要切换多个接口时，在数组里继续添加对象；首次启动时使用默认项，也可以在网页“设置”中即时切换。网页选择会持久化到本地 SQLite，服务重启后仍然保持：
 
 ```js
 const configuredAiEndpoints = [
   {
+    id: 'deepseek-default',
     provider: 'deepseek',
     apiKey: '你的DeepSeek key',
     baseURL: 'https://api.deepseek.com',
@@ -71,10 +73,11 @@ const configuredAiEndpoints = [
     supportsThinking: true,
   },
   {
-    provider: 'openai',
-    apiKey: '你的OpenAI key',
-    baseURL: 'https://api.openai.com/v1',
-    model: 'gpt-5.4',
+    id: 'openrouter-default',
+    provider: 'openrouter',
+    apiKey: '你的OpenRouter key',
+    baseURL: 'https://openrouter.ai/api/v1',
+    model: 'deepseek/deepseek-chat',
     thinkingType: 'disabled',
     supportsThinking: false,
   },
@@ -85,7 +88,8 @@ const configuredAiEndpoints = [
 
 | 字段 | 说明 |
 | --- | --- |
-| `provider` | 用于日志归因的提供方名称，例如 `deepseek`、`openai` |
+| `id` | 接口稳定标识；用于设置页切换和启动时指定默认接口，每项应保持唯一 |
+| `provider` | 用于日志归因的提供方名称，例如 `deepseek`、`openrouter` |
 | `apiKey` | API 密钥；为空的对象会被忽略 |
 | `baseURL` | OpenAI-compatible API 根地址 |
 | `model` | 要调用的模型名称 |
@@ -94,7 +98,7 @@ const configuredAiEndpoints = [
 
 配置规则：
 - 程序实际只读取 `config.js` 导出的 `AI_ENDPOINTS` 配置池。
-- `provider`、`apiKey`、`baseURL`、`model` 均不能为空，否则该项不会参与随机选择。
+- `provider`、`apiKey`、`baseURL`、`model` 均不能为空，否则该项不能被选择使用。
 - 只有 `supportsThinking: true` 时，程序才向该接口发送 `thinking: { type: thinkingType }`。
 - OpenAI 等不接受 `thinking` 字段的接口请配置 `supportsThinking: false`。
 
@@ -107,7 +111,7 @@ npm start
 
 `AI_ENDPOINTS` 环境变量必须是 JSON 数组；设置后会整体替代 `config.js` 中的数组。Windows 下建议使用上面的单行写法，避免换行和引号转义问题。
 
-兼容说明：旧版本若已使用 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_CHAT_MODEL`、`DEEPSEEK_THINKING_TYPE` 环境变量，可以继续使用；它们仅用于生成 `configuredAiEndpoints` 中默认的第一条 DeepSeek 配置，不是另一套随机路由配置。
+兼容说明：旧版本若已使用 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_CHAT_MODEL`、`DEEPSEEK_THINKING_TYPE` 环境变量，可以继续使用；它们仅用于生成 `configuredAiEndpoints` 中默认的第一条 DeepSeek 配置。
 
 AI 请求日志状态说明（`ai_request_logs`）：
 - `status = success`：拿到有效 `analysis`（包含有价值或无价值判断）。
@@ -127,7 +131,7 @@ AI 请求日志状态说明（`ai_request_logs`）：
 - `duration_ms`：本次 AI 请求总耗时（毫秒）。
 - `opportunity_count`：本次产出的机会方向数量；明确无价值为 `0`，失败或检测请求为 `null`。
 
-设置页检测分为两层：接口能返回响应属于连通性通过；响应还能被 `parseJsonResponse` 和 `normalizeAnalysis` 接受，才算格式检测通过。检测请求也会记录到 `ai_request_logs` 以观察接口稳定性。
+设置页检测会向所选接口发送 `hello`；收到非空响应即代表连通性通过。检测请求也会记录到 `ai_request_logs` 以观察接口稳定性。
 
 设置页统计口径：
 - “请求数、成功率、有价值率、平均耗时、平均机会数”和错误分类只统计 `request_type = analysis` 的正式帖子分析。
@@ -485,12 +489,13 @@ speed * 0.13 +
 
 ## 配置文件
 
-主要配置在 `config.js` 中。AI 只从 `AI_ENDPOINTS` 配置池随机选择接口；最常用的做法是直接修改文件中的 `configuredAiEndpoints` 数组。`DEEPSEEK_*` 仅为旧环境变量启动方式保留兼容，不需要与数组重复配置。
+主要配置在 `config.js` 中。AI 从 `AI_ENDPOINTS` 配置池读取接口，并使用网页设置中当前选中的一项；网页选择会保存到本地 SQLite，服务重启后仍然保持。首次启动或历史选择已不可用时，回退到 `ACTIVE_AI_ENDPOINT_ID` 指定的默认项或第一个可用项。最常用的做法是直接修改文件中的 `configuredAiEndpoints` 数组。`DEEPSEEK_*` 仅为旧环境变量启动方式保留兼容，不需要与数组重复配置。
 
 | 配置项 | 说明 |
 | --- | --- |
 | `configuredAiEndpoints` | 直接写在 `config.js` 中的接口数组，推荐从这里开始配置 |
 | `AI_ENDPOINTS` 环境变量 | 可选的 JSON 数组；设置后整体覆盖 `configuredAiEndpoints` |
+| `ACTIVE_AI_ENDPOINT_ID` | 首次启动或历史选择不可用时使用的 AI endpoint id，默认 `deepseek-default` |
 | `DEEPSEEK_*` 环境变量 | 兼容旧启动方式，仅填充默认 DeepSeek 接口 |
 | `DB_PATH` | 数据库路径，默认 `./data/opportunity.db` |
 | `CHROME_DEBUG_URL` | Chrome 调试端口地址，默认 `http://localhost:9222` |
@@ -506,6 +511,7 @@ speed * 0.13 +
 
 | 表名 | 说明 |
 | --- | --- |
+| `app_metadata` | 数据库迁移元数据与轻量应用设置，例如当前 AI endpoint id |
 | `sources` | 采集源配置，包含 `source_type`、复查小时数、最后发现时间和最后分析时间 |
 | `url_rules` | URL 过滤规则；`pattern` 按 JavaScript 正则表达式匹配 |
 | `url_replace_rules` | URL 正则替换规则，用于在过滤和去重前规范化采集到的 URL |
@@ -609,6 +615,7 @@ speed * 0.13 +
 | GET | `/api/stats` | 获取统计数据 |
 | GET | `/api/settings/ai-endpoints` | 获取脱敏后的 AI endpoint 配置 |
 | POST | `/api/settings/ai-endpoints/:index/test` | 检测单个 AI endpoint |
+| POST | `/api/settings/ai-endpoints/:index/select` | 切换并持久化当前使用的 AI endpoint |
 | POST | `/api/settings/ai-endpoints/test-all` | 依次检测全部 AI endpoint |
 | GET | `/api/ai-endpoint-stats` | 获取 AI endpoint 日志统计 |
 
