@@ -1,8 +1,6 @@
 const OpenAI = require('openai');
 const config = require('./config');
 
-let activeAiEndpointId = String(config.ACTIVE_AI_ENDPOINT_ID || '').trim();
-
 function stripJsonMarkdown(content) {
   // 有些模型会把 JSON 包在 ```json ... ``` 代码块里，这里先做一层“去壳”。
   return (content || '')
@@ -42,54 +40,106 @@ function parseJsonResponse(content) {
   return null;
 }
 
+const DIRECTION_TEXT_FIELDS = [
+  'title',
+  'opportunity_type',
+  'target_user',
+  'pain_point',
+  'solution',
+  'why_now',
+  'evidence',
+  'business_model',
+  'risk_points',
+];
+
+function extractCompleteJsonString(fragment, field) {
+  const pattern = new RegExp(`"${field}"\\s*:\\s*("(?:\\\\.|[^"\\\\])*")`);
+  const match = fragment.match(pattern);
+  if (!match) return '';
+  try {
+    return JSON.parse(match[1]);
+  } catch (err) {
+    return '';
+  }
+}
+
+function extractCompleteJsonArray(fragment, field) {
+  const pattern = new RegExp(`"${field}"\\s*:\\s*(\\[(?:"(?:\\\\.|[^"\\\\])*"\\s*,?\\s*)*\\])`);
+  const match = fragment.match(pattern);
+  if (!match) return [];
+  try {
+    const parsed = JSON.parse(match[1]);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function recoverPartialAnalysis(content) {
+  // 截断响应中只恢复已经闭合的字段。每个 title 开启一个方向片段，
+  // 下一次 title 出现时结束当前片段，避免跨方向拼接字段。
+  const stripped = stripJsonMarkdown(content);
+  const directionsStart = stripped.search(/"directions"\s*:\s*\[/);
+  if (directionsStart < 0) return null;
+
+  const source = stripped.slice(directionsStart);
+  const titlePattern = /"title"\s*:\s*"(?:\\.|[^"\\])*"/g;
+  const titleMatches = [...source.matchAll(titlePattern)];
+  const directions = titleMatches
+    .map((match, index) => {
+      const fragment = source.slice(match.index, titleMatches[index + 1]?.index ?? source.length);
+      const direction = Object.fromEntries(
+        DIRECTION_TEXT_FIELDS.map((field) => [field, extractCompleteJsonString(fragment, field)]),
+      );
+      direction.next_validation_steps = extractCompleteJsonArray(fragment, 'next_validation_steps');
+      return normalizeDirection(direction);
+    })
+    .filter(isValidDirection);
+
+  return directions.length ? { is_valuable: true, directions } : null;
+}
+
+function summarizeParseError(content) {
+  const raw = String(content || '').trim();
+  const stripped = stripJsonMarkdown(raw);
+  const startsJson = stripped.startsWith('{') || stripped.startsWith('[');
+  const hasJsonFence = /```json/i.test(raw) || /```/i.test(raw);
+  const hasBraces = stripped.includes('{') && stripped.includes('}');
+  let category = '返回内容不是有效 JSON';
+  if (!raw) category = '模型返回为空';
+  else if (startsJson && !hasBraces) category = 'JSON 结构不完整（疑似截断）';
+  else if (!startsJson && hasJsonFence) category = '返回了 markdown 代码块，但内部 JSON 非法';
+  else if (!startsJson && hasBraces) category = '返回包含解释文本，JSON 片段解析失败';
+  else if (!startsJson) category = '返回了普通文本，不是 JSON';
+  return `${category}\n模型完整返回：\n${raw || '[empty]'}`;
+}
+
 function normalizeDirection(direction) {
   // 把 AI 输出统一约束到系统可消费的结构：
-  // - 分数字段压到 0~10；
+  // - 只保留当前精简协议字段；
   // - 文本字段做字符串化和长度限制；
   // - 数组字段做类型校正与裁剪，避免脏数据污染数据库。
-  // normalized: 可变副本，用于原地纠正数值字段范围。
-  const normalized = {
-    ...direction,
-  };
-
-  // numberFields: 需要做 0~10 裁剪的评分字段集合。
-  const numberFields = [
-    'solo_score',
-    'sales_dependency',
-    'automation_potential',
-    'asset_potential',
-    'competition_risk',
-    'speed_to_money',
-    'overall_score',
-  ];
-
-  for (const field of numberFields) {
-    normalized[field] = Math.max(0, Math.min(10, Number(direction[field]) || 0));
-  }
-
   return {
-    ...normalized,
-    title: String(direction.title || '').slice(0, 80),
-    summary: String(direction.summary || direction.solution || '').slice(0, 300),
+    title: String(direction.title || '').slice(0, 20),
     opportunity_type: String(direction.opportunity_type || ''),
-    target_user: String(direction.target_user || ''),
-    pain_point: String(direction.pain_point || ''),
-    solution: String(direction.solution || ''),
-    why_now: String(direction.why_now || ''),
-    evidence: String(direction.evidence || ''),
-    business_model: String(direction.business_model || ''),
-    traffic_channel: String(direction.traffic_channel || ''),
-    required_skills: Array.isArray(direction.required_skills)
-      ? direction.required_skills.map((item) => String(item)).filter(Boolean).slice(0, 10)
-      : [],
-    required_capital: String(direction.required_capital || ''),
-    market_stage: String(direction.market_stage || 'unknown'),
-    china_advantage: String(direction.china_advantage || ''),
-    risk_points: String(direction.risk_points || ''),
+    target_user: String(direction.target_user || '').slice(0, 80),
+    pain_point: String(direction.pain_point || '').slice(0, 150),
+    solution: String(direction.solution || '').slice(0, 200),
+    why_now: String(direction.why_now || '').slice(0, 150),
+    evidence: String(direction.evidence || '').slice(0, 250),
+    business_model: String(direction.business_model || '').slice(0, 220),
+    risk_points: String(direction.risk_points || '').slice(0, 220),
     next_validation_steps: Array.isArray(direction.next_validation_steps)
       ? direction.next_validation_steps.map((item) => String(item)).filter(Boolean).slice(0, 10)
       : [],
   };
+}
+
+function isValidDirection(direction) {
+  return Boolean(
+    direction.title
+    && (direction.target_user || direction.pain_point || direction.solution),
+  );
 }
 
 function normalizeAnalysis(analysis) {
@@ -105,8 +155,8 @@ function normalizeAnalysis(analysis) {
   }
 
   const directions = Array.isArray(analysis.directions)
-    ? analysis.directions.map(normalizeDirection).filter((item) => item.title)
-    : [normalizeDirection(analysis)].filter((item) => item.title);
+    ? analysis.directions.map(normalizeDirection).filter(isValidDirection)
+    : [normalizeDirection(analysis)].filter(isValidDirection);
 
   if (directions.length === 0) {
     return null;
@@ -115,7 +165,6 @@ function normalizeAnalysis(analysis) {
   return {
     is_valuable: true,
     ...directions[0],
-    source_type: String(analysis.source_type || directions[0].source_type || 'unknown'),
     directions,
   };
 }
@@ -146,7 +195,7 @@ function normalizeAiEndpoint(endpoint, index = 0) {
 
   // provider: 供应商标识（仅用于日志与归因，不参与请求鉴权）。
   const provider = String(endpoint.provider || `provider_${index + 1}`).trim();
-  // id: 稳定标识，供设置页切换使用；显式配置可以避免数组调整顺序后选错接口。
+  // id: 稳定标识，供设置页勾选使用；显式配置可以避免数组调整顺序后选错接口。
   const id = String(endpoint.id || `${provider}:${endpoint.model || 'unknown'}:${index}`).trim();
   // apiKey/baseURL/model: 发请求最小三要素，缺一不可。
   const apiKey = String(endpoint.apiKey || '').trim();
@@ -188,18 +237,6 @@ function getAiEndpoints() {
   return raw.map((item, index) => normalizeAiEndpoint(item, index)).filter(Boolean);
 }
 
-function getActiveAiEndpoint() {
-  const endpoints = getAiEndpoints();
-  return endpoints.find((endpoint) => endpoint.id === activeAiEndpointId) || endpoints[0] || null;
-}
-
-function setActiveAiEndpoint(index) {
-  const endpoint = getAiEndpoints().find((item) => item.index === index);
-  if (!endpoint) return null;
-  activeAiEndpointId = endpoint.id;
-  return endpoint;
-}
-
 function sanitizeDisplayBaseUrl(value) {
   // 设置页只展示连接地址本体；如果用户误把凭据或查询参数写进 URL，也不返回给浏览器。
   const text = String(value || '').trim();
@@ -233,7 +270,6 @@ function getSafeAiEndpointConfigs() {
       supportsThinking: parseBooleanLike(item.supportsThinking, false),
       hasApiKey: Boolean(String(item.apiKey || '').trim()),
       usable: Boolean(normalized),
-      isActive: Boolean(normalized && normalized.id === getActiveAiEndpoint()?.id),
     };
   });
 }
@@ -279,6 +315,7 @@ async function testAiEndpoint(index, signal = undefined) {
     const completion = await client.chat.completions.create(request, { signal });
     const responseText = String(completion.choices?.[0]?.message?.content || '').trim();
     const aiMeta = {
+      endpoint_id: endpoint.id,
       endpoint_index: endpoint.index,
       base_url_host: endpoint.baseURLHost,
       provider: endpoint.provider,
@@ -308,6 +345,7 @@ async function testAiEndpoint(index, signal = undefined) {
     return {
       index,
       aiMeta: endpoint ? {
+        endpoint_id: endpoint.id,
         endpoint_index: endpoint.index,
         base_url_host: endpoint.baseURLHost,
         provider: endpoint.provider,
@@ -322,7 +360,7 @@ async function testAiEndpoint(index, signal = undefined) {
   }
 }
 
-async function analyzePost(title, content, rejectedSummary, sourceType = 'unknown', signal = undefined, onEndpointSelected = undefined) {
+async function analyzePost(title, content, rejectedSummary, sourceType = 'unknown', signal = undefined, onEndpointSelected = undefined, endpointId = undefined) {
   // analyzePost 统一返回结构：
   // {
   //   analysis: object|null,   // 归一化后的分析结果
@@ -343,11 +381,22 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
     };
   }
 
-  // endpoint: 设置页当前选中的接口；配置失效时自动回退到第一个可用接口。
-  const endpoint = getActiveAiEndpoint();
+  // endpoint: 正式多 API 分析显式指定 endpoint id；旧调用方仍回退到历史单选项。
+  const endpoint = endpointId
+    ? endpoints.find((item) => item.id === endpointId)
+    : endpoints[0];
+  if (!endpoint) {
+    return {
+      analysis: null,
+      aiMeta: null,
+      error: new Error('指定的AI接口不可用'),
+      status: 'config_error',
+    };
+  }
   // 返回给上层的路由元信息：后续会写入日志表和 opportunities，便于质量评估。
   // aiMeta: 写入日志和机会表的路由元信息。
   const aiMeta = {
+    endpoint_id: endpoint.id,
     endpoint_index: endpoint.index,
     base_url_host: endpoint.baseURLHost,
     provider: endpoint.provider,
@@ -509,30 +558,17 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
 返回格式：
 {
   "is_valuable": true,
-  "source_type": "forum/job/product/reddit/trend/unknown",
   "directions": [
     {
       "title": "20字以内",
       "opportunity_type": "SaaS/内容站/工具/AI自动化服务/数据服务/affiliate/电商/咨询/其他",
-      "target_user": "目标用户",
-      "pain_point": "用户痛点",
-      "solution": "解决方案",
-      "why_now": "为什么现在有机会",
-      "evidence": "来自原文的机会信号；必须包含客户群体规模、需求真实性或付费可能的证据",
-      "business_model": "收费方式；必须写清楚谁付钱、为什么付钱、可能怎么收费、是否有复购或合理客单价",
-      "traffic_channel": "SEO/广告/社媒/平台/冷启动/其他；必须说明线上批量触达客户的路径",
-      "required_skills": ["技能1"],
-      "required_capital": "低/中/高，一句话",
-      "market_stage": "early/growing/crowded/unknown",
-      "china_advantage": "是否存在中国成本、供应链、开发或运营优势",
-      "solo_score": 1,
-      "sales_dependency": 1,
-      "automation_potential": 1,
-      "asset_potential": 1,
-      "competition_risk": 1,
-      "speed_to_money": 1,
-      "overall_score": 1,
-      "risk_points": "风险描述；必须包含赚钱难点、客户规模风险、获客风险、免费替代风险、复用性风险、平台规则风险或合规风险",
+      "target_user": "谁会付钱，控制在80字以内",
+      "pain_point": "用户痛点，控制在150字以内",
+      "solution": "解决方案，控制在200字以内",
+      "why_now": "为什么现在有机会，控制在150字以内",
+      "evidence": "来自原文的机会信号，控制在250字以内",
+      "business_model": "谁付钱、为什么付钱、怎么收费、是否有复购或合理客单价，控制在220字以内",
+      "risk_points": "赚钱难点、获客风险、免费替代、平台/合规风险，控制在220字以内",
       "next_validation_steps": ["验证动作1", "验证动作2"]
     }
   ]
@@ -577,9 +613,20 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
       };
     }
     if (!parsed) {
+      const recovered = recoverPartialAnalysis(rawContent);
+      if (recovered) {
+        console.warn('[AI] JSON 不完整，已部分恢复');
+        return {
+          analysis: recovered,
+          aiMeta,
+          error_message: 'JSON 不完整，已部分恢复',
+          status: 'success',
+        };
+      }
       return {
         analysis: null,
         aiMeta,
+        error_message: summarizeParseError(rawContent),
         status: 'parse_error',
       };
     }
@@ -589,6 +636,7 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
     return {
       analysis: normalized,
       aiMeta,
+      error_message: normalized ? '' : `JSON 结构不符合系统分析格式\n模型完整返回：\n${String(rawContent || '')}`,
       // JSON 能解析但不符合业务结构时，单独标记 format_error。
       status: normalized ? 'success' : 'format_error',
     };
@@ -607,7 +655,10 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
 module.exports = {
   analyzePost,
   getSafeAiEndpointConfigs,
-  setActiveAiEndpoint,
+  getAiEndpoints,
   testAiEndpoint,
   parseBooleanLike,
+  parseJsonResponse,
+  normalizeAnalysis,
+  recoverPartialAnalysis,
 };

@@ -1,10 +1,21 @@
 function calculateOpportunityScore(o) {
-  const solo = Number(o.solo_score || 0);
-  const automation = Number(o.automation_potential || 0);
-  const asset = Number(o.asset_potential || 0);
-  const sales = Number(o.sales_dependency || 0);
-  const speed = Number(o.speed_to_money || 0);
-  const competition = Number(o.competition_risk || 0);
+  const fields = [
+    'solo_score',
+    'automation_potential',
+    'asset_potential',
+    'sales_dependency',
+    'speed_to_money',
+    'competition_risk',
+  ];
+  const values = fields.map((field) => {
+    const value = o[field];
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 && number <= 10 ? number : null;
+  });
+  if (values.some((value) => value === null)) return null;
+
+  const [solo, automation, asset, sales, speed, competition] = values;
 
   return Number((
     solo * 0.22 +
@@ -17,6 +28,10 @@ function calculateOpportunityScore(o) {
 }
 
 function hardRejectOpportunity(o, rules = []) {
+  return getHardRejectKeywords(o, rules).length > 0;
+}
+
+function getHardRejectKeywords(o, rules = []) {
   const text = [
     o.title,
     o.opportunity_type,
@@ -30,13 +45,15 @@ function hardRejectOpportunity(o, rules = []) {
 
   return rules
     .filter((rule) => rule && rule.is_active !== 0)
-    .some((rule) => {
+    .map((rule) => {
       const keyword = String(rule.keyword || rule.pattern || '').trim().toLowerCase();
-      return keyword && text.includes(keyword);
-    });
+      return keyword && text.includes(keyword) ? keyword : '';
+    })
+    .filter(Boolean);
 }
 
 module.exports = {
   calculateOpportunityScore,
   hardRejectOpportunity,
+  getHardRejectKeywords,
 };

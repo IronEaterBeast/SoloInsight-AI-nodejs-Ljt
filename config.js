@@ -50,8 +50,6 @@ const configuredAiEndpoints = [
 ];
 
 module.exports = {
-  // 服务启动后的默认接口；网页切换只影响当前运行中的服务进程。
-  ACTIVE_AI_ENDPOINT_ID: process.env.ACTIVE_AI_ENDPOINT_ID || 'deepseek-default',
   // 程序实际读取的唯一 AI 配置池。系统环境变量 AI_ENDPOINTS 可整体覆盖上方数组。
   AI_ENDPOINTS: (() => {
     // Windows 下若使用环境变量覆盖，建议使用单行 JSON，避免转义问题。

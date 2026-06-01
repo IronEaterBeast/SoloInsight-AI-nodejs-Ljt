@@ -97,6 +97,8 @@ function migrateTimestampColumns() {
     posts: ['crawled_at'],
     opportunities: ['created_at'],
     post_opportunities: ['created_at'],
+    post_ai_analyses: ['created_at'],
+    post_ai_opportunity_results: ['created_at'],
     opportunity_vectors: ['created_at'],
     hard_reject_rules: ['created_at'],
     ai_request_logs: ['created_at'],
@@ -130,6 +132,8 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
     posts: ['crawled_at'],
     opportunities: ['created_at'],
     post_opportunities: ['created_at'],
+    post_ai_analyses: ['created_at'],
+    post_ai_opportunity_results: ['created_at'],
     opportunity_vectors: ['created_at'],
     hard_reject_rules: ['created_at'],
     ai_request_logs: ['created_at'],
@@ -170,6 +174,46 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
   }
 
   setMeta(migrationKey, 'done');
+}
+
+function restoreRetryablePostsPreviouslyMarkedCompleted() {
+  const rows = db.prepare(`
+    SELECT p.id, p.url
+    FROM posts p
+    WHERE p.analysis_status = 'completed'
+      AND EXISTS (
+        SELECT 1
+        FROM post_ai_analyses a
+        WHERE a.post_id = p.id
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM post_ai_analyses a
+        WHERE a.post_id = p.id
+          AND a.status = 'success'
+      )
+  `).all();
+  if (rows.length === 0) return;
+
+  const restore = db.transaction((items) => {
+    const updatePost = db.prepare(`
+      UPDATE posts
+      SET analysis_status = 'failed_retryable', is_valuable = 0
+      WHERE id = ?
+    `);
+    const updateUrl = db.prepare(`
+      UPDATE seen_urls
+      SET status = 'observing',
+        processed_at = NULL,
+        last_error = '全部 AI 接口分析失败，等待重试'
+      WHERE url = ?
+    `);
+    for (const row of items) {
+      updatePost.run(row.id);
+      updateUrl.run(row.url);
+    }
+  });
+  restore(rows);
 }
 
 const timestampTableDefinitions = {
@@ -251,7 +295,10 @@ const timestampTableDefinitions = {
         discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
         post_id INTEGER,
         last_error TEXT,
-        processed_at INTEGER
+        processed_at INTEGER,
+        analyze_attempts INTEGER DEFAULT 0,
+        clean_empty_attempts INTEGER DEFAULT 0,
+        terminal_reason TEXT
       )
     `,
   },
@@ -264,6 +311,7 @@ const timestampTableDefinitions = {
         url TEXT NOT NULL UNIQUE,
         title TEXT,
         is_valuable INTEGER DEFAULT 0,
+        analysis_status TEXT DEFAULT 'legacy',
         crawled_at INTEGER DEFAULT (unixepoch('now') * 1000),
         FOREIGN KEY (source_id) REFERENCES sources(id)
       )
@@ -323,6 +371,49 @@ const timestampTableDefinitions = {
       )
     `,
   },
+  post_ai_analyses: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE post_ai_analyses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        post_id INTEGER NOT NULL,
+        endpoint_id TEXT NOT NULL,
+        ai_endpoint_index INTEGER,
+        ai_base_url_host TEXT,
+        ai_provider TEXT,
+        ai_model TEXT,
+        ai_thinking_type TEXT,
+        status TEXT NOT NULL,
+        is_valuable INTEGER,
+        error_message TEXT,
+        duration_ms INTEGER,
+        opportunity_count INTEGER,
+        hard_rejected_count INTEGER DEFAULT 0,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        UNIQUE(post_id, endpoint_id),
+        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+      )
+    `,
+  },
+  post_ai_opportunity_results: {
+    timestampColumns: ['created_at'],
+    createSql: `
+      CREATE TABLE post_ai_opportunity_results (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        analysis_id INTEGER NOT NULL,
+        post_id INTEGER NOT NULL,
+        endpoint_id TEXT NOT NULL,
+        opportunity_id INTEGER,
+        result_status TEXT NOT NULL,
+        direction_json TEXT NOT NULL,
+        matched_keywords TEXT,
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        FOREIGN KEY (analysis_id) REFERENCES post_ai_analyses(id) ON DELETE CASCADE,
+        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+        FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE SET NULL
+      )
+    `,
+  },
   opportunity_vectors: {
     timestampColumns: ['created_at'],
     createSql: `
@@ -348,7 +439,7 @@ const timestampTableDefinitions = {
       )
     `,
   },
-  ai_request_logs: {
+      ai_request_logs: {
     timestampColumns: ['created_at'],
     createSql: `
       -- 记录“每一次”AI请求的路由与结果（含失败），用于后续评估哪套模型组合质量更好。
@@ -361,6 +452,9 @@ const timestampTableDefinitions = {
       CREATE TABLE ai_request_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         source_id INTEGER,
+        post_id INTEGER,
+        endpoint_id TEXT,
+        analysis_id INTEGER,
         post_url TEXT,
         post_title TEXT,
         ai_endpoint_index INTEGER,
@@ -708,7 +802,10 @@ function initDb() {
       discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
       post_id INTEGER,
       last_error TEXT,
-      processed_at INTEGER
+      processed_at INTEGER,
+      analyze_attempts INTEGER DEFAULT 0,
+      clean_empty_attempts INTEGER DEFAULT 0,
+      terminal_reason TEXT
     );
 
     CREATE TABLE IF NOT EXISTS posts (
@@ -717,6 +814,7 @@ function initDb() {
       url TEXT NOT NULL UNIQUE,
       title TEXT,
       is_valuable INTEGER DEFAULT 0,
+      analysis_status TEXT DEFAULT 'legacy',
       crawled_at INTEGER DEFAULT (unixepoch('now') * 1000),
       FOREIGN KEY (source_id) REFERENCES sources(id)
     );
@@ -767,6 +865,41 @@ function initDb() {
       FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS post_ai_analyses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      post_id INTEGER NOT NULL,
+      endpoint_id TEXT NOT NULL,
+      ai_endpoint_index INTEGER,
+      ai_base_url_host TEXT,
+      ai_provider TEXT,
+      ai_model TEXT,
+      ai_thinking_type TEXT,
+      status TEXT NOT NULL,
+      is_valuable INTEGER,
+      error_message TEXT,
+      duration_ms INTEGER,
+      opportunity_count INTEGER,
+      hard_rejected_count INTEGER DEFAULT 0,
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+      UNIQUE(post_id, endpoint_id),
+      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS post_ai_opportunity_results (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      analysis_id INTEGER NOT NULL,
+      post_id INTEGER NOT NULL,
+      endpoint_id TEXT NOT NULL,
+      opportunity_id INTEGER,
+      result_status TEXT NOT NULL,
+      direction_json TEXT NOT NULL,
+      matched_keywords TEXT,
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+      FOREIGN KEY (analysis_id) REFERENCES post_ai_analyses(id) ON DELETE CASCADE,
+      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+      FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE SET NULL
+    );
+
     CREATE TABLE IF NOT EXISTS opportunity_vectors (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       opportunity_id INTEGER NOT NULL UNIQUE,
@@ -787,6 +920,9 @@ function initDb() {
     CREATE TABLE IF NOT EXISTS ai_request_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       source_id INTEGER,
+      post_id INTEGER,
+      endpoint_id TEXT,
+      analysis_id INTEGER,
       post_url TEXT,
       post_title TEXT,
       ai_endpoint_index INTEGER,
@@ -986,6 +1122,9 @@ function initDb() {
       ['post_id', 'INTEGER'],
       ['last_error', 'TEXT'],
       ['processed_at', 'INTEGER'],
+      ['analyze_attempts', 'INTEGER DEFAULT 0'],
+      ['clean_empty_attempts', 'INTEGER DEFAULT 0'],
+      ['terminal_reason', 'TEXT'],
     ];
 
     for (const [column, definition] of seenUrlMigrations) {
@@ -1003,7 +1142,9 @@ function initDb() {
           WHEN COALESCE(NULLIF(status, ''), 'processed') = 'processed'
           THEN COALESCE(processed_at, seen_at, unixepoch('now') * 1000)
           ELSE processed_at
-        END
+        END,
+        analyze_attempts = COALESCE(analyze_attempts, 0),
+        clean_empty_attempts = COALESCE(clean_empty_attempts, 0)
     `);
 
     if (tableExists('posts')) {
@@ -1028,7 +1169,7 @@ function initDb() {
   if (tableExists('seen_urls') && tableExists('posts')) {
     db.exec(`
       INSERT OR IGNORE INTO seen_urls
-        (url, source_id, seen_at, status, discovered_at, post_id, processed_at)
+        (url, source_id, seen_at, status, discovered_at, post_id, processed_at, analyze_attempts, clean_empty_attempts)
       SELECT
         url,
         source_id,
@@ -1036,7 +1177,9 @@ function initDb() {
         'processed',
         COALESCE(crawled_at, unixepoch('now') * 1000),
         id,
-        COALESCE(crawled_at, unixepoch('now') * 1000)
+        COALESCE(crawled_at, unixepoch('now') * 1000),
+        0,
+        0
       FROM posts
     `);
   }
@@ -1077,9 +1220,9 @@ function initDb() {
     const observedRows = db.prepare('SELECT * FROM observed_urls').all();
     const insertSeenUrl = db.prepare(`
       INSERT OR IGNORE INTO seen_urls
-        (url, source_id, seen_at, status, discovered_at, post_id, last_error, processed_at)
+        (url, source_id, seen_at, status, discovered_at, post_id, last_error, processed_at, analyze_attempts, clean_empty_attempts, terminal_reason)
       VALUES
-        (@url, @source_id, @seen_at, @status, @discovered_at, @post_id, @last_error, @processed_at)
+        (@url, @source_id, @seen_at, @status, @discovered_at, @post_id, @last_error, @processed_at, @analyze_attempts, @clean_empty_attempts, @terminal_reason)
     `);
     const updateSeenUrl = db.prepare(`
       UPDATE seen_urls
@@ -1107,6 +1250,9 @@ function initDb() {
           post_id: null,
           last_error: row.last_error,
           processed_at: row.processed_at,
+          analyze_attempts: 0,
+          clean_empty_attempts: 0,
+          terminal_reason: null,
         };
         insertSeenUrl.run(migrated);
         updateSeenUrl.run(migrated);
@@ -1134,15 +1280,18 @@ function initDb() {
         discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
         post_id INTEGER,
         last_error TEXT,
-        processed_at INTEGER
+        processed_at INTEGER,
+        analyze_attempts INTEGER DEFAULT 0,
+        clean_empty_attempts INTEGER DEFAULT 0,
+        terminal_reason TEXT
       );
     `);
 
     const insertSeenUrl = db.prepare(`
       INSERT OR IGNORE INTO seen_urls_new
-        (url, source_id, seen_at, status, discovered_at, post_id, last_error, processed_at)
+        (url, source_id, seen_at, status, discovered_at, post_id, last_error, processed_at, analyze_attempts, clean_empty_attempts, terminal_reason)
       VALUES
-        (@url, @source_id, @seen_at, @status, @discovered_at, @post_id, @last_error, @processed_at)
+        (@url, @source_id, @seen_at, @status, @discovered_at, @post_id, @last_error, @processed_at, @analyze_attempts, @clean_empty_attempts, @terminal_reason)
     `);
     const migrateSeenUrls = db.transaction((items) => {
       for (const row of items) {
@@ -1155,6 +1304,9 @@ function initDb() {
           post_id: row.post_id || null,
           last_error: row.last_error,
           processed_at: row.processed_at,
+          analyze_attempts: Number(row.analyze_attempts || 0),
+          clean_empty_attempts: Number(row.clean_empty_attempts || 0),
+          terminal_reason: row.terminal_reason || null,
         });
       }
     });
@@ -1182,6 +1334,7 @@ function initDb() {
         url TEXT NOT NULL UNIQUE,
         title TEXT,
         is_valuable INTEGER DEFAULT 0,
+        analysis_status TEXT DEFAULT 'legacy',
         crawled_at INTEGER DEFAULT (unixepoch('now') * 1000),
         FOREIGN KEY (source_id) REFERENCES sources(id)
       );
@@ -1189,9 +1342,9 @@ function initDb() {
 
     const insertPost = db.prepare(`
       INSERT OR IGNORE INTO posts_new
-        (id, source_id, url, title, is_valuable, crawled_at)
+        (id, source_id, url, title, is_valuable, analysis_status, crawled_at)
       VALUES
-        (@id, @source_id, @url, @title, @is_valuable, @crawled_at)
+        (@id, @source_id, @url, @title, @is_valuable, @analysis_status, @crawled_at)
     `);
 
     const migratePosts = db.transaction((rows) => {
@@ -1203,6 +1356,7 @@ function initDb() {
           url: String(row.url),
           title: String(row.title || ''),
           is_valuable: Number(row.is_valuable || 0),
+          analysis_status: String(row.analysis_status || 'legacy'),
           crawled_at: row.crawled_at || nowTimestamp(),
         });
       }
@@ -1215,6 +1369,11 @@ function initDb() {
       ALTER TABLE posts_new RENAME TO posts;
     `);
     db.pragma('foreign_keys = ON');
+  }
+
+  const migratedPostColumns = db.prepare('PRAGMA table_info(posts)').all().map((column) => column.name);
+  if (!migratedPostColumns.includes('analysis_status')) {
+    db.exec("ALTER TABLE posts ADD COLUMN analysis_status TEXT DEFAULT 'legacy'");
   }
 
   db.pragma('foreign_keys = OFF');
@@ -1315,6 +1474,9 @@ function initDb() {
   const aiRequestLogColumns = db.prepare('PRAGMA table_info(ai_request_logs)').all().map((column) => column.name);
   const aiRequestLogMigrations = [
     ['source_id', 'INTEGER'],
+    ['post_id', 'INTEGER'],
+    ['endpoint_id', 'TEXT'],
+    ['analysis_id', 'INTEGER'],
     ['post_url', 'TEXT'],
     ['post_title', 'TEXT'],
     ['ai_endpoint_index', 'INTEGER'],
@@ -1346,6 +1508,10 @@ function initDb() {
   `);
 
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_post_ai_analyses_post ON post_ai_analyses(post_id);
+    CREATE INDEX IF NOT EXISTS idx_post_ai_analyses_endpoint ON post_ai_analyses(endpoint_id);
+    CREATE INDEX IF NOT EXISTS idx_post_ai_results_post ON post_ai_opportunity_results(post_id);
+    CREATE INDEX IF NOT EXISTS idx_post_ai_results_opportunity ON post_ai_opportunity_results(opportunity_id);
     CREATE INDEX IF NOT EXISTS idx_radar_sources_project ON radar_sources(project_id);
     CREATE INDEX IF NOT EXISTS idx_radar_pages_project ON radar_pages(project_id);
     CREATE INDEX IF NOT EXISTS idx_radar_pages_source ON radar_pages(source_id);
@@ -1527,6 +1693,7 @@ function initDb() {
   fixPreviouslyLocalParsedUtcTimestamps();
   normalizeTimestampSchemas();
   migrateTimestampColumns();
+  restoreRetryablePostsPreviouslyMarkedCompleted();
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_radar_raw_items_normalized_url
       ON radar_raw_items(project_id, source_id, normalized_url);
@@ -1664,6 +1831,8 @@ function resetDatabase() {
     const tables = [
       'opportunity_vectors',
       'ai_request_logs',
+      'post_ai_opportunity_results',
+      'post_ai_analyses',
       'post_opportunities',
       'posts',
       'opportunities',
@@ -1691,10 +1860,16 @@ function resetDatabase() {
   return reset();
 }
 
-function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
+function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20, urlKeyword = '') {
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
   const offset = (safePage - 1) * safePageSize;
+  const keyword = String(urlKeyword || '').trim();
+  const params = {
+    sourceId,
+    limit: safePageSize,
+    offset,
+  };
 
   const baseCte = `
     WITH grouped AS (
@@ -1703,12 +1878,20 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
         COALESCE(processed_at, seen_at, discovered_at) AS collected_at
       FROM seen_urls
       WHERE source_id = @sourceId
+      ${keyword ? "AND url LIKE @urlKeyword ESCAPE '\\'" : ''}
     )
   `;
+  if (keyword) {
+    const escapedKeyword = keyword
+      .replace(/\\/g, '\\\\')
+      .replace(/%/g, '\\%')
+      .replace(/_/g, '\\_');
+    params.urlKeyword = `%${escapedKeyword}%`;
+  }
 
   const total = db
     .prepare(`${baseCte} SELECT COUNT(*) AS count FROM grouped`)
-    .get({ sourceId }).count;
+    .get(params).count;
 
   const items = db
     .prepare(`
@@ -1718,17 +1901,17 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20) {
         g.collected_at,
         su.status AS url_status,
         su.post_id,
-        su.processed_at
+        su.processed_at,
+        su.analyze_attempts,
+        su.clean_empty_attempts,
+        su.last_error,
+        su.terminal_reason
       FROM grouped g
       JOIN seen_urls su ON su.source_id = @sourceId AND su.url = g.url
       ORDER BY g.collected_at DESC, g.url DESC
       LIMIT @limit OFFSET @offset
     `)
-    .all({
-      sourceId,
-      limit: safePageSize,
-      offset,
-    });
+    .all(params);
 
   return {
     items,
@@ -1803,7 +1986,12 @@ function getDueObservedUrls(sourceId, limit, observationDelayHours = 24) {
     WHERE source_id = @sourceId
       AND status = 'observing'
       AND (discovered_at + @delayHours * 3600000) <= @now
-      AND url NOT IN (SELECT url FROM posts)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM posts p
+        WHERE p.url = seen_urls.url
+          AND p.analysis_status IN ('completed', 'legacy')
+      )
     ORDER BY discovered_at DESC, url ASC
     LIMIT @limit
   `).all({
@@ -1825,9 +2013,70 @@ function markObservedUrlDone(url) {
 function markObservedUrlRetry(url, error) {
   return db.prepare(`
     UPDATE seen_urls
-    SET last_error = ?
-    WHERE url = ? AND status = 'observing'
-  `).run(String(error || '').slice(0, 500), url);
+    SET status = 'observing',
+        processed_at = NULL,
+        terminal_reason = NULL,
+        last_error = ?
+    WHERE url = ?
+  `).run(String(error || '').slice(0, 500), String(url || ''));
+}
+
+function markObservedUrlAnalyzeAttempt(url) {
+  return db.prepare(`
+    UPDATE seen_urls
+    SET analyze_attempts = COALESCE(analyze_attempts, 0) + 1
+    WHERE url = ?
+  `).run(String(url || ''));
+}
+
+function markObservedUrlCleanEmpty(url, message, maxRetries = 3) {
+  const row = db.prepare(`
+    SELECT COALESCE(clean_empty_attempts, 0) AS attempts
+    FROM seen_urls
+    WHERE url = ?
+  `).get(String(url || ''));
+  if (!row) {
+    return { attempts: 0, terminated: false };
+  }
+
+  const attempts = Number(row.attempts || 0) + 1;
+  const shouldTerminate = attempts >= Math.max(1, Number(maxRetries) || 3);
+  if (shouldTerminate) {
+    db.prepare(`
+      UPDATE seen_urls
+      SET status = 'terminated',
+          processed_at = ?,
+          clean_empty_attempts = ?,
+          terminal_reason = 'clean_empty',
+          last_error = ?
+      WHERE url = ?
+    `).run(nowTimestamp(), attempts, String(message || '').slice(0, 500), String(url || ''));
+  } else {
+    db.prepare(`
+      UPDATE seen_urls
+      SET status = 'observing',
+          processed_at = NULL,
+          clean_empty_attempts = ?,
+          terminal_reason = NULL,
+          last_error = ?
+      WHERE url = ?
+    `).run(attempts, String(message || '').slice(0, 500), String(url || ''));
+  }
+
+  return { attempts, terminated: shouldTerminate };
+}
+
+function recoverObservedUrl(sourceId, url) {
+  return db.prepare(`
+    UPDATE seen_urls
+    SET source_id = COALESCE(source_id, ?),
+        status = 'observing',
+        processed_at = NULL,
+        terminal_reason = NULL,
+        clean_empty_attempts = 0,
+        last_error = ''
+    WHERE url = ?
+  `).run(sourceId, String(url || ''));
 }
 
 function deleteObservedUrl(sourceId, url) {
@@ -1877,12 +2126,12 @@ function postExists(url) {
   return Boolean(row);
 }
 
-function addPost(sourceId, url, title, isValuable) {
+function addPost(sourceId, url, title, isValuable, analysisStatus = 'legacy', markSeen = true) {
   const stmt = db.prepare(`
     INSERT OR IGNORE INTO posts
-      (source_id, url, title, is_valuable)
+      (source_id, url, title, is_valuable, analysis_status)
     VALUES
-      (?, ?, ?, ?)
+      (?, ?, ?, ?, ?)
   `);
 
   stmt.run(
@@ -1890,10 +2139,11 @@ function addPost(sourceId, url, title, isValuable) {
     url,
     title,
     isValuable ? 1 : 0,
+    String(analysisStatus || 'legacy'),
   );
 
-  const post = db.prepare('SELECT id FROM posts WHERE url = ?').get(url);
-  if (post?.id) {
+  const post = db.prepare('SELECT * FROM posts WHERE url = ?').get(url);
+  if (post?.id && markSeen) {
     markSeenUrlPost(url, post.id);
   }
   return post;
@@ -1988,13 +2238,13 @@ function addOpportunity(opportunity) {
     required_capital: String(opportunity.required_capital || ''),
     market_stage: String(opportunity.market_stage || 'unknown'),
     china_advantage: String(opportunity.china_advantage || ''),
-    solo_score: Math.max(0, Math.min(10, Number(opportunity.solo_score) || 0)),
-    sales_dependency: Math.max(0, Math.min(10, Number(opportunity.sales_dependency) || 0)),
-    automation_potential: Math.max(0, Math.min(10, Number(opportunity.automation_potential) || 0)),
-    asset_potential: Math.max(0, Math.min(10, Number(opportunity.asset_potential) || 0)),
-    competition_risk: Math.max(0, Math.min(10, Number(opportunity.competition_risk) || 0)),
-    speed_to_money: Math.max(0, Math.min(10, Number(opportunity.speed_to_money) || 0)),
-    overall_score: Number(opportunity.overall_score || 0),
+    solo_score: nullableClampedScore(opportunity.solo_score),
+    sales_dependency: nullableClampedScore(opportunity.sales_dependency),
+    automation_potential: nullableClampedScore(opportunity.automation_potential),
+    asset_potential: nullableClampedScore(opportunity.asset_potential),
+    competition_risk: nullableClampedScore(opportunity.competition_risk),
+    speed_to_money: nullableClampedScore(opportunity.speed_to_money),
+    overall_score: nullableNumber(opportunity.overall_score),
     risk_points: String(opportunity.risk_points || ''),
     next_validation_steps: JSON.stringify(Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : []),
     manual_notes: String(opportunity.manual_notes || ''),
@@ -2070,6 +2320,11 @@ function parseOpportunity(row) {
   };
 }
 
+function nullableClampedScore(value) {
+  const number = nullableNumber(value);
+  return number === null ? null : Math.max(0, Math.min(10, number));
+}
+
 function getOpportunities(filters = {}) {
   const safePage = Math.max(1, Number(filters.page) || 1);
   const safePageSize = Math.min(100, Math.max(1, Number(filters.pageSize) || 20));
@@ -2088,10 +2343,6 @@ function getOpportunities(filters = {}) {
     where.push("title LIKE @titleKeyword ESCAPE '\\'");
     params.titleKeyword = `%${keyword}%`;
   }
-  if (filters.minScore !== undefined && filters.minScore !== '') {
-    where.push('overall_score >= @minScore');
-    params.minScore = Number(filters.minScore) || 0;
-  }
   if (filters.sourceType) {
     where.push('source_type = @sourceType');
     params.sourceType = String(filters.sourceType);
@@ -2104,27 +2355,10 @@ function getOpportunities(filters = {}) {
     where.push('opportunity_type = @opportunityType');
     params.opportunityType = String(filters.opportunityType);
   }
-  if (filters.marketStage) {
-    where.push('market_stage = @marketStage');
-    params.marketStage = String(filters.marketStage);
-  }
   if (filters.label) {
     where.push('label = @label');
     params.label = String(filters.label);
   }
-  if (filters.maxSalesDependency !== undefined && filters.maxSalesDependency !== '') {
-    where.push('sales_dependency <= @maxSalesDependency');
-    params.maxSalesDependency = Number(filters.maxSalesDependency) || 0;
-  }
-  if (filters.minAutomationPotential !== undefined && filters.minAutomationPotential !== '') {
-    where.push('automation_potential >= @minAutomationPotential');
-    params.minAutomationPotential = Number(filters.minAutomationPotential) || 0;
-  }
-  if (filters.minAssetPotential !== undefined && filters.minAssetPotential !== '') {
-    where.push('asset_potential >= @minAssetPotential');
-    params.minAssetPotential = Number(filters.minAssetPotential) || 0;
-  }
-
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = db
     .prepare(`SELECT COUNT(*) AS count FROM opportunities ${whereSql}`)
@@ -2170,7 +2404,7 @@ function getOpportunities(filters = {}) {
         SUBSTR(COALESCE(rejection_reason, ''), 1, 120) AS rejection_reason_preview
       FROM opportunities
       ${whereSql}
-      ORDER BY overall_score DESC, created_at DESC, id DESC
+      ORDER BY created_at DESC, id DESC
       LIMIT @limit OFFSET @offset
     `)
     .all(params);
@@ -2202,6 +2436,13 @@ function getOpportunities(filters = {}) {
     ...parseOpportunity(row),
     post_count: postCountStmt.get(row.id).count,
     posts: postsStmt.all(row.id),
+    discovered_by_apis: db.prepare(`
+      SELECT DISTINCT r.endpoint_id, a.ai_provider, a.ai_model
+      FROM post_ai_opportunity_results r
+      JOIN post_ai_analyses a ON a.id = r.analysis_id
+      WHERE r.opportunity_id = ?
+      ORDER BY ai_provider, ai_model
+    `).all(row.id),
   }));
 
   return {
@@ -2243,6 +2484,9 @@ function addAiRequestLog(log) {
     INSERT INTO ai_request_logs
       (
         source_id,
+        post_id,
+        endpoint_id,
+        analysis_id,
         post_url,
         post_title,
         ai_endpoint_index,
@@ -2258,10 +2502,13 @@ function addAiRequestLog(log) {
         opportunity_count
       )
     VALUES
-      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     // source_id: 采集源 ID，无法解析为数字时落 NULL。
     nullableNumber(log.source_id, true),
+    nullableNumber(log.post_id, true),
+    String(log.endpoint_id || ''),
+    nullableNumber(log.analysis_id, true),
     // post_url: 本次分析帖子 URL。
     String(log.post_url || ''),
     // post_title: 本次分析帖子标题。
@@ -3185,6 +3432,183 @@ function updateRadarRun(id, data = {}) {
   );
 
   return db.prepare('SELECT * FROM radar_runs WHERE id = ?').get(runId);
+}
+
+function getPostByUrl(url) {
+  return db.prepare('SELECT * FROM posts WHERE url = ?').get(url);
+}
+
+function parsePostAiOpportunityResult(row) {
+  return {
+    ...row,
+    direction: (() => {
+      try { return JSON.parse(row.direction_json || '{}'); } catch (err) { return {}; }
+    })(),
+    matched_keywords: parseJsonArray(row.matched_keywords),
+  };
+}
+
+function getPostComparisonDetail(postId) {
+  const post = db.prepare(`
+    SELECT p.*, s.name AS source_name
+    FROM posts p
+    LEFT JOIN sources s ON s.id = p.source_id
+    WHERE p.id = ?
+  `).get(postId);
+  if (!post) return null;
+
+  const analyses = db.prepare(`
+    SELECT *
+    FROM post_ai_analyses
+    WHERE post_id = ?
+    ORDER BY ai_provider, ai_model, id
+  `).all(postId).map((analysis) => ({
+    ...analysis,
+    results: db.prepare(`
+      SELECT
+        r.*,
+        o.title AS opportunity_title,
+        o.overall_score,
+        o.label AS opportunity_label,
+        CASE
+          WHEN o.id IS NULL THEN NULL
+          WHEN o.label IS NOT NULL AND TRIM(o.label) <> '' THEN o.label
+          WHEN COALESCE(NULLIF(TRIM(o.rejection_reason), ''), '') <> '' THEN 'rejected'
+          ELSE 'pending'
+        END AS opportunity_effective_label
+      FROM post_ai_opportunity_results r
+      LEFT JOIN opportunities o ON o.id = r.opportunity_id
+      WHERE r.analysis_id = ?
+      ORDER BY r.id
+    `).all(analysis.id).map(parsePostAiOpportunityResult),
+  }));
+
+  return { ...post, analyses };
+}
+
+function getPostsComparison(filters = {}) {
+  const page = Math.max(1, Number(filters.page) || 1);
+  const pageSize = Math.min(100, Math.max(1, Number(filters.pageSize) || 20));
+  const where = [];
+  const params = { limit: pageSize, offset: (page - 1) * pageSize };
+
+  if (filters.titleKeyword) {
+    where.push('p.title LIKE @titleKeyword');
+    params.titleKeyword = `%${String(filters.titleKeyword)}%`;
+  }
+  if (filters.sourceId) {
+    where.push('p.source_id = @sourceId');
+    params.sourceId = Number(filters.sourceId);
+  }
+  if (filters.endpointId) {
+    where.push('EXISTS (SELECT 1 FROM post_ai_analyses ea WHERE ea.post_id = p.id AND ea.endpoint_id = @endpointId)');
+    params.endpointId = String(filters.endpointId);
+  }
+  if (filters.resultStatus === 'valuable') {
+    where.push('EXISTS (SELECT 1 FROM post_ai_analyses va WHERE va.post_id = p.id AND va.is_valuable = 1)');
+  } else if (filters.resultStatus === 'not_valuable') {
+    where.push("p.analysis_status = 'completed' AND NOT EXISTS (SELECT 1 FROM post_ai_analyses va WHERE va.post_id = p.id AND va.is_valuable = 1)");
+  } else if (filters.resultStatus === 'partial_failure') {
+    where.push("EXISTS (SELECT 1 FROM post_ai_analyses fa WHERE fa.post_id = p.id AND fa.status <> 'success') AND EXISTS (SELECT 1 FROM post_ai_analyses sa WHERE sa.post_id = p.id AND sa.status = 'success')");
+  } else if (filters.resultStatus === 'all_failed') {
+    where.push("EXISTS (SELECT 1 FROM post_ai_analyses fa WHERE fa.post_id = p.id) AND NOT EXISTS (SELECT 1 FROM post_ai_analyses sa WHERE sa.post_id = p.id AND sa.status = 'success')");
+  } else if (filters.resultStatus === 'legacy') {
+    where.push("p.analysis_status = 'legacy'");
+  }
+
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM posts p ${whereSql}`).get(params).count;
+  const items = db.prepare(`
+    SELECT p.*, s.name AS source_name
+    FROM posts p
+    LEFT JOIN sources s ON s.id = p.source_id
+    ${whereSql}
+    ORDER BY p.crawled_at DESC, p.id DESC
+    LIMIT @limit OFFSET @offset
+  `).all(params).map((post) => ({
+    ...post,
+    analyses: db.prepare(`
+      SELECT id, endpoint_id, ai_provider, ai_model, status, is_valuable, error_message,
+        duration_ms, opportunity_count, hard_rejected_count
+      FROM post_ai_analyses
+      WHERE post_id = ?
+      ORDER BY ai_provider, ai_model, id
+    `).all(post.id),
+  }));
+
+  return { items, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+}
+
+function updatePostAnalysisStatus(postId, analysisStatus, isValuable = undefined) {
+  if (isValuable === undefined) {
+    return db.prepare('UPDATE posts SET analysis_status = ? WHERE id = ?')
+      .run(String(analysisStatus), postId);
+  }
+  return db.prepare('UPDATE posts SET analysis_status = ?, is_valuable = ? WHERE id = ?')
+    .run(String(analysisStatus), isValuable ? 1 : 0, postId);
+}
+
+function getPostAiAnalysis(postId, endpointId) {
+  return db.prepare('SELECT * FROM post_ai_analyses WHERE post_id = ? AND endpoint_id = ?')
+    .get(postId, String(endpointId));
+}
+
+function addPostAiAnalysis(analysis) {
+  const values = [
+    analysis.post_id,
+    String(analysis.endpoint_id),
+    nullableNumber(analysis.ai_endpoint_index, true),
+    String(analysis.ai_base_url_host || ''),
+    String(analysis.ai_provider || ''),
+    String(analysis.ai_model || ''),
+    String(analysis.ai_thinking_type || ''),
+    String(analysis.status || 'unknown'),
+    analysis.is_valuable === null || analysis.is_valuable === undefined ? null : (analysis.is_valuable ? 1 : 0),
+    String(analysis.error_message || ''),
+    nullableNumber(analysis.duration_ms),
+    nullableNumber(analysis.opportunity_count),
+    nullableNumber(analysis.hard_rejected_count) || 0,
+  ];
+  db.prepare(`
+    INSERT INTO post_ai_analyses (
+      post_id, endpoint_id, ai_endpoint_index, ai_base_url_host, ai_provider, ai_model,
+      ai_thinking_type, status, is_valuable, error_message, duration_ms,
+      opportunity_count, hard_rejected_count
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(post_id, endpoint_id) DO UPDATE SET
+      ai_endpoint_index = excluded.ai_endpoint_index,
+      ai_base_url_host = excluded.ai_base_url_host,
+      ai_provider = excluded.ai_provider,
+      ai_model = excluded.ai_model,
+      ai_thinking_type = excluded.ai_thinking_type,
+      status = excluded.status,
+      is_valuable = excluded.is_valuable,
+      error_message = excluded.error_message,
+      duration_ms = excluded.duration_ms,
+      opportunity_count = excluded.opportunity_count,
+      hard_rejected_count = excluded.hard_rejected_count,
+      created_at = unixepoch('now') * 1000
+  `).run(...values);
+
+  const row = getPostAiAnalysis(analysis.post_id, analysis.endpoint_id);
+  db.prepare('DELETE FROM post_ai_opportunity_results WHERE analysis_id = ?').run(row.id);
+  return Number(row.id);
+}
+
+function addPostAiOpportunityResult(result) {
+  return db.prepare(`
+    INSERT INTO post_ai_opportunity_results (
+      analysis_id, post_id, endpoint_id, opportunity_id, result_status, direction_json, matched_keywords
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    result.analysis_id,
+    result.post_id,
+    String(result.endpoint_id),
+    nullableNumber(result.opportunity_id, true),
+    String(result.result_status),
+    JSON.stringify(result.direction || {}),
+    JSON.stringify(Array.isArray(result.matched_keywords) ? result.matched_keywords : []),
+  );
 }
 
 const RADAR_REVIEW_STATUSES = new Set(['unread', 'irrelevant', 'later', 'favorite', 'ignored']);
@@ -4236,11 +4660,19 @@ module.exports = {
   getDueObservedUrls,
   markObservedUrlDone,
   markObservedUrlRetry,
+  markObservedUrlAnalyzeAttempt,
+  markObservedUrlCleanEmpty,
+  recoverObservedUrl,
   deleteObservedUrl,
   markUrlsSeen,
   markSeenUrlPost,
   postExists,
+  getPostByUrl,
   addPost,
+  updatePostAnalysisStatus,
+  getPostAiAnalysis,
+  addPostAiAnalysis,
+  addPostAiOpportunityResult,
   addOpportunity,
   addAiRequestLog,
   getAiEndpointStats,
@@ -4248,6 +4680,8 @@ module.exports = {
   addOpportunityVector,
   getAllOpportunityVectors,
   getOpportunities,
+  getPostsComparison,
+  getPostComparisonDetail,
   updateOpportunityLabel,
   getOpportunityById,
   getOpportunityPosts,

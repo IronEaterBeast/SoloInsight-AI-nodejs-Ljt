@@ -1,6 +1,6 @@
 # 个人创业机会情报系统
 
-这是一个运行在 Windows 本机的个人创业机会情报工具。它通过 Web 界面手动采集网页内容，清洗正文后调用 AI 提炼创业机会，再执行程序评分、可配置硬过滤、入库和标签管理。另有“垂直市场雷达”功能，用于手动发现页面新增链接、人工映射为业务 `unique_name` 并查看跨站分布。
+这是一个运行在 Windows 本机的个人创业机会情报工具。它通过 Web 界面手动采集网页内容，清洗正文后调用 AI 提炼创业机会，再执行可配置硬过滤、入库和标签管理。另有“垂直市场雷达”功能，用于手动发现页面新增链接、人工映射为业务 `unique_name` 并查看跨站分布。
 
 采集通过 Web 界面手动触发，不使用定时任务。
 
@@ -14,7 +14,7 @@
 - SQLite 本地数据库
 - Playwright 连接本机真实 Chrome
 - cheerio HTML 内容清洗
-- DeepSeek / OpenAI-compatible API，支持多 endpoint 配置与网页切换
+- DeepSeek / OpenAI-compatible API，支持多 endpoint 配置与网页勾选并发分析
 - 本地向量模型 `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
 - 原生 HTML/CSS/JS Web 界面
 
@@ -25,11 +25,11 @@
 3. 进入人工确认模式：系统先打开每个采集源的第一个待执行页面，用户确认登录、访问验证和内容可见后再继续。
 4. Playwright 从真实 Chrome 中采集入口列表页，并按采集源的发现帖子上限加入观察池；到期后再按分析帖子上限处理文章页。
 5. 先按采集源配置执行 URL 正则替换，再用 URL 规则过滤链接，cheerio 清洗正文。
-6. AI 根据用户画像提炼最多 3 个创业机会。
-7. 程序根据 Web 界面配置的硬过滤关键词执行过滤；未配置关键词时不做关键词硬拒绝。
-8. 程序重新计算 `overall_score`，不完全相信 AI 返回的分数。
+6. 设置页中勾选的 AI endpoint 会并发分析同一帖子，各自根据用户画像提炼最多 3 个创业机会。
+7. 程序根据 Web 界面配置的硬过滤关键词执行过滤；被过滤方向仍保留在“帖子对比”中作为评测证据，但不进入统一机会库。
+8. 新 AI 输出不再要求评分字段；旧评分列保留用于兼容历史数据。
 9. 通过过滤的机会先生成本地向量，与历史机会向量比较；相似度超过 `SIMILARITY_THRESHOLD` 时复用已有机会，只新增 `post_opportunities` 来源关联，否则写入新 `opportunities` 并保存向量。
-10. 在“机会情报”页筛选、分页查看，并给机会打标签。
+10. 在“帖子对比”页查看各 API 的独立判断，在“机会情报”页筛选统一机会并打标签。
 
 “垂直市场雷达”是独立的轻量流程：配置项目、来源页面和 CSS/XPath 链接提取规则，手动运行前先在真实 Chrome 中检查登录和访问验证，再采集以 URL 区分的 `raw item`。用户可将链接标为未阅、不重要、稍后查看、收藏或忽略，再人工归一化到 `unique_name` 并查看跨站分布。该流程当前不调用 AI，不自动判断别名，也不进入上述帖子观察池和机会入库流程。
 
@@ -41,7 +41,7 @@
 npm install
 ```
 
-2. 配置 AI 接口（支持多 endpoint 配置与网页切换）。
+2. 配置 AI 接口（支持多 endpoint 配置与网页勾选并发分析）。
 
 最简单的配置方法是直接打开 `config.js`，修改 `configuredAiEndpoints` 数组。至少填写一个接口的 `apiKey`：
 
@@ -59,7 +59,7 @@ const configuredAiEndpoints = [
 ];
 ```
 
-需要切换多个接口时，在数组里继续添加对象；首次启动时使用默认项，也可以在网页“设置”中即时切换。网页选择会持久化到本地 SQLite，服务重启后仍然保持：
+需要使用多个接口时，在数组里继续添加对象；网页“设置”中可勾选参与正式分析的接口。勾选集合会持久化到本地 SQLite，服务重启后仍然保持：
 
 ```js
 const configuredAiEndpoints = [
@@ -131,7 +131,7 @@ AI 请求日志状态说明（`ai_request_logs`）：
 - `duration_ms`：本次 AI 请求总耗时（毫秒）。
 - `opportunity_count`：本次产出的机会方向数量；明确无价值为 `0`，失败或检测请求为 `null`。
 
-设置页检测会向所选接口发送 `hello`；收到非空响应即代表连通性通过。检测请求也会记录到 `ai_request_logs` 以观察接口稳定性。
+设置页检测会向指定接口发送 `hello`；收到非空响应即代表连通性通过。检测请求也会记录到 `ai_request_logs` 以观察接口稳定性。
 
 设置页统计口径：
 - “请求数、成功率、有价值率、平均耗时、平均机会数”和错误分类只统计 `request_type = analysis` 的正式帖子分析。
@@ -192,7 +192,7 @@ http://localhost:4000
 3. 打开 `http://localhost:4000`。
 4. 在“采集管理”里触发采集。
 5. 在“机会情报”里查看待查看机会。
-6. 用筛选条件缩小范围，例如最低总分、来源类型、机会类型、销售依赖、自动化潜力、资产积累潜力。
+6. 用筛选条件缩小范围，例如来源类型、机会类型和标签。
 7. 对机会打标签：待查看、重点关注、可以考虑、稍后再看、不适合。
 8. 对“不适合”的机会填写原因，作为后续 AI 判断的参考。
 
@@ -297,7 +297,6 @@ node scripts/test-radar-extractor.js
 机会列表默认排序：
 
 ```sql
-overall_score DESC,
 created_at DESC,
 id DESC
 ```
@@ -305,14 +304,9 @@ id DESC
 筛选条件包括：
 
 - 标题关键词（最多 10 字，按标题包含匹配）
-- 最低 `overall_score`
 - `source_type`
 - `opportunity_type`
-- `market_stage`
 - `label`
-- `sales_dependency <= 某值`
-- `automation_potential >= 某值`
-- `asset_potential >= 某值`
 
 每张机会卡片只预览最新 3 条来源帖子。点击“查看全部来源帖子”后，可按采集时间从近到远分页查看所有提到该机会的帖子。
 
@@ -358,6 +352,8 @@ URL 正则替换规则按采集源单独配置，可设置多条，按创建顺�
 URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以只填写 `blackhatworld\.com/seo/`，也可以填写 JavaScript 字面量格式 `/blackhatworld\.com\/seo\//` 或带 flags 的 `/pattern/i`。
 
 每个采集源都可以在 Web 的“采集源管理”里单独设置复查小时数，默认 24 小时。`seen_urls.status = 'observing'` 表示 URL 已进入观察池、等待到期分析；`seen_urls.status = 'processed'` 表示已经分析或确认处理。到期时间不单独存储，而是用 `seen_urls.discovered_at + 当前采集源复查小时数` 实时计算，所以修改复查小时数会立即影响观察池里的 URL。
+
+多 API 分析时，每个 endpoint 独立记录结果。帖子只有在至少一个 endpoint 返回 `success` 后才会标记为 `completed` 并把 URL 置为 `processed`；如果全部失败，帖子会保留为 `failed_retryable`，URL 继续保持 `observing`，后续只重试尚未成功的 endpoint。
 
 分析到期帖子时，只会从已经到期的 URL 中取数，并优先分析 `discovered_at` 最新的帖子，避免先处理过老内容。
 
@@ -450,9 +446,9 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 
 AI 可为每篇内容返回最多 3 个方向，每个方向单独处理和入库。
 
-## 程序评分
+## 历史评分兼容
 
-AI 返回后，程序会重新计算 `overall_score`：
+新 AI 输出不再要求评分字段。旧数据或兼容调用方只有在以下六个字段都存在且为 `0` 到 `10` 的有效数字时，程序才会计算 `overall_score`：
 
 ```js
 solo * 0.22 +
@@ -472,7 +468,7 @@ speed * 0.13 +
 - `speed_to_money`
 - `competition_risk`
 
-结果保留两位小数。
+结果保留两位小数。评分字段缺失时 `overall_score` 保存为 `NULL`，不会阻止机会入库，也不参与默认排序。
 
 ## 硬过滤
 
@@ -485,17 +481,16 @@ speed * 0.13 +
 - 被硬过滤拒绝的机会不会写入 `opportunities`。
 - 未配置任何关键词时，硬过滤不会按关键词拒绝机会。
 
-`sales_dependency`、`solo_score`、`required_capital` 等字段仍参与展示和评分，但不再作为硬过滤条件。
+历史评分和扩展字段仍保留在数据库中，但不再要求 AI 返回，也不再作为新机会卡片的展示重点。
 
 ## 配置文件
 
-主要配置在 `config.js` 中。AI 从 `AI_ENDPOINTS` 配置池读取接口，并使用网页设置中当前选中的一项；网页选择会保存到本地 SQLite，服务重启后仍然保持。首次启动或历史选择已不可用时，回退到 `ACTIVE_AI_ENDPOINT_ID` 指定的默认项或第一个可用项。最常用的做法是直接修改文件中的 `configuredAiEndpoints` 数组。`DEEPSEEK_*` 仅为旧环境变量启动方式保留兼容，不需要与数组重复配置。
+主要配置在 `config.js` 中。AI 从 `AI_ENDPOINTS` 配置池读取接口，并发调用网页设置中勾选的可用项；勾选集合会保存到本地 SQLite，服务重启后仍然保持。首次启动默认勾选当时全部可用接口，之后新增接口默认不参与，需在设置页确认。最常用的做法是直接修改文件中的 `configuredAiEndpoints` 数组。`DEEPSEEK_*` 仅为旧环境变量启动方式保留兼容，不需要与数组重复配置。
 
 | 配置项 | 说明 |
 | --- | --- |
 | `configuredAiEndpoints` | 直接写在 `config.js` 中的接口数组，推荐从这里开始配置 |
 | `AI_ENDPOINTS` 环境变量 | 可选的 JSON 数组；设置后整体覆盖 `configuredAiEndpoints` |
-| `ACTIVE_AI_ENDPOINT_ID` | 首次启动或历史选择不可用时使用的 AI endpoint id，默认 `deepseek-default` |
 | `DEEPSEEK_*` 环境变量 | 兼容旧启动方式，仅填充默认 DeepSeek 接口 |
 | `DB_PATH` | 数据库路径，默认 `./data/opportunity.db` |
 | `CHROME_DEBUG_URL` | Chrome 调试端口地址，默认 `http://localhost:9222` |
@@ -511,7 +506,7 @@ speed * 0.13 +
 
 | 表名 | 说明 |
 | --- | --- |
-| `app_metadata` | 数据库迁移元数据与轻量应用设置，例如当前 AI endpoint id |
+| `app_metadata` | 数据库迁移元数据与轻量应用设置，例如正式分析参与 endpoint id 集合 |
 | `sources` | 采集源配置，包含 `source_type`、复查小时数、最后发现时间和最后分析时间 |
 | `url_rules` | URL 过滤规则；`pattern` 按 JavaScript 正则表达式匹配 |
 | `url_replace_rules` | URL 正则替换规则，用于在过滤和去重前规范化采集到的 URL |
@@ -520,6 +515,8 @@ speed * 0.13 +
 | `posts` | 采集并入库的帖子元数据；不保存清洗正文和原始 HTML |
 | `opportunities` | 创业机会情报表，支持系统/手动来源、拒绝原因，并保存生成系统机会的 AI endpoint index、host、provider、model 和 thinking 信息 |
 | `post_opportunities` | 帖子和机会的关联表，用于追溯每个机会来自哪些帖子 |
+| `post_ai_analyses` | 每个帖子在每个参与 endpoint 下的独立分析结论、状态和耗时 |
+| `post_ai_opportunity_results` | 每个 endpoint 返回的方向快照、统一机会关联和硬过滤原因 |
 | `opportunity_vectors` | 机会向量表，单独保存向量及其所属 `opportunity_id`，用于避免相似机会重复入库 |
 | `hard_reject_rules` | Web 可配置的硬过滤关键词 |
 | `ai_request_logs` | 每次 AI 分析或设置页检测的 `request_type`、endpoint、状态、耗时与结果统计日志 |
@@ -544,24 +541,12 @@ speed * 0.13 +
 - `why_now`
 - `evidence`
 - `business_model`
-- `traffic_channel`
-- `required_skills`
-- `required_capital`
-- `market_stage`
-- `china_advantage`
-- `solo_score`
-- `sales_dependency`
-- `automation_potential`
-- `asset_potential`
-- `competition_risk`
-- `speed_to_money`
-- `overall_score`
 - `risk_points`
 - `next_validation_steps`
 - `label`
 - `created_at`
 
-`required_skills` 和 `next_validation_steps` 使用 JSON 字符串存储。
+`next_validation_steps` 使用 JSON 字符串存储。历史扩展列和评分列继续保留，避免破坏已有数据库。
 
 ## API 接口
 
@@ -608,6 +593,8 @@ speed * 0.13 +
 | POST | `/api/crawl/all/discover` | 对所有启用源执行发现帖子 |
 | POST | `/api/crawl/all/analyze` | 对所有启用源执行分析到期帖子 |
 | GET | `/api/opportunities` | 分页获取机会情报，支持筛选 |
+| GET | `/api/posts/comparison` | 分页获取帖子多 API 对比列表 |
+| GET | `/api/posts/:id/comparison` | 获取单个帖子的 endpoint 分析与方向详情 |
 | POST | `/api/opportunities` | 手动新增机会，始终保留独立记录 |
 | GET | `/api/opportunities/:id` | 获取机会详情 |
 | GET | `/api/opportunities/:id/posts` | 分页获取某个机会关联的来源帖子 |
@@ -615,7 +602,7 @@ speed * 0.13 +
 | GET | `/api/stats` | 获取统计数据 |
 | GET | `/api/settings/ai-endpoints` | 获取脱敏后的 AI endpoint 配置 |
 | POST | `/api/settings/ai-endpoints/:index/test` | 检测单个 AI endpoint |
-| POST | `/api/settings/ai-endpoints/:index/select` | 切换并持久化当前使用的 AI endpoint |
+| POST | `/api/settings/ai-endpoints/selection` | 保存正式分析参与 endpoint id 集合 |
 | POST | `/api/settings/ai-endpoints/test-all` | 依次检测全部 AI endpoint |
 | GET | `/api/ai-endpoint-stats` | 获取 AI endpoint 日志统计 |
 
