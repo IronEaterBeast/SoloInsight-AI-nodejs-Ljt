@@ -4437,9 +4437,22 @@ uniqueLinks`;
       $('#manualOpportunityForm [name="title"]').focus();
     }
 
+    function manualOpportunityHasDraft() {
+      const form = $('#manualOpportunityForm');
+      if (!form) return false;
+      return [...new FormData(form).values()].some((value) => String(value || '').trim());
+    }
+
     function closeManualOpportunityModal() {
       $('#manualOpportunityModal').classList.remove('active');
       state.manualOpportunitySimilarId = null;
+    }
+
+    function requestCloseManualOpportunityModal() {
+      if (manualOpportunityHasDraft() && !window.confirm('当前已填写的手动机会内容会丢失，确认关闭吗？')) {
+        return;
+      }
+      closeManualOpportunityModal();
     }
 
     async function submitManualOpportunity(event) {
@@ -5368,10 +5381,7 @@ uniqueLinks`;
     $('#startValidationModeBtn').addEventListener('click', enterOpportunityValidationMode);
     $('#exitValidationModeBtn').addEventListener('click', exitOpportunityValidationMode);
     $('#manualOpportunityForm').addEventListener('submit', submitManualOpportunity);
-    $('#cancelManualOpportunityBtn').addEventListener('click', closeManualOpportunityModal);
-    $('#manualOpportunityModal').addEventListener('click', (event) => {
-      if (event.target.id === 'manualOpportunityModal') closeManualOpportunityModal();
-    });
+    $('#cancelManualOpportunityBtn').addEventListener('click', requestCloseManualOpportunityModal);
     $('#openRadarProjectBtn').addEventListener('click', () => openRadarProjectModal());
     $('#radarProjectForm').addEventListener('submit', submitRadarProject);
     $('#cancelRadarProjectBtn').addEventListener('click', closeRadarProjectModal);
