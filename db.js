@@ -90,7 +90,9 @@ function migrateTimestampColumn(table, column) {
 
 function migrateTimestampColumns() {
   const columnsByTable = {
+    crawl_sites: ['created_at', 'updated_at', 'deleted_at'],
     sources: ['last_crawled_at', 'last_discovered_at', 'last_analyzed_at', 'deleted_at', 'created_at'],
+    crawl_pages: ['created_at', 'updated_at', 'deleted_at'],
     url_rules: ['created_at'],
     content_clean_rules: ['created_at'],
     seen_urls: ['seen_at', 'discovered_at', 'processed_at'],
@@ -125,7 +127,9 @@ function fixPreviouslyLocalParsedUtcTimestamps() {
   if (getMeta(migrationKey) === 'done') return;
 
   const columnsByTable = {
+    crawl_sites: ['created_at', 'updated_at', 'deleted_at'],
     sources: ['last_crawled_at', 'last_discovered_at', 'last_analyzed_at', 'deleted_at', 'created_at'],
+    crawl_pages: ['created_at', 'updated_at', 'deleted_at'],
     url_rules: ['created_at'],
     content_clean_rules: ['created_at'],
     seen_urls: ['seen_at', 'discovered_at', 'processed_at'],
@@ -217,11 +221,27 @@ function restoreRetryablePostsPreviouslyMarkedCompleted() {
 }
 
 const timestampTableDefinitions = {
+  crawl_sites: {
+    timestampColumns: ['created_at', 'updated_at', 'deleted_at'],
+    createSql: `
+      CREATE TABLE crawl_sites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        domain_key TEXT NOT NULL,
+        base_url TEXT DEFAULT '',
+        is_active INTEGER DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+      )
+    `,
+  },
   sources: {
     timestampColumns: ['last_crawled_at', 'last_discovered_at', 'last_analyzed_at', 'deleted_at', 'created_at'],
     createSql: `
       CREATE TABLE sources (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        site_id INTEGER,
         name TEXT NOT NULL,
         url TEXT NOT NULL UNIQUE,
         is_active INTEGER DEFAULT 1,
@@ -234,7 +254,25 @@ const timestampTableDefinitions = {
         last_discovered_at INTEGER,
         last_analyzed_at INTEGER,
         deleted_at INTEGER,
-        created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+        created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+        FOREIGN KEY (site_id) REFERENCES crawl_sites(id)
+      )
+    `,
+  },
+  crawl_pages: {
+    timestampColumns: ['created_at', 'updated_at', 'deleted_at'],
+    createSql: `
+      CREATE TABLE crawl_pages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        is_active INTEGER DEFAULT 1,
+        is_primary INTEGER DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        FOREIGN KEY (source_id) REFERENCES sources(id)
       )
     `,
   },
@@ -290,6 +328,7 @@ const timestampTableDefinitions = {
       CREATE TABLE seen_urls (
         url TEXT PRIMARY KEY,
         source_id INTEGER,
+        page_id INTEGER,
         seen_at INTEGER DEFAULT (unixepoch('now') * 1000),
         status TEXT DEFAULT 'processed',
         discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
@@ -651,6 +690,73 @@ function quoteIdentifier(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
 
+function extractDomainKey(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return String(parsed.hostname || '').trim().toLowerCase();
+  } catch (err) {
+    return '';
+  }
+}
+
+function buildSiteNameFromSource(source = {}) {
+  const domainKey = extractDomainKey(source.url);
+  if (domainKey) return domainKey;
+  return String(source.name || '未命名网站').trim() || '未命名网站';
+}
+
+function buildSiteBaseUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch (err) {
+    return '';
+  }
+}
+
+function isUniqueConstraintError(err, tableName = '', columnName = '') {
+  const message = String(err?.message || '');
+  if (!message.includes('UNIQUE constraint failed')) return false;
+  if (!tableName) return true;
+  if (!columnName) return message.includes(`${tableName}.`);
+  return message.includes(`${tableName}.${columnName}`);
+}
+
+function selectPreferredPrimaryPage(sourceId, includeInactiveFallback = true) {
+  const enabledPrimary = db.prepare(`
+    SELECT *
+    FROM crawl_pages
+    WHERE source_id = ?
+      AND deleted_at IS NULL
+      AND is_active != 0
+      AND is_primary = 1
+    ORDER BY updated_at DESC, id ASC
+    LIMIT 1
+  `).get(sourceId);
+  if (enabledPrimary) return enabledPrimary;
+
+  const enabledAny = db.prepare(`
+    SELECT *
+    FROM crawl_pages
+    WHERE source_id = ?
+      AND deleted_at IS NULL
+      AND is_active != 0
+    ORDER BY is_primary DESC, created_at ASC, id ASC
+    LIMIT 1
+  `).get(sourceId);
+  if (enabledAny) return enabledAny;
+
+  if (!includeInactiveFallback) return null;
+  return db.prepare(`
+    SELECT *
+    FROM crawl_pages
+    WHERE source_id = ?
+      AND deleted_at IS NULL
+    ORDER BY is_primary DESC, created_at ASC, id ASC
+    LIMIT 1
+  `).get(sourceId);
+}
+
 function tableNeedsTimestampRebuild(table, timestampColumns) {
   const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
   if (!exists) return false;
@@ -743,8 +849,20 @@ function initDb() {
       value TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS crawl_sites (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      domain_key TEXT NOT NULL,
+      base_url TEXT DEFAULT '',
+      is_active INTEGER DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER
+    );
+
     CREATE TABLE IF NOT EXISTS sources (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      site_id INTEGER,
       name TEXT NOT NULL,
       url TEXT NOT NULL UNIQUE,
       is_active INTEGER DEFAULT 1,
@@ -757,7 +875,21 @@ function initDb() {
       last_discovered_at INTEGER,
       last_analyzed_at INTEGER,
       deleted_at INTEGER,
-      created_at INTEGER DEFAULT (unixepoch('now') * 1000)
+      created_at INTEGER DEFAULT (unixepoch('now') * 1000),
+      FOREIGN KEY (site_id) REFERENCES crawl_sites(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS crawl_pages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      is_active INTEGER DEFAULT 1,
+      is_primary INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER,
+      FOREIGN KEY (source_id) REFERENCES sources(id)
     );
 
     CREATE TABLE IF NOT EXISTS url_rules (
@@ -797,6 +929,7 @@ function initDb() {
     CREATE TABLE IF NOT EXISTS seen_urls (
       url TEXT PRIMARY KEY,
       source_id INTEGER,
+      page_id INTEGER,
       seen_at INTEGER DEFAULT (unixepoch('now') * 1000),
       status TEXT DEFAULT 'processed',
       discovered_at INTEGER DEFAULT (unixepoch('now') * 1000),
@@ -1265,6 +1398,9 @@ function initDb() {
   }
 
   const migratedSeenUrlColumns = db.prepare('PRAGMA table_info(seen_urls)').all().map((column) => column.name);
+  if (!migratedSeenUrlColumns.includes('page_id')) {
+    db.exec('ALTER TABLE seen_urls ADD COLUMN page_id INTEGER');
+  }
   if (migratedSeenUrlColumns.includes('review_after')) {
     const rows = db.prepare('SELECT * FROM seen_urls').all();
 
@@ -1374,6 +1510,44 @@ function initDb() {
   const migratedPostColumns = db.prepare('PRAGMA table_info(posts)').all().map((column) => column.name);
   if (!migratedPostColumns.includes('analysis_status')) {
     db.exec("ALTER TABLE posts ADD COLUMN analysis_status TEXT DEFAULT 'legacy'");
+  }
+
+  const crawlSiteColumns = db.prepare('PRAGMA table_info(crawl_sites)').all().map((column) => column.name);
+  const crawlSiteMigrations = [
+    ['name', 'TEXT'],
+    ['domain_key', 'TEXT'],
+    ['base_url', "TEXT DEFAULT ''"],
+    ['is_active', 'INTEGER DEFAULT 1'],
+    ['created_at', 'INTEGER'],
+    ['updated_at', 'INTEGER'],
+    ['deleted_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of crawlSiteMigrations) {
+    if (!crawlSiteColumns.includes(column)) {
+      db.exec(`ALTER TABLE crawl_sites ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  const sourceTableColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
+  if (!sourceTableColumns.includes('site_id')) {
+    db.exec('ALTER TABLE sources ADD COLUMN site_id INTEGER');
+  }
+
+  const crawlPageColumns = db.prepare('PRAGMA table_info(crawl_pages)').all().map((column) => column.name);
+  const crawlPageMigrations = [
+    ['source_id', 'INTEGER'],
+    ['name', 'TEXT'],
+    ['url', 'TEXT'],
+    ['is_active', 'INTEGER DEFAULT 1'],
+    ['is_primary', 'INTEGER DEFAULT 0'],
+    ['created_at', 'INTEGER'],
+    ['updated_at', 'INTEGER'],
+    ['deleted_at', 'INTEGER'],
+  ];
+  for (const [column, definition] of crawlPageMigrations) {
+    if (!crawlPageColumns.includes(column)) {
+      db.exec(`ALTER TABLE crawl_pages ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   db.pragma('foreign_keys = OFF');
@@ -1508,6 +1682,10 @@ function initDb() {
   `);
 
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_crawl_sites_domain ON crawl_sites(domain_key);
+    CREATE INDEX IF NOT EXISTS idx_sources_site ON sources(site_id);
+    CREATE INDEX IF NOT EXISTS idx_crawl_pages_source ON crawl_pages(source_id);
+    CREATE INDEX IF NOT EXISTS idx_seen_urls_source_page_status ON seen_urls(source_id, page_id, status);
     CREATE INDEX IF NOT EXISTS idx_post_ai_analyses_post ON post_ai_analyses(post_id);
     CREATE INDEX IF NOT EXISTS idx_post_ai_analyses_endpoint ON post_ai_analyses(endpoint_id);
     CREATE INDEX IF NOT EXISTS idx_post_ai_results_post ON post_ai_opportunity_results(post_id);
@@ -1693,6 +1871,7 @@ function initDb() {
   fixPreviouslyLocalParsedUtcTimestamps();
   normalizeTimestampSchemas();
   migrateTimestampColumns();
+  ensureCrawlStructure();
   restoreRetryablePostsPreviouslyMarkedCompleted();
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_radar_raw_items_normalized_url
@@ -1700,13 +1879,113 @@ function initDb() {
   `);
 }
 
-function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1) {
+function syncSourcePrimaryPageUrl(sourceId) {
+  const primary = selectPreferredPrimaryPage(sourceId, true);
+  if (!primary) return null;
+
+  try {
+    db.prepare('UPDATE sources SET url = ? WHERE id = ?').run(primary.url, sourceId);
+  } catch (err) {
+    if (isUniqueConstraintError(err, 'sources', 'url')) {
+      throw new Error('primary_page_url_conflict');
+    }
+    throw err;
+  }
+  if (Number(primary.is_primary) !== 1) {
+    db.prepare('UPDATE crawl_pages SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE source_id = ? AND deleted_at IS NULL')
+      .run(primary.id, sourceId);
+  }
+  return primary;
+}
+
+function ensurePrimaryPageForSource(source) {
+  if (!source || !source.id) return null;
+  const existing = db.prepare(`
+    SELECT *
+    FROM crawl_pages
+    WHERE source_id = ?
+      AND deleted_at IS NULL
+      AND url = ?
+    ORDER BY is_primary DESC, id ASC
+    LIMIT 1
+  `).get(source.id, source.url);
+  const ts = nowTimestamp();
+  if (existing) {
+    if (Number(existing.is_primary) !== 1) {
+      db.prepare('UPDATE crawl_pages SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE source_id = ? AND deleted_at IS NULL')
+        .run(existing.id, source.id);
+    }
+    return existing;
+  }
+
+  db.prepare(`
+    INSERT INTO crawl_pages (source_id, name, url, is_active, is_primary, created_at, updated_at)
+    VALUES (?, ?, ?, 1, 1, ?, ?)
+  `).run(source.id, source.name || '默认入口页', source.url, ts, ts);
+  db.prepare('UPDATE crawl_pages SET is_primary = CASE WHEN id = last_insert_rowid() THEN 1 ELSE 0 END WHERE source_id = ? AND deleted_at IS NULL')
+    .run(source.id);
+  return db.prepare('SELECT * FROM crawl_pages WHERE id = last_insert_rowid()').get();
+}
+
+function ensureSiteForSource(source) {
+  if (!source || !source.id) return null;
+  if (source.site_id) {
+    return db.prepare('SELECT * FROM crawl_sites WHERE id = ?').get(source.site_id) || null;
+  }
+
+  const domainKey = extractDomainKey(source.url) || `source-${source.id}`;
+  let site = db.prepare(`
+    SELECT *
+    FROM crawl_sites
+    WHERE domain_key = ?
+      AND deleted_at IS NULL
+    ORDER BY id ASC
+    LIMIT 1
+  `).get(domainKey);
+  const ts = nowTimestamp();
+  if (!site) {
+    const name = buildSiteNameFromSource(source);
+    const baseUrl = buildSiteBaseUrl(source.url);
+    const info = db.prepare(`
+      INSERT INTO crawl_sites (name, domain_key, base_url, is_active, created_at, updated_at)
+      VALUES (?, ?, ?, 1, ?, ?)
+    `).run(name, domainKey, baseUrl, ts, ts);
+    site = db.prepare('SELECT * FROM crawl_sites WHERE id = ?').get(info.lastInsertRowid);
+  }
+  db.prepare('UPDATE sources SET site_id = ? WHERE id = ?').run(site.id, source.id);
+  return site;
+}
+
+function ensureCrawlStructure() {
+  const sources = db.prepare('SELECT * FROM sources WHERE deleted_at IS NULL ORDER BY id ASC').all();
+  const assignPageId = db.prepare(`
+    -- page_id 仅记录“首次发现这个 URL 的入口页”，不是多入口来源关系表。
+    UPDATE seen_urls
+    SET page_id = ?
+    WHERE source_id = ?
+      AND page_id IS NULL
+  `);
+  for (const source of sources) {
+    ensureSiteForSource(source);
+    const primaryPage = ensurePrimaryPageForSource(source);
+    if (primaryPage) {
+      assignPageId.run(primaryPage.id, source.id);
+      syncSourcePrimaryPageUrl(source.id);
+    }
+  }
+}
+
+function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1, siteId = null) {
   const existing = db.prepare('SELECT * FROM sources WHERE url = ?').get(url);
   if (existing) {
     if (existing.deleted_at) {
       db
-        .prepare('UPDATE sources SET name = ?, max_pages = ?, source_type = ?, observation_delay_hours = ?, discover_page_limit = ?, is_active = 1, deleted_at = NULL WHERE id = ?')
-        .run(name, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit, existing.id);
+        .prepare('UPDATE sources SET name = ?, max_pages = ?, source_type = ?, observation_delay_hours = ?, discover_page_limit = ?, is_active = 1, deleted_at = NULL, site_id = COALESCE(?, site_id) WHERE id = ?')
+        .run(name, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit, siteId, existing.id);
+      const restored = db.prepare('SELECT * FROM sources WHERE id = ?').get(existing.id);
+      if (!siteId) ensureSiteForSource(restored);
+      ensurePrimaryPageForSource(restored);
+      syncSourcePrimaryPageUrl(restored.id);
       return {
         ...db.prepare('SELECT * FROM sources WHERE id = ?').get(existing.id),
         restored: true,
@@ -1719,8 +1998,12 @@ function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observation
     };
   }
 
-  const stmt = db.prepare('INSERT INTO sources (name, url, max_pages, source_type, observation_delay_hours, discover_page_limit) VALUES (?, ?, ?, ?, ?, ?)');
-  const info = stmt.run(name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
+  const stmt = db.prepare('INSERT INTO sources (site_id, name, url, max_pages, source_type, observation_delay_hours, discover_page_limit) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const info = stmt.run(siteId, name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
+  const inserted = db.prepare('SELECT * FROM sources WHERE id = ?').get(info.lastInsertRowid);
+  if (!siteId) ensureSiteForSource(inserted);
+  ensurePrimaryPageForSource(inserted);
+  syncSourcePrimaryPageUrl(inserted.id);
   return {
     ...db.prepare('SELECT * FROM sources WHERE id = ?').get(info.lastInsertRowid),
     restored: false,
@@ -1731,6 +2014,21 @@ function getSources() {
   return db.prepare(`
     SELECT
       s.*,
+      cs.name AS site_name,
+      cs.domain_key AS site_domain_key,
+      cs.is_active AS site_is_active,
+      COUNT(DISTINCT cp.id) AS page_count,
+      (
+        SELECT cp2.url
+        FROM crawl_pages cp2
+        WHERE cp2.source_id = s.id
+          AND cp2.deleted_at IS NULL
+        ORDER BY (CASE WHEN cp2.is_active != 0 AND cp2.is_primary = 1 THEN 0
+          WHEN cp2.is_active != 0 THEN 1
+          WHEN cp2.is_primary = 1 THEN 2
+          ELSE 3 END), cp2.created_at ASC, cp2.id ASC
+        LIMIT 1
+      ) AS primary_page_url,
       COUNT(DISTINCT su.url) AS seen_url_count,
       COUNT(DISTINCT CASE WHEN su.status = 'observing' THEN su.url END) AS observed_url_count,
       COUNT(DISTINCT CASE
@@ -1741,6 +2039,8 @@ function getSources() {
       COUNT(DISTINCT p.id) AS post_count,
       COUNT(DISTINCT CASE WHEN p.is_valuable = 1 THEN p.id END) AS valuable_post_count
     FROM sources s
+    LEFT JOIN crawl_sites cs ON cs.id = s.site_id AND cs.deleted_at IS NULL
+    LEFT JOIN crawl_pages cp ON cp.source_id = s.id AND cp.deleted_at IS NULL
     LEFT JOIN seen_urls su ON su.source_id = s.id
     LEFT JOIN posts p ON p.source_id = s.id
     WHERE s.deleted_at IS NULL
@@ -1750,7 +2050,256 @@ function getSources() {
 }
 
 function getSourceById(id) {
-  return db.prepare('SELECT * FROM sources WHERE id = ? AND deleted_at IS NULL').get(id);
+  return db.prepare(`
+    SELECT
+      s.*,
+      cs.name AS site_name,
+      cs.domain_key AS site_domain_key,
+      cs.is_active AS site_is_active,
+      (
+        SELECT COUNT(*)
+        FROM crawl_pages cp
+        WHERE cp.source_id = s.id
+          AND cp.deleted_at IS NULL
+      ) AS page_count,
+      (
+        SELECT cp.url
+        FROM crawl_pages cp
+        WHERE cp.source_id = s.id
+          AND cp.deleted_at IS NULL
+        ORDER BY (CASE WHEN cp.is_active != 0 AND cp.is_primary = 1 THEN 0
+          WHEN cp.is_active != 0 THEN 1
+          WHEN cp.is_primary = 1 THEN 2
+          ELSE 3 END), cp.created_at ASC, cp.id ASC
+        LIMIT 1
+      ) AS primary_page_url
+    FROM sources s
+    LEFT JOIN crawl_sites cs ON cs.id = s.site_id AND cs.deleted_at IS NULL
+    WHERE s.id = ?
+      AND s.deleted_at IS NULL
+  `).get(id);
+}
+
+function listCrawlSites() {
+  return db.prepare(`
+    SELECT
+      cs.*,
+      COUNT(DISTINCT s.id) AS profile_count,
+      COUNT(DISTINCT cp.id) AS page_count
+    FROM crawl_sites cs
+    LEFT JOIN sources s ON s.site_id = cs.id AND s.deleted_at IS NULL
+    LEFT JOIN crawl_pages cp ON cp.source_id = s.id AND cp.deleted_at IS NULL
+    WHERE cs.deleted_at IS NULL
+    GROUP BY cs.id
+    ORDER BY cs.created_at DESC, cs.id DESC
+  `).all();
+}
+
+function getCrawlSiteById(id) {
+  return db.prepare('SELECT * FROM crawl_sites WHERE id = ? AND deleted_at IS NULL').get(id);
+}
+
+function createCrawlSite({ name, base_url = '' }) {
+  const trimmedName = String(name || '').trim();
+  if (!trimmedName) throw new Error('site name is required');
+  const domainKey = extractDomainKey(base_url) || trimmedName.toLowerCase();
+  const ts = nowTimestamp();
+  const info = db.prepare(`
+    INSERT INTO crawl_sites (name, domain_key, base_url, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, 1, ?, ?)
+  `).run(trimmedName, domainKey, String(base_url || '').trim(), ts, ts);
+  return getCrawlSiteById(info.lastInsertRowid);
+}
+
+function updateCrawlSite(id, data = {}) {
+  const existing = getCrawlSiteById(id);
+  if (!existing) return null;
+  const nextName = Object.prototype.hasOwnProperty.call(data, 'name') ? String(data.name || '').trim() : existing.name;
+  const nextBaseUrl = Object.prototype.hasOwnProperty.call(data, 'base_url')
+    ? String(data.base_url || '').trim()
+    : String(existing.base_url || '');
+  const nextIsActive = Object.prototype.hasOwnProperty.call(data, 'is_active')
+    ? (data.is_active ? 1 : 0)
+    : existing.is_active;
+  const nextDomainKey = extractDomainKey(nextBaseUrl) || String(existing.domain_key || '').trim() || nextName.toLowerCase();
+  db.prepare(`
+    UPDATE crawl_sites
+    SET name = ?, domain_key = ?, base_url = ?, is_active = ?, updated_at = ?
+    WHERE id = ?
+  `).run(nextName, nextDomainKey, nextBaseUrl, nextIsActive, nowTimestamp(), id);
+  return getCrawlSiteById(id);
+}
+
+function deleteCrawlSite(id) {
+  return db.transaction((siteId) => {
+    const ts = nowTimestamp();
+    db.prepare('UPDATE crawl_sites SET deleted_at = ?, is_active = 0, updated_at = ? WHERE id = ?').run(ts, ts, siteId);
+    db.prepare('UPDATE sources SET deleted_at = ?, is_active = 0 WHERE site_id = ?').run(ts, siteId);
+    db.prepare('UPDATE crawl_pages SET deleted_at = ?, is_active = 0, updated_at = ? WHERE source_id IN (SELECT id FROM sources WHERE site_id = ?)').run(ts, ts, siteId);
+    return { deletedSiteId: siteId };
+  })(id);
+}
+
+function createProfile(siteId, data = {}) {
+  const site = getCrawlSiteById(siteId);
+  if (!site) throw new Error('site_not_found');
+  const profile = addSource(
+    data.name,
+    data.url,
+    data.analyzeLimit,
+    data.sourceType,
+    data.observationDelayHours,
+    data.discoverPageLimit,
+    siteId,
+  );
+  return getSourceById(profile.id);
+}
+
+function updateProfile(id, data = {}) {
+  const source = getSourceById(id);
+  if (!source) return null;
+  const nextName = Object.prototype.hasOwnProperty.call(data, 'name') ? String(data.name || '').trim() : source.name;
+  const nextSourceType = Object.prototype.hasOwnProperty.call(data, 'source_type') ? data.source_type : source.source_type;
+  const nextIsActive = Object.prototype.hasOwnProperty.call(data, 'is_active') ? (data.is_active ? 1 : 0) : source.is_active;
+  const nextSiteId = Object.prototype.hasOwnProperty.call(data, 'site_id') ? Number(data.site_id) : source.site_id;
+  db.prepare(`
+    UPDATE sources
+    SET name = ?, source_type = ?, is_active = ?, site_id = ?
+    WHERE id = ?
+  `).run(nextName, nextSourceType, nextIsActive, nextSiteId || null, id);
+  return getSourceById(id);
+}
+
+function listPagesBySourceId(sourceId) {
+  return db.prepare(`
+    SELECT
+      cp.*,
+      COUNT(DISTINCT CASE WHEN su.status = 'observing' THEN su.url END) AS observed_url_count,
+      COUNT(DISTINCT CASE
+        WHEN su.status = 'observing'
+          AND (su.discovered_at + COALESCE(s.observation_delay_hours, 24) * 3600000) <= (unixepoch('now') * 1000)
+        THEN su.url
+      END) AS due_observed_url_count,
+      COUNT(DISTINCT su.url) AS seen_url_count
+    FROM crawl_pages cp
+    JOIN sources s ON s.id = cp.source_id
+    LEFT JOIN seen_urls su ON su.page_id = cp.id
+    WHERE cp.source_id = ?
+      AND cp.deleted_at IS NULL
+    GROUP BY cp.id
+    ORDER BY cp.is_primary DESC, cp.created_at ASC, cp.id ASC
+  `).all(sourceId);
+}
+
+function getCrawlPageById(id) {
+  return db.prepare(`
+    SELECT cp.*, s.name AS source_name, s.site_id, s.source_type, s.max_pages, s.discover_page_limit, s.observation_delay_hours
+    FROM crawl_pages cp
+    JOIN sources s ON s.id = cp.source_id
+    WHERE cp.id = ?
+      AND cp.deleted_at IS NULL
+      AND s.deleted_at IS NULL
+  `).get(id);
+}
+
+function createCrawlPage(sourceId, data = {}) {
+  const source = getSourceById(sourceId);
+  if (!source) throw new Error('source_not_found');
+  const ts = nowTimestamp();
+  const isPrimary = data.is_primary ? 1 : 0;
+  const info = db.prepare(`
+    INSERT INTO crawl_pages (source_id, name, url, is_active, is_primary, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    sourceId,
+    String(data.name || '').trim() || `${source.name} 页面`,
+    String(data.url || '').trim(),
+    Object.prototype.hasOwnProperty.call(data, 'is_active') ? (data.is_active ? 1 : 0) : 1,
+    isPrimary,
+    ts,
+    ts,
+  );
+  if (isPrimary) {
+    db.prepare('UPDATE crawl_pages SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE source_id = ? AND deleted_at IS NULL')
+      .run(info.lastInsertRowid, sourceId);
+  }
+  const page = getCrawlPageById(info.lastInsertRowid);
+  syncSourcePrimaryPageUrl(sourceId);
+  return page;
+}
+
+function updateCrawlPage(id, data = {}) {
+  const page = getCrawlPageById(id);
+  if (!page) return null;
+  const nextName = Object.prototype.hasOwnProperty.call(data, 'name') ? String(data.name || '').trim() : page.name;
+  const nextUrl = Object.prototype.hasOwnProperty.call(data, 'url') ? String(data.url || '').trim() : page.url;
+  const nextIsActive = Object.prototype.hasOwnProperty.call(data, 'is_active') ? (data.is_active ? 1 : 0) : page.is_active;
+  const nextIsPrimary = Object.prototype.hasOwnProperty.call(data, 'is_primary') ? (data.is_primary ? 1 : 0) : page.is_primary;
+  const activePageCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM crawl_pages
+    WHERE source_id = ?
+      AND deleted_at IS NULL
+      AND is_active != 0
+      AND id != ?
+  `).get(page.source_id, id).count;
+  if (Number(page.is_active) !== 0 && nextIsActive === 0 && activePageCount <= 0) {
+    throw new Error('cannot_disable_last_active_page');
+  }
+  db.prepare(`
+    UPDATE crawl_pages
+    SET name = ?, url = ?, is_active = ?, is_primary = ?, updated_at = ?
+    WHERE id = ?
+  `).run(nextName, nextUrl, nextIsActive, nextIsPrimary, nowTimestamp(), id);
+  if (nextIsPrimary) {
+    db.prepare('UPDATE crawl_pages SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE source_id = ? AND deleted_at IS NULL')
+      .run(id, page.source_id);
+  }
+  syncSourcePrimaryPageUrl(page.source_id);
+  return getCrawlPageById(id);
+}
+
+function deleteCrawlPage(id) {
+  const page = getCrawlPageById(id);
+  if (!page) return { deleted: 0 };
+  const remainingCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM crawl_pages
+    WHERE source_id = ?
+      AND deleted_at IS NULL
+  `).get(page.source_id).count;
+  if (Number(remainingCount) <= 1) {
+    throw new Error('cannot_delete_last_page');
+  }
+  db.prepare('UPDATE crawl_pages SET deleted_at = ?, is_active = 0, updated_at = ? WHERE id = ?').run(nowTimestamp(), nowTimestamp(), id);
+  syncSourcePrimaryPageUrl(page.source_id);
+  return { deleted: 1 };
+}
+
+function getSourcePrimaryPage(sourceId) {
+  return selectPreferredPrimaryPage(sourceId, true);
+}
+
+function getCrawlSitesTree() {
+  const sites = listCrawlSites();
+  const profiles = getSources();
+  const pagesBySourceId = new Map();
+  for (const profile of profiles) {
+    pagesBySourceId.set(profile.id, listPagesBySourceId(profile.id));
+  }
+  return sites.map((site) => ({
+    ...site,
+    profiles: profiles
+      .filter((profile) => Number(profile.site_id) === Number(site.id))
+      .map((profile) => ({
+        ...profile,
+        pages: pagesBySourceId.get(profile.id) || [],
+      })),
+  }));
+}
+
+function listEnabledPagesBySourceId(sourceId) {
+  return listPagesBySourceId(sourceId).filter((page) => Number(page.is_active) !== 0);
 }
 
 function toggleSource(id, isActive) {
@@ -1816,7 +2365,9 @@ function clearSourceCollectedData(sourceId) {
 
 function deleteSource(sourceId) {
   const deleteData = db.transaction((id) => {
-    const result = db.prepare('UPDATE sources SET deleted_at = ? WHERE id = ?').run(nowTimestamp(), id);
+    const ts = nowTimestamp();
+    const result = db.prepare('UPDATE sources SET deleted_at = ?, is_active = 0 WHERE id = ?').run(ts, id);
+    db.prepare('UPDATE crawl_pages SET deleted_at = ?, is_active = 0, updated_at = ? WHERE source_id = ?').run(ts, ts, id);
 
     return {
       softDeletedSources: result.changes,
@@ -1860,7 +2411,7 @@ function resetDatabase() {
   return reset();
 }
 
-function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20, urlKeyword = '') {
+function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20, urlKeyword = '', pageId = null) {
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
   const offset = (safePage - 1) * safePageSize;
@@ -1869,6 +2420,7 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20, urlKeyword = 
     sourceId,
     limit: safePageSize,
     offset,
+    pageId: pageId ? Number(pageId) : null,
   };
 
   const baseCte = `
@@ -1878,6 +2430,7 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20, urlKeyword = 
         COALESCE(processed_at, seen_at, discovered_at) AS collected_at
       FROM seen_urls
       WHERE source_id = @sourceId
+      ${pageId ? 'AND page_id = @pageId' : ''}
       ${keyword ? "AND url LIKE @urlKeyword ESCAPE '\\'" : ''}
     )
   `;
@@ -1901,6 +2454,7 @@ function getSourceCollectedUrls(sourceId, page = 1, pageSize = 20, urlKeyword = 
         g.collected_at,
         su.status AS url_status,
         su.post_id,
+        su.page_id,
         su.processed_at,
         su.analyze_attempts,
         su.clean_empty_attempts,
@@ -1932,7 +2486,7 @@ function urlObserved(url) {
   return Boolean(row);
 }
 
-function addObservedUrls(sourceId, urls) {
+function addObservedUrls(sourceId, urls, pageId = null) {
   if (!Array.isArray(urls) || urls.length === 0) {
     return {
       added: 0,
@@ -1941,10 +2495,11 @@ function addObservedUrls(sourceId, urls) {
   }
 
   const insert = db.prepare(`
+    -- page_id 记录首次把该 URL 放入观察池的入口页。
     INSERT OR IGNORE INTO seen_urls
-      (url, source_id, seen_at, status, discovered_at)
+      (url, source_id, page_id, seen_at, status, discovered_at)
     VALUES
-      (?, ?, ?, 'observing', ?)
+      (?, ?, ?, ?, 'observing', ?)
   `);
 
   const insertMany = db.transaction((items) => {
@@ -1952,7 +2507,7 @@ function addObservedUrls(sourceId, urls) {
     const addedUrls = [];
     for (const url of items) {
       const now = nowTimestamp();
-      const changes = insert.run(url, sourceId, now, now).changes;
+      const changes = insert.run(url, sourceId, pageId, now, now).changes;
       if (changes > 0) {
         added += changes;
         addedUrls.push(url);
@@ -1972,7 +2527,7 @@ function addObservedUrls(sourceId, urls) {
   };
 }
 
-function getDueObservedUrls(sourceId, limit, observationDelayHours = 24) {
+function getDueObservedUrls(sourceId, limit, observationDelayHours = 24, pageId = null) {
   const safeLimit = Math.max(0, Number(limit) || 0);
   if (safeLimit === 0) return [];
   const safeDelayHours = Math.max(0, Number(observationDelayHours) || 0);
@@ -1984,6 +2539,7 @@ function getDueObservedUrls(sourceId, limit, observationDelayHours = 24) {
       (discovered_at + @delayHours * 3600000) AS due_at
     FROM seen_urls
     WHERE source_id = @sourceId
+      ${pageId ? 'AND page_id = @pageId' : ''}
       AND status = 'observing'
       AND (discovered_at + @delayHours * 3600000) <= @now
       AND NOT EXISTS (
@@ -1996,6 +2552,7 @@ function getDueObservedUrls(sourceId, limit, observationDelayHours = 24) {
     LIMIT @limit
   `).all({
     sourceId,
+    pageId: pageId ? Number(pageId) : null,
     delayHours: safeDelayHours,
     now: nowTimestamp(),
     limit: safeLimit,
@@ -2019,6 +2576,12 @@ function markObservedUrlRetry(url, error) {
         last_error = ?
     WHERE url = ?
   `).run(String(error || '').slice(0, 500), String(url || ''));
+}
+
+function getPageCollectedUrls(pageId, page = 1, pageSize = 20, urlKeyword = '') {
+  const crawlPage = getCrawlPageById(pageId);
+  if (!crawlPage) return null;
+  return getSourceCollectedUrls(crawlPage.source_id, page, pageSize, urlKeyword, crawlPage.id);
 }
 
 function markObservedUrlAnalyzeAttempt(url) {
@@ -2066,39 +2629,43 @@ function markObservedUrlCleanEmpty(url, message, maxRetries = 3) {
   return { attempts, terminated: shouldTerminate };
 }
 
-function recoverObservedUrl(sourceId, url) {
+function recoverObservedUrl(sourceId, url, pageId = null) {
   return db.prepare(`
     UPDATE seen_urls
     SET source_id = COALESCE(source_id, ?),
+        page_id = COALESCE(page_id, ?),
         status = 'observing',
         processed_at = NULL,
         terminal_reason = NULL,
         clean_empty_attempts = 0,
         last_error = ''
     WHERE url = ?
-  `).run(sourceId, String(url || ''));
+      ${pageId ? 'AND page_id = ?' : ''}
+  `).run(...(pageId ? [sourceId, pageId, String(url || ''), pageId] : [sourceId, pageId, String(url || '')]));
 }
 
-function deleteObservedUrl(sourceId, url) {
+function deleteObservedUrl(sourceId, url, pageId = null) {
   return db.prepare(`
     DELETE FROM seen_urls
     WHERE source_id = ?
+      ${pageId ? 'AND page_id = ?' : ''}
       AND url = ?
       AND status = 'observing'
       AND post_id IS NULL
-  `).run(sourceId, url);
+  `).run(...(pageId ? [sourceId, pageId, url] : [sourceId, url]));
 }
 
-function markUrlsSeen(urls, sourceId) {
+function markUrlsSeen(urls, sourceId, pageId = null) {
   if (!Array.isArray(urls) || urls.length === 0) return;
 
   const stmt = db.prepare(`
     INSERT INTO seen_urls
-      (url, source_id, seen_at, status, discovered_at, processed_at)
+      (url, source_id, page_id, seen_at, status, discovered_at, processed_at)
     VALUES
-      (?, ?, ?, 'processed', ?, ?)
+      (?, ?, ?, ?, 'processed', ?, ?)
     ON CONFLICT(url) DO UPDATE SET
       source_id = COALESCE(seen_urls.source_id, excluded.source_id),
+      page_id = COALESCE(seen_urls.page_id, excluded.page_id),
       status = 'processed',
       processed_at = COALESCE(seen_urls.processed_at, excluded.processed_at),
       last_error = NULL
@@ -2106,7 +2673,7 @@ function markUrlsSeen(urls, sourceId) {
   const insertMany = db.transaction((items) => {
     for (const url of items) {
       const now = nowTimestamp();
-      stmt.run(url, sourceId, now, now, now);
+      stmt.run(url, sourceId, pageId, now, now, now);
     }
   });
 
@@ -4655,9 +5222,17 @@ module.exports = {
   initDb,
   getAppSetting,
   setAppSetting,
+  listCrawlSites,
+  getCrawlSiteById,
+  createCrawlSite,
+  updateCrawlSite,
+  deleteCrawlSite,
+  getCrawlSitesTree,
   addSource,
   getSources,
   getSourceById,
+  createProfile,
+  updateProfile,
   toggleSource,
   updateSourceMaxPages,
   updateSourceCrawlSettings,
@@ -4666,8 +5241,16 @@ module.exports = {
   updateSourceAnalyzeStats,
   clearSourceCollectedData,
   deleteSource,
+  listPagesBySourceId,
+  listEnabledPagesBySourceId,
+  getSourcePrimaryPage,
+  getCrawlPageById,
+  createCrawlPage,
+  updateCrawlPage,
+  deleteCrawlPage,
   resetDatabase,
   getSourceCollectedUrls,
+  getPageCollectedUrls,
   urlSeen,
   urlObserved,
   addObservedUrls,

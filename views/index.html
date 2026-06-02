@@ -281,6 +281,183 @@
       font-size: 20px;
     }
 
+    .compact-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .manage-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .manage-toolbar h2,
+    .manage-toolbar h3 {
+      margin: 0;
+    }
+
+    .manage-toolbar p {
+      margin: 0;
+    }
+
+    .compact-card {
+      gap: 10px;
+      padding: 14px 16px;
+      cursor: default;
+    }
+
+    .site-card {
+      gap: 14px;
+    }
+
+    .site-summary,
+    .profile-summary-bar,
+    .page-manager-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .summary-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .summary-title {
+      font-weight: 700;
+      font-size: 18px;
+    }
+
+    .summary-metrics {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .metric-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border: 1px solid rgba(222, 208, 184, 0.9);
+      border-radius: 999px;
+      background: rgba(255, 248, 232, 0.9);
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.2;
+    }
+
+    .metric-chip strong {
+      color: var(--ink);
+      font-size: 14px;
+    }
+
+    .site-expand-area {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(222, 208, 184, 0.7);
+    }
+
+    .profile-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .profile-row {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px 16px;
+      border: 1px solid rgba(222, 208, 184, 0.9);
+      border-radius: 8px;
+      background: rgba(255, 253, 246, 0.85);
+    }
+
+    .profile-row.selected {
+      border-color: var(--clay);
+      box-shadow: inset 0 0 0 2px rgba(184, 92, 56, 0.12);
+    }
+
+    .profile-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .settings-grid,
+    .form-grid {
+      display: grid;
+      gap: 12px;
+    }
+
+    .settings-grid {
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    }
+
+    .form-grid.two {
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    }
+
+    .compact-table-wrap {
+      overflow-x: auto;
+    }
+
+    .compact-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    .compact-table th,
+    .compact-table td {
+      padding: 10px 8px;
+      border-bottom: 1px solid rgba(222, 208, 184, 0.9);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .compact-table th {
+      color: var(--muted);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .compact-table td .actions,
+    .compact-table td .row {
+      gap: 6px;
+    }
+
+    .page-url {
+      display: inline-block;
+      max-width: 360px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: bottom;
+    }
+
+    .modal .section {
+      margin-bottom: 0;
+      box-shadow: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+    }
+
     .summary,
     .risk,
     .meta {
@@ -1046,26 +1223,17 @@
       </div>
 
       <div class="section">
-        <h2>采集源管理</h2>
-        <form id="sourceForm">
-          <input name="name" placeholder="名称" required>
-          <input name="url" placeholder="URL" required>
-          <select name="sourceType" title="来源类型">
-            <option value="auto" selected>auto</option>
-            <option value="forum">forum</option>
-            <option value="job">job</option>
-            <option value="product">product</option>
-            <option value="reddit">reddit</option>
-            <option value="trend">trend</option>
-            <option value="unknown">unknown</option>
-          </select>
-          <span class="filter-field"><span class="meta">发现帖子上限</span><input name="discoverPageLimit" type="number" min="0" step="1" value="1" title="每次最多把多少个帖子 URL 加入观察池"></span>
-          <span class="filter-field"><span class="meta">分析帖子上限</span><input name="analyzeLimit" type="number" min="0" step="1" value="3" title="每次从观察池取出多少个到期帖子进行实际采集和 AI 分析"></span>
-          <span class="filter-field"><span class="meta">复查小时数</span><input name="observationDelayHours" type="number" min="0" step="0.5" value="24" title="发现帖子后等待多少小时再分析"></span>
-          <button type="submit" id="sourceSubmitBtn">新增采集源</button>
-        </form>
+        <div class="manage-toolbar">
+          <div>
+            <h2>采集管理</h2>
+            <p class="meta">默认按网站折叠展示；展开后只看规则组摘要，页面管理单独在弹窗里处理。</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="openCreateSiteBtn">新增网站</button>
+          </div>
+        </div>
         <div id="sourceNotice" class="notice"></div>
-        <div id="sourceList" class="grid" style="margin-top: 14px;"></div>
+        <div id="sourceList" class="compact-stack" style="margin-top: 14px;"></div>
       </div>
 
       <div class="section">
@@ -1586,6 +1754,97 @@
     </div>
   </div>
 
+  <div id="siteModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="siteModalTitle">
+    <div class="modal">
+      <h3 id="siteModalTitle">新增网站</h3>
+      <form id="sourceForm" class="form-grid" style="margin-top: 14px;">
+        <input name="name" placeholder="网站名称" required>
+        <input name="base_url" placeholder="base_url（可选，用于按域名分组展示）">
+        <div class="actions">
+          <button type="submit" id="sourceSubmitBtn">保存网站</button>
+          <button type="button" class="secondary" id="cancelSiteBtn">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="profileModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+    <div class="modal wide">
+      <h3 id="profileModalTitle">新增规则组</h3>
+      <p id="profileModalSummary" class="meta"></p>
+      <form id="profileForm" class="form-grid" style="margin-top: 14px;">
+        <div class="form-grid two">
+          <input name="name" placeholder="规则组名称" required>
+          <input name="url" placeholder="默认入口 URL" required>
+          <select name="sourceType" title="来源类型">
+            <option value="auto" selected>auto</option>
+            <option value="forum">forum</option>
+            <option value="job">job</option>
+            <option value="product">product</option>
+            <option value="reddit">reddit</option>
+            <option value="trend">trend</option>
+            <option value="unknown">unknown</option>
+          </select>
+          <span class="filter-field"><span class="meta">发现上限</span><input name="discoverPageLimit" type="number" min="0" step="1" value="1"></span>
+          <span class="filter-field"><span class="meta">分析总上限</span><input name="analyzeLimit" type="number" min="0" step="1" value="3"></span>
+          <span class="filter-field"><span class="meta">复查小时</span><input name="observationDelayHours" type="number" min="0" step="0.5" value="24"></span>
+        </div>
+        <div class="actions">
+          <button type="submit" id="profileSubmitBtn">保存规则组</button>
+          <button type="button" class="secondary" id="cancelProfileBtn">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="profileSettingsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="profileSettingsTitle">
+    <div class="modal">
+      <h3 id="profileSettingsTitle">规则组设置</h3>
+      <p id="profileSettingsSummary" class="meta"></p>
+      <form id="profileSettingsForm" class="form-grid" style="margin-top: 14px;">
+        <div class="settings-grid">
+          <span class="filter-field"><span class="meta">发现上限</span><input name="discoverPageLimit" type="number" min="0" step="1" required></span>
+          <span class="filter-field"><span class="meta">分析总上限</span><input name="maxPages" type="number" min="0" step="1" required></span>
+          <span class="filter-field"><span class="meta">复查小时</span><input name="observationDelayHours" type="number" min="0" step="0.5" required></span>
+        </div>
+        <div class="actions">
+          <button type="submit" id="profileSettingsSubmitBtn">保存设置</button>
+          <button type="button" class="secondary" id="cancelProfileSettingsBtn">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="pageManagerModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pageManagerTitle">
+    <div class="modal wide">
+      <div class="page-manager-toolbar">
+        <div>
+          <h3 id="pageManagerTitle">页面管理</h3>
+          <p id="pageManagerSummary" class="meta"></p>
+        </div>
+        <div class="actions">
+          <button type="button" class="secondary" id="openPageFormBtn">新增入口页</button>
+          <button type="button" id="closePageManagerBtn">关闭</button>
+        </div>
+      </div>
+      <form id="pageForm" class="form-grid" style="display: none; margin-top: 14px;">
+        <div class="form-grid two">
+          <input name="name" placeholder="页面名称" required>
+          <input name="url" placeholder="入口 URL" required>
+          <label class="row">
+            <input name="is_primary" type="checkbox">
+            <span>设为主入口</span>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit" id="pageSubmitBtn">保存入口页</button>
+          <button type="button" class="secondary" id="cancelPageFormBtn">取消</button>
+        </div>
+      </form>
+      <div id="pageManagerList" style="margin-top: 14px;"></div>
+    </div>
+  </div>
+
   <div id="opportunityRejectModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityRejectTitle">
     <div class="modal wide">
       <h3 id="opportunityRejectTitle">保存不合适理由</h3>
@@ -1655,8 +1914,16 @@
   <script>
     const state = {
       activeTab: 'opportunities',
+      crawlSites: [],
+      expandedSiteIds: [],
       sources: [],
       selectedSource: null,
+      selectedPageBySourceId: {},
+      profileFormSiteId: null,
+      activePageManagerProfileId: null,
+      pageFormProfileId: null,
+      pageEditId: null,
+      profileSettingsId: null,
       urlReplaceRules: [],
       cleanRules: [],
       crawling: false,
@@ -1664,7 +1931,10 @@
       preflightTaskId: null,
       clearTargetSource: null,
       discoverTestSource: null,
+      discoverTestPage: null,
       urlListSource: null,
+      urlListScope: 'profile',
+      urlListTargetPage: null,
       urlListPage: 1,
       urlListPageSize: 20,
       urlListKeyword: '',
@@ -4624,7 +4894,12 @@ uniqueLinks`;
     async function loadSources() {
       $('#sourceList').innerHTML = '<div class="empty">正在加载采集源...</div>';
       try {
-        state.sources = await api('/api/sources');
+        const [sources, crawlSites] = await Promise.all([
+          api('/api/sources'),
+          api('/api/crawl-sites/tree'),
+        ]);
+        state.sources = sources;
+        state.crawlSites = crawlSites;
         if (state.selectedSource) {
           state.selectedSource = state.sources.find((item) => item.id === state.selectedSource.id) || null;
         }
@@ -4637,47 +4912,147 @@ uniqueLinks`;
     }
 
     function renderCrawlTriggerButtons() {
-      const activeSources = state.sources.filter((source) => source.is_active !== 0);
-      const activeSourceCount = activeSources.length;
-      const dueAnalyzeCount = activeSources.reduce((sum, source) => {
-        const dueCount = Math.max(0, Number(source.due_observed_url_count || 0));
-        const analyzeLimit = Math.max(0, Math.floor(Number(source.max_pages ?? 3) || 0));
-        return sum + Math.min(dueCount, analyzeLimit);
+      const activeSites = state.crawlSites.filter((site) => Number(site.is_active) !== 0);
+      const activePageCount = activeSites.reduce((sum, site) => sum + (site.profiles || []).reduce((pageSum, profile) => (
+        pageSum + (Number(profile.is_active) !== 0
+          ? (profile.pages || []).filter((page) => Number(page.is_active) !== 0).length
+          : 0)
+      ), 0), 0);
+      const dueAnalyzeCount = activeSites.reduce((sum, site) => {
+        return sum + (site.profiles || []).reduce((profileSum, profile) => {
+          if (Number(profile.is_active) === 0) return profileSum;
+          const analyzeLimit = Math.max(0, Math.floor(Number(profile.max_pages ?? 3) || 0));
+          const totalProfileDue = (profile.pages || []).reduce((pageSum, page) => (
+            pageSum + (Number(page.is_active) !== 0 ? Math.max(0, Number(page.due_observed_url_count || 0)) : 0)
+          ), 0);
+          return profileSum + Math.min(totalProfileDue, analyzeLimit);
+        }, 0);
       }, 0);
 
-      $('#discoverAllBtn').textContent = `发现全部（${activeSourceCount}个采集源）`;
+      $('#discoverAllBtn').textContent = `发现全部（${activePageCount}个入口页）`;
       $('#analyzeAllBtn').textContent = `分析全部到期帖子（${dueAnalyzeCount}个）`;
     }
 
-    function renderSources() {
-      $('#sourceList').innerHTML = state.sources.length
-        ? state.sources.map((source) => `<div class="source-item ${state.selectedSource?.id === source.id ? 'selected' : ''}" onclick="selectSource(${source.id})">
-            <strong>${escapeHtml(source.name)}</strong>
-            <div><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.url)}</a></div>
-            <div class="meta">观察池：${escapeHtml(source.observed_url_count || 0)} | 到期：${escapeHtml(source.due_observed_url_count || 0)} | 已见URL：${escapeHtml(source.seen_url_count || 0)}</div>
-            <div class="meta">入库帖子：${escapeHtml(source.post_count || 0)} | 有价值：${escapeHtml(source.valuable_post_count || 0)}</div>
-            <div class="meta">来源类型：${escapeHtml(source.source_type || 'auto')} | 发现帖子上限：${escapeHtml(source.discover_page_limit ?? 1)} | 分析帖子上限：${escapeHtml(source.max_pages ?? 3)} | 复查小时数：${escapeHtml(source.observation_delay_hours ?? 24)}</div>
-            <div class="meta">命中率：${Math.round(Number(source.hit_rate || 0) * 100)}% | 最后发现：${escapeHtml(formatDbTime(source.last_discovered_at))} | 最后分析：${escapeHtml(formatDbTime(source.last_analyzed_at || source.last_crawled_at))}</div>
-            <label class="row" onclick="event.stopPropagation()">
+    function getPreferredPage(profile) {
+      const pages = Array.isArray(profile?.pages) ? profile.pages : [];
+      const selectedPageId = state.selectedPageBySourceId[profile?.id];
+      return pages.find((page) => Number(page.id) === Number(selectedPageId))
+        || pages.find((page) => Number(page.is_primary) !== 0)
+        || pages[0]
+        || null;
+    }
+
+    function isSiteExpanded(siteId) {
+      return state.expandedSiteIds.includes(Number(siteId));
+    }
+
+    function toggleSiteExpanded(siteId) {
+      const normalizedId = Number(siteId);
+      if (isSiteExpanded(normalizedId)) {
+        state.expandedSiteIds = state.expandedSiteIds.filter((id) => Number(id) !== normalizedId);
+      } else {
+        state.expandedSiteIds = [...state.expandedSiteIds, normalizedId];
+      }
+      renderSources();
+    }
+
+    function getProfileById(profileId) {
+      return state.crawlSites
+        .flatMap((site) => site.profiles || [])
+        .find((profile) => Number(profile.id) === Number(profileId)) || null;
+    }
+
+    function getPageById(pageId) {
+      return state.crawlSites
+        .flatMap((site) => site.profiles || [])
+        .flatMap((profile) => profile.pages || [])
+        .find((page) => Number(page.id) === Number(pageId)) || null;
+    }
+
+    function renderMetricChip(label, value) {
+      return `<span class="metric-chip"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></span>`;
+    }
+
+    function renderSiteCard(site) {
+      const profiles = Array.isArray(site.profiles) ? site.profiles : [];
+      const siteObserved = profiles.reduce((sum, profile) => sum + Number(profile.observed_url_count || 0), 0);
+      const siteDue = profiles.reduce((sum, profile) => sum + Number(profile.due_observed_url_count || 0), 0);
+      const expanded = isSiteExpanded(site.id);
+      return `<div class="source-item compact-card site-card">
+        <div class="site-summary">
+          <div class="summary-main">
+            <button type="button" class="secondary" onclick="toggleSiteExpanded(${site.id})">${expanded ? '收起' : '展开'}</button>
+            <span class="summary-title">${escapeHtml(site.name)}</span>
+            <span class="status-chip ${site.is_active ? 'success' : 'warning'}">${site.is_active ? '启用中' : '已禁用'}</span>
+            ${site.domain_key ? `<span class="meta">${escapeHtml(site.domain_key)}</span>` : ''}
+          </div>
+          <div class="profile-actions">
+            <label class="row">
+              <input type="checkbox" ${site.is_active ? 'checked' : ''} onchange="toggleSite(${site.id}, this.checked)">
+              <span>启用</span>
+            </label>
+            <button onclick="discoverSite(${site.id}, this)" ${state.crawling ? 'disabled' : ''}>发现</button>
+            <button onclick="analyzeSite(${site.id}, this)" ${state.crawling ? 'disabled' : ''}>分析</button>
+            <button type="button" class="secondary" onclick="openCreateProfileModal(${site.id})">新增规则组</button>
+            <button class="danger" onclick="deleteSite(${site.id})" ${state.crawling ? 'disabled' : ''}>删除</button>
+          </div>
+        </div>
+        <div class="summary-metrics">
+          ${renderMetricChip('规则组', profiles.length)}
+          ${renderMetricChip('页面', site.page_count || 0)}
+          ${renderMetricChip('观察池', siteObserved)}
+          ${renderMetricChip('到期', siteDue)}
+        </div>
+        ${expanded ? `<div class="site-expand-area">
+          <div class="meta">规则组摘要</div>
+          <div class="profile-list">
+            ${profiles.length ? profiles.map((profile) => renderProfileRow(site, profile)).join('') : '<div class="empty">这个网站下还没有规则组。</div>'}
+          </div>
+        </div>` : ''}
+      </div>`;
+    }
+
+    function renderProfileRow(site, source) {
+      const selected = state.selectedSource?.id === source.id;
+      const preferredPage = getPreferredPage(source);
+      return `<div class="profile-row ${selected ? 'selected' : ''}">
+        <div class="profile-summary-bar">
+          <div class="summary-main">
+            <span class="summary-title">${escapeHtml(source.name)}</span>
+            <span class="status-chip ${source.is_active ? 'success' : 'warning'}">${source.is_active ? '启用中' : '已禁用'}</span>
+            <span class="metric-chip"><span>类型</span><strong>${escapeHtml(source.source_type || 'auto')}</strong></span>
+            ${preferredPage ? `<span class="meta">主入口：<a href="${escapeHtml(preferredPage.url)}" target="_blank" rel="noreferrer">${escapeHtml(preferredPage.name || preferredPage.url)}</a></span>` : ''}
+          </div>
+          <div class="profile-actions">
+            <label class="row">
               <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)">
               <span>启用</span>
             </label>
-            <div class="actions" onclick="event.stopPropagation()">
-              <button onclick="discoverSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>发现帖子</button>
-              <button class="secondary" onclick="openDiscoverTestModal(${source.id})" ${state.crawling ? 'disabled' : ''}>测试发现</button>
-              <button onclick="analyzeSource(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>分析到期帖子</button>
-              <button class="secondary" onclick="openSourceUrlsModal(${source.id})">查看采集URL</button>
-              <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空数据</button>
-              <button class="danger" onclick="deleteSource(${source.id})" ${state.crawling ? 'disabled' : ''}>删除采集源</button>
-            </div>
-            <div class="row" onclick="event.stopPropagation()">
-              <span class="filter-field"><span class="meta">发现帖</span><input id="discoverPageLimit-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.discover_page_limit ?? 1)}" title="每次最多把多少个帖子 URL 加入观察池" style="width: 90px;"></span>
-              <span class="filter-field"><span class="meta">分析帖</span><input id="maxPages-${source.id}" type="number" min="0" step="1" value="${escapeHtml(source.max_pages ?? 3)}" title="分析帖子上限" style="width: 90px;"></span>
-              <span class="filter-field"><span class="meta">复查小时</span><input id="observationDelayHours-${source.id}" type="number" min="0" step="0.5" value="${escapeHtml(source.observation_delay_hours ?? 24)}" title="发现帖子后等待多少小时再分析" style="width: 90px;"></span>
-              <button class="secondary" onclick="updateSourceCrawlSettings(${source.id})">保存采集设置</button>
-            </div>
-          </div>`).join('')
-        : '<div class="empty">暂无采集源。</div>';
+            <button type="button" class="secondary" onclick="selectSource(${source.id})">选择规则</button>
+            <button type="button" class="secondary" onclick="openPageManagerModal(${source.id})">页面管理</button>
+            <button onclick="discoverProfile(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>发现</button>
+            <button onclick="analyzeProfile(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>分析</button>
+            <button type="button" class="secondary" onclick="openProfileSettingsModal(${source.id})">设置</button>
+            <button type="button" class="secondary" onclick="openSourceUrlsModal(${source.id})">查看 URL</button>
+            <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空数据</button>
+            <button class="danger" onclick="deleteSource(${source.id})" ${state.crawling ? 'disabled' : ''}>删除</button>
+          </div>
+        </div>
+        <div class="summary-metrics">
+          ${renderMetricChip('页面', source.page_count || 0)}
+          ${renderMetricChip('观察池', source.observed_url_count || 0)}
+          ${renderMetricChip('到期', source.due_observed_url_count || 0)}
+          ${renderMetricChip('发现上限', source.discover_page_limit ?? 1)}
+          ${renderMetricChip('分析总上限', source.max_pages ?? 3)}
+          ${renderMetricChip('复查小时', source.observation_delay_hours ?? 24)}
+        </div>
+      </div>`;
+    }
+
+    function renderSources() {
+      $('#sourceList').innerHTML = state.crawlSites.length
+        ? state.crawlSites.map((site) => renderSiteCard(site)).join('')
+        : '<div class="empty">暂无网站。</div>';
     }
 
     async function selectSource(id) {
@@ -4692,12 +5067,243 @@ uniqueLinks`;
       await Promise.all([loadUrlRules(), loadUrlReplaceRules(), loadCleanRules()]);
     }
 
+    async function toggleSite(id, isActive) {
+      await api(`/api/crawl-sites/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ is_active: isActive }),
+      });
+      await loadSources();
+    }
+
     async function toggleSource(id, isActive) {
       await api(`/api/sources/${id}/toggle`, {
         method: 'POST',
         body: JSON.stringify({ isActive }),
       });
       await loadSources();
+    }
+
+    function openCreateSiteModal() {
+      $('#siteModalTitle').textContent = '新增网站';
+      $('#sourceForm').reset();
+      $('#siteModal').classList.add('active');
+    }
+
+    function closeCreateSiteModal() {
+      $('#siteModal').classList.remove('active');
+      $('#sourceForm').reset();
+    }
+
+    function openCreateProfileModal(siteId) {
+      const site = state.crawlSites.find((item) => Number(item.id) === Number(siteId));
+      if (!site) return;
+      state.profileFormSiteId = Number(siteId);
+      $('#profileModalTitle').textContent = '新增规则组';
+      $('#profileModalSummary').textContent = `网站：${site.name}`;
+      $('#profileForm').reset();
+      $('#profileForm').discoverPageLimit.value = '1';
+      $('#profileForm').analyzeLimit.value = '3';
+      $('#profileForm').observationDelayHours.value = '24';
+      $('#profileModal').classList.add('active');
+    }
+
+    function closeCreateProfileModal() {
+      $('#profileModal').classList.remove('active');
+      $('#profileForm').reset();
+      state.profileFormSiteId = null;
+    }
+
+    function openProfileSettingsModal(profileId) {
+      const profile = state.sources.find((item) => Number(item.id) === Number(profileId));
+      if (!profile) return;
+      state.profileSettingsId = Number(profileId);
+      $('#profileSettingsSummary').textContent = `规则组：${profile.name}`;
+      $('#profileSettingsForm').discoverPageLimit.value = String(profile.discover_page_limit ?? 1);
+      $('#profileSettingsForm').maxPages.value = String(profile.max_pages ?? 3);
+      $('#profileSettingsForm').observationDelayHours.value = String(profile.observation_delay_hours ?? 24);
+      $('#profileSettingsModal').classList.add('active');
+    }
+
+    function closeProfileSettingsModal() {
+      $('#profileSettingsModal').classList.remove('active');
+      $('#profileSettingsForm').reset();
+      state.profileSettingsId = null;
+    }
+
+    function isPageRunnable(site, profile, page) {
+      return !state.crawling
+        && Number(site?.is_active ?? 0) !== 0
+        && Number(profile?.is_active ?? 0) !== 0
+        && Number(page?.is_active ?? 0) !== 0;
+    }
+
+    function renderPageManagerTable(profile) {
+      const site = state.crawlSites.find((item) => Number(item.id) === Number(profile.site_id));
+      const pages = Array.isArray(profile?.pages) ? profile.pages : [];
+      if (!pages.length) return '<div class="empty">这个规则组下还没有入口页。</div>';
+      return `<div class="compact-table-wrap"><table class="compact-table">
+        <thead>
+          <tr>
+            <th>页面名称</th>
+            <th>URL</th>
+            <th>主入口</th>
+            <th>启用</th>
+            <th>观察池</th>
+            <th>到期</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${pages.map((crawlPage) => `<tr>
+            <td>${escapeHtml(crawlPage.name)}</td>
+            <td><a class="page-url" href="${escapeHtml(crawlPage.url)}" target="_blank" rel="noreferrer">${escapeHtml(crawlPage.url)}</a></td>
+            <td>${crawlPage.is_primary ? '<span class="skill">主入口</span>' : '<span class="meta">否</span>'}</td>
+            <td>
+              <label class="row">
+                <input type="checkbox" ${crawlPage.is_active ? 'checked' : ''} onchange="togglePage(${crawlPage.id}, this.checked)">
+                <span>${crawlPage.is_active ? '启用' : '禁用'}</span>
+              </label>
+            </td>
+            <td>${escapeHtml(crawlPage.observed_url_count || 0)}</td>
+            <td>${escapeHtml(crawlPage.due_observed_url_count || 0)}</td>
+            <td>
+              <div class="actions">
+                <button onclick="discoverPage(${crawlPage.id}, this)" ${isPageRunnable(site, profile, crawlPage) ? '' : 'disabled'}>发现</button>
+                <button class="secondary" onclick="openDiscoverTestModal(${profile.id}, ${crawlPage.id})" ${isPageRunnable(site, profile, crawlPage) ? '' : 'disabled'}>测试发现</button>
+                <button onclick="analyzePage(${crawlPage.id}, this)" ${isPageRunnable(site, profile, crawlPage) ? '' : 'disabled'}>分析</button>
+                <button class="secondary" onclick="openSourceUrlsModal(${profile.id}, 1, ${crawlPage.id})">查看 URL</button>
+                <button class="secondary" onclick="editPage(${crawlPage.id})">编辑</button>
+                <button class="secondary" onclick="setPrimaryPage(${crawlPage.id})">设为主入口</button>
+                <button class="danger" onclick="deletePage(${crawlPage.id})">删除</button>
+              </div>
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>`;
+    }
+
+    function openPageManagerModal(profileId) {
+      const profile = getProfileById(profileId);
+      if (!profile) return;
+      state.activePageManagerProfileId = Number(profileId);
+      state.pageFormProfileId = Number(profileId);
+      state.pageEditId = null;
+      $('#pageManagerTitle').textContent = '页面管理';
+      $('#pageManagerSummary').textContent = `规则组：${profile.name} | 页面 ${profile.pages?.length || 0} 个`;
+      closePageForm();
+      $('#pageManagerList').innerHTML = renderPageManagerTable(profile);
+      $('#pageManagerModal').classList.add('active');
+    }
+
+    function closePageManagerModal() {
+      $('#pageManagerModal').classList.remove('active');
+      closePageForm();
+      state.activePageManagerProfileId = null;
+      state.pageFormProfileId = null;
+      state.pageEditId = null;
+      $('#pageManagerList').innerHTML = '';
+    }
+
+    function openCreatePageForm(profileId) {
+      state.pageFormProfileId = Number(profileId);
+      state.pageEditId = null;
+      $('#pageSubmitBtn').textContent = '保存入口页';
+      $('#pageForm').reset();
+      $('#pageForm').style.display = 'grid';
+    }
+
+    function closePageForm() {
+      $('#pageForm').reset();
+      $('#pageForm').style.display = 'none';
+      $('#pageSubmitBtn').textContent = '保存入口页';
+      state.pageEditId = null;
+    }
+
+    async function refreshPageManager() {
+      await loadSources();
+      if (state.activePageManagerProfileId) {
+        const profile = getProfileById(state.activePageManagerProfileId);
+        if (!profile) {
+          closePageManagerModal();
+          return;
+        }
+        $('#pageManagerSummary').textContent = `规则组：${profile.name} | 页面 ${profile.pages?.length || 0} 个`;
+        $('#pageManagerList').innerHTML = renderPageManagerTable(profile);
+      }
+    }
+
+    async function createProfile(siteId, data) {
+      await api(`/api/crawl-sites/${siteId}/profiles`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      await loadSources();
+      showSourceNotice('规则组已新增。');
+    }
+
+    async function createPage(profileId, data) {
+      if (state.pageEditId) {
+        await api(`/api/crawl-pages/${state.pageEditId}`, {
+          method: 'PUT',
+          body: JSON.stringify(data),
+        });
+        showSourceNotice('入口页已更新。');
+      } else {
+        await api(`/api/crawl-profiles/${profileId}/pages`, {
+          method: 'POST',
+          body: JSON.stringify(data),
+        });
+        showSourceNotice('入口页已新增。');
+      }
+      closePageForm();
+      await refreshPageManager();
+    }
+
+    async function editPage(pageId) {
+      const page = getPageById(pageId);
+      if (!page) return;
+      state.pageEditId = Number(pageId);
+      state.pageFormProfileId = Number(page.source_id);
+      $('#pageSubmitBtn').textContent = '保存修改';
+      $('#pageForm').style.display = 'grid';
+      $('#pageForm').name.value = page.name || '';
+      $('#pageForm').url.value = page.url || '';
+      $('#pageForm').is_primary.checked = Number(page.is_primary) !== 0;
+    }
+
+    async function setPrimaryPage(pageId) {
+      await api(`/api/crawl-pages/${pageId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ is_primary: true }),
+      });
+      await refreshPageManager();
+      showSourceNotice('主入口页已更新。');
+    }
+
+    async function togglePage(pageId, isActive) {
+      try {
+        await api(`/api/crawl-pages/${pageId}/toggle`, {
+          method: 'POST',
+          body: JSON.stringify({ isActive }),
+        });
+        await refreshPageManager();
+        showSourceNotice(`入口页已${isActive ? '启用' : '禁用'}。`);
+      } catch (err) {
+        showSourceNotice(`入口页状态更新失败：${err.message}`, 'error');
+        await refreshPageManager();
+      }
+    }
+
+    async function deletePage(pageId) {
+      if (!window.confirm('确认删除这个入口页？')) return;
+      try {
+        await api(`/api/crawl-pages/${pageId}`, { method: 'DELETE' });
+        await refreshPageManager();
+        showSourceNotice('入口页已删除。');
+      } catch (err) {
+        showSourceNotice(`入口页删除失败：${err.message}`, 'error');
+        await refreshPageManager();
+      }
     }
 
     async function updateSourceCrawlSettings(id) {
@@ -4711,7 +5317,16 @@ uniqueLinks`;
         method: 'POST',
         body: JSON.stringify({ analyzeLimit: maxPages, discoverPageLimit, observationDelayHours }),
       });
-      showSourceNotice(`采集设置已更新：发现帖子上限 ${discoverPageLimit}，分析帖子上限 ${maxPages}，复查 ${observationDelayHours} 小时`);
+      showSourceNotice(`采集设置已更新：发现帖子上限 ${discoverPageLimit}，规则组总分析上限 ${maxPages}，复查 ${observationDelayHours} 小时`);
+      await loadSources();
+    }
+
+    async function saveProfileSettings(id, values) {
+      await api(`/api/sources/${id}/crawl-settings`, {
+        method: 'POST',
+        body: JSON.stringify(values),
+      });
+      showSourceNotice(`采集设置已更新：发现帖子上限 ${values.discoverPageLimit}，规则组总分析上限 ${values.analyzeLimit}，复查 ${values.observationDelayHours} 小时`);
       await loadSources();
     }
 
@@ -4719,7 +5334,25 @@ uniqueLinks`;
       const source = state.sources.find((item) => item.id === id);
       if (!source || !window.confirm(`确认删除采集源「${source.name}」？`)) return;
       await api(`/api/sources/${id}`, { method: 'DELETE' });
+      if (state.activePageManagerProfileId === Number(id)) {
+        closePageManagerModal();
+      }
+      if (state.selectedSource?.id === Number(id)) {
+        state.selectedSource = null;
+        $('#ruleArea').style.display = 'none';
+      }
       showSourceNotice(`已隐藏采集源：${source.name}`);
+      await loadSources();
+    }
+
+    async function deleteSite(id) {
+      const site = state.crawlSites.find((item) => Number(item.id) === Number(id));
+      if (!site || !window.confirm(`确认删除网站「${site.name}」及其下全部规则组和页面？`)) return;
+      await api(`/api/crawl-sites/${id}`, { method: 'DELETE' });
+      if (isSiteExpanded(id)) {
+        state.expandedSiteIds = state.expandedSiteIds.filter((siteId) => Number(siteId) !== Number(id));
+      }
+      showSourceNotice(`已删除网站：${site.name}`);
       await loadSources();
     }
 
@@ -4985,10 +5618,14 @@ uniqueLinks`;
       </table>`;
     }
 
-    function openSourceUrlsModal(id, page = 1) {
+    function openSourceUrlsModal(id, page = 1, targetPageId = null) {
       const source = state.sources.find((item) => item.id === id);
       if (!source) return;
       state.urlListSource = source;
+      state.urlListTargetPage = targetPageId
+        ? state.crawlSites.flatMap((site) => site.profiles || []).flatMap((profile) => profile.pages || []).find((item) => Number(item.id) === Number(targetPageId)) || null
+        : null;
+      state.urlListScope = state.urlListTargetPage ? 'page' : 'profile';
       state.urlListPage = page;
       state.urlListKeyword = '';
       $('#sourceUrlsKeywordInput').value = '';
@@ -5001,6 +5638,8 @@ uniqueLinks`;
     function closeSourceUrlsModal() {
       $('#sourceUrlsModal').classList.remove('active');
       state.urlListSource = null;
+      state.urlListTargetPage = null;
+      state.urlListScope = 'profile';
       state.urlListPage = 1;
       state.urlListKeyword = '';
       state.urlListTotalPages = 1;
@@ -5088,12 +5727,17 @@ uniqueLinks`;
       `;
     }
 
-    function openDiscoverTestModal(id) {
+    function openDiscoverTestModal(id, pageId = null) {
       const source = state.sources.find((item) => item.id === id);
       if (!source || state.crawling) return;
+      const profileTree = state.crawlSites.flatMap((site) => site.profiles || []).find((item) => Number(item.id) === Number(id));
+      const selectedPage = pageId
+        ? (profileTree?.pages || []).find((page) => Number(page.id) === Number(pageId))
+        : getPreferredPage(profileTree);
       state.discoverTestSource = source;
-      $('#discoverTestSummary').textContent = `采集源：${source.name}`;
-      $('#discoverTestForm').url.value = source.url || '';
+      state.discoverTestPage = selectedPage || null;
+      $('#discoverTestSummary').textContent = `规则组：${source.name}${selectedPage ? ` | 页面：${selectedPage.name}` : ''}`;
+      $('#discoverTestForm').url.value = selectedPage?.url || source.primary_page_url || source.url || '';
       $('#discoverTestResult').innerHTML = '';
       $('#discoverTestModal').classList.add('active');
     }
@@ -5101,6 +5745,7 @@ uniqueLinks`;
     function closeDiscoverTestModal() {
       $('#discoverTestModal').classList.remove('active');
       state.discoverTestSource = null;
+      state.discoverTestPage = null;
       $('#discoverTestResult').innerHTML = '';
     }
 
@@ -5134,8 +5779,8 @@ uniqueLinks`;
       if (!source) return;
       const keyword = String(state.urlListKeyword || '').trim();
       $('#sourceUrlsSummary').textContent = keyword
-        ? `采集源：${source.name}，关键词：${keyword}，按采集时间从近到远排序。`
-        : `采集源：${source.name}，按采集时间从近到远排序。`;
+        ? `${state.urlListScope === 'page' ? '页面' : '规则组'}：${source.name}，关键词：${keyword}，按采集时间从近到远排序。`
+        : `${state.urlListScope === 'page' ? '页面' : '规则组'}：${source.name}，按采集时间从近到远排序。`;
       $('#sourceUrlsList').innerHTML = '<div class="empty">加载中...</div>';
       const params = new URLSearchParams({
         page: String(page),
@@ -5144,7 +5789,12 @@ uniqueLinks`;
       if (keyword) {
         params.set('urlKeyword', keyword);
       }
-      const data = await api(`/api/sources/${source.id}/collected-urls?${params.toString()}`);
+      if (state.urlListScope === 'page' && state.urlListTargetPage) {
+        params.set('pageId', String(state.urlListTargetPage.id));
+      }
+      const data = await api(`${state.urlListScope === 'page' && state.urlListTargetPage
+        ? `/api/crawl-pages/${state.urlListTargetPage.id}/collected-urls`
+        : `/api/crawl-profiles/${source.id}/collected-urls`}?${params.toString()}`);
       state.urlListPage = data.page;
       state.urlListTotalPages = data.totalPages;
       $('#sourceUrlsList').innerHTML = renderSourceUrlRows(data.items || []);
@@ -5160,7 +5810,7 @@ uniqueLinks`;
 
       await api(`/api/sources/${source.id}/observed-url`, {
         method: 'DELETE',
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url, pageId: state.urlListTargetPage?.id || null }),
       });
       await loadSourceUrls(state.urlListPage);
       await loadSources();
@@ -5171,7 +5821,7 @@ uniqueLinks`;
       if (!source || !url) return;
       await api(`/api/sources/${source.id}/observed-url/recover`, {
         method: 'POST',
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url, pageId: state.urlListTargetPage?.id || null }),
       });
       await loadSourceUrls(state.urlListPage);
       await loadSources();
@@ -5258,12 +5908,36 @@ uniqueLinks`;
       log.innerHTML = '';
     }
 
+    function discoverSite(id, button) {
+      postSse(`/api/crawl/site/${id}/discover`, button);
+    }
+
+    function analyzeSite(id, button) {
+      postSse(`/api/crawl/site/${id}/analyze`, button);
+    }
+
+    function discoverProfile(id, button) {
+      postSse(`/api/crawl/profile/${id}/discover`, button);
+    }
+
+    function analyzeProfile(id, button) {
+      postSse(`/api/crawl/profile/${id}/analyze`, button);
+    }
+
+    function discoverPage(id, button) {
+      postSse(`/api/crawl/page/${id}/discover`, button);
+    }
+
+    function analyzePage(id, button) {
+      postSse(`/api/crawl/page/${id}/analyze`, button);
+    }
+
     function discoverSource(id, button) {
-      postSse(`/api/crawl/source/${id}/discover`, button);
+      discoverProfile(id, button);
     }
 
     function analyzeSource(id, button) {
-      postSse(`/api/crawl/source/${id}/analyze`, button);
+      analyzeProfile(id, button);
     }
 
     async function loadStats() {
@@ -5335,6 +6009,7 @@ uniqueLinks`;
           }),
         });
         closeResetDatabaseModal();
+        state.crawlSites = [];
         state.sources = [];
         state.selectedSource = null;
         renderCrawlTriggerButtons();
@@ -5571,6 +6246,94 @@ uniqueLinks`;
         .catch((err) => showRadarNotice(`加载下一页失败：${err.message}`, 'error'));
     });
 
+    $('#openCreateSiteBtn').addEventListener('click', openCreateSiteModal);
+    $('#cancelSiteBtn').addEventListener('click', closeCreateSiteModal);
+    $('#siteModal').addEventListener('click', (event) => {
+      if (event.target.id === 'siteModal') closeCreateSiteModal();
+    });
+
+    $('#profileForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!state.profileFormSiteId) return;
+      const form = event.currentTarget;
+      const submitBtn = $('#profileSubmitBtn');
+      const data = Object.fromEntries(new FormData(form));
+      submitBtn.disabled = true;
+      submitBtn.textContent = '保存中...';
+      try {
+        await createProfile(state.profileFormSiteId, data);
+        closeCreateProfileModal();
+      } catch (err) {
+        showSourceNotice(`规则组保存失败：${err.message}`, 'error');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '保存规则组';
+      }
+    });
+    $('#cancelProfileBtn').addEventListener('click', closeCreateProfileModal);
+    $('#profileModal').addEventListener('click', (event) => {
+      if (event.target.id === 'profileModal') closeCreateProfileModal();
+    });
+
+    $('#profileSettingsForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!state.profileSettingsId) return;
+      const form = event.currentTarget;
+      const submitBtn = $('#profileSettingsSubmitBtn');
+      const values = {
+        discoverPageLimit: Math.max(0, Math.floor(Number(form.discoverPageLimit.value || 0))),
+        analyzeLimit: Math.max(0, Math.floor(Number(form.maxPages.value || 0))),
+        observationDelayHours: Math.max(0, Number(form.observationDelayHours.value || 0)),
+      };
+      submitBtn.disabled = true;
+      submitBtn.textContent = '保存中...';
+      try {
+        await saveProfileSettings(state.profileSettingsId, values);
+        closeProfileSettingsModal();
+      } catch (err) {
+        showSourceNotice(`规则组设置保存失败：${err.message}`, 'error');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '保存设置';
+      }
+    });
+    $('#cancelProfileSettingsBtn').addEventListener('click', closeProfileSettingsModal);
+    $('#profileSettingsModal').addEventListener('click', (event) => {
+      if (event.target.id === 'profileSettingsModal') closeProfileSettingsModal();
+    });
+
+    $('#openPageFormBtn').addEventListener('click', () => {
+      if (!state.activePageManagerProfileId) return;
+      openCreatePageForm(state.activePageManagerProfileId);
+    });
+    $('#cancelPageFormBtn').addEventListener('click', closePageForm);
+    $('#closePageManagerBtn').addEventListener('click', closePageManagerModal);
+    $('#pageManagerModal').addEventListener('click', (event) => {
+      if (event.target.id === 'pageManagerModal') closePageManagerModal();
+    });
+    $('#pageForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const profileId = state.pageFormProfileId || state.activePageManagerProfileId;
+      if (!profileId) return;
+      const form = event.currentTarget;
+      const submitBtn = $('#pageSubmitBtn');
+      const data = {
+        name: String(form.name.value || '').trim(),
+        url: String(form.url.value || '').trim(),
+        is_primary: form.is_primary.checked,
+      };
+      submitBtn.disabled = true;
+      submitBtn.textContent = '保存中...';
+      try {
+        await createPage(profileId, data);
+      } catch (err) {
+        showSourceNotice(`入口页保存失败：${err.message}`, 'error');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = state.pageEditId ? '保存修改' : '保存入口页';
+      }
+    });
+
     $('#sourceForm').addEventListener('submit', async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -5579,19 +6342,18 @@ uniqueLinks`;
       submitBtn.disabled = true;
       submitBtn.textContent = '保存中...';
       try {
-        const result = await api('/api/sources', {
+        const result = await api('/api/crawl-sites', {
           method: 'POST',
           body: JSON.stringify(data),
         });
-        form.reset();
+        closeCreateSiteModal();
         await loadSources();
-        if (result.source) await selectSource(result.source.id);
-        showSourceNotice(`采集源已保存：${result.source.name}`);
+        showSourceNotice(`网站已保存：${result.site.name}`);
       } catch (err) {
-        showSourceNotice(`采集源保存失败：${err.message}`, 'error');
+        showSourceNotice(`网站保存失败：${err.message}`, 'error');
       } finally {
         submitBtn.disabled = false;
-        submitBtn.textContent = '新增采集源';
+        submitBtn.textContent = '保存网站';
       }
     });
 

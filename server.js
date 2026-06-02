@@ -87,6 +87,14 @@ class TaskCanceledError extends Error {
   }
 }
 
+function normalizeCrawlPageErrorMessage(err) {
+  const message = String(err?.message || err || '');
+  if (message === 'primary_page_url_conflict') return '该 URL 已被其他规则组作为主入口使用';
+  if (message === 'cannot_delete_last_page') return '不能删除最后一个入口页，请先删除整个规则组';
+  if (message === 'cannot_disable_last_active_page') return '不能禁用最后一个启用中的入口页';
+  return message;
+}
+
 class AiRequestTimeoutError extends Error {
   constructor(message = 'AI分析超时') {
     super(message);
@@ -1139,9 +1147,9 @@ function inferSourceType(url) {
   return 'unknown';
 }
 
-function resolveSourceType(source) {
+function resolveSourceType(source, pageUrl = '') {
   const configured = normalizeSourceType(source?.source_type || 'auto');
-  return configured === 'auto' ? inferSourceType(source.url) : configured;
+  return configured === 'auto' ? inferSourceType(pageUrl || source.url) : configured;
 }
 
 function withTimeout(promise, ms, message) {
@@ -1256,10 +1264,37 @@ async function crawlPostPage(page, url) {
 }
 
 function getActiveSources() {
-  return db.getSources().filter((source) => source.is_active !== 0);
+  return db.getSources().filter((source) => source.is_active !== 0 && Number(source.site_is_active ?? 1) !== 0);
 }
 
-async function discoverSourcePosts(source, page, res, task) {
+function isRunnableEntry(source, crawlPage) {
+  return Number(source?.site_is_active ?? 0) !== 0
+    && Number(source?.is_active ?? 0) !== 0
+    && Number(crawlPage?.is_active ?? 0) !== 0;
+}
+
+function getEnabledPagesForSource(sourceId) {
+  return db.listEnabledPagesBySourceId(sourceId);
+}
+
+function buildPageRunEntriesForProfile(source, options = {}) {
+  const includeInactive = Boolean(options.includeInactive);
+  const siteActive = Number(source?.site_is_active ?? 1) !== 0;
+  const profileActive = Number(source?.is_active ?? 0) !== 0;
+  if (!includeInactive && (!siteActive || !profileActive)) {
+    return [];
+  }
+  const pages = includeInactive ? db.listPagesBySourceId(source.id) : getEnabledPagesForSource(source.id);
+  return pages
+    .filter((page) => includeInactive || Number(page.is_active) !== 0)
+    .map((crawlPage) => ({ source, page: crawlPage }));
+}
+
+function getAllActivePageEntries() {
+  return getActiveSources().flatMap((source) => buildPageRunEntriesForProfile(source));
+}
+
+async function discoverSourcePosts(source, crawlPage, page, res, task) {
   task?.throwIfCanceled();
   const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
   const observationDelayHours = normalizeObservationDelayHours(source.observation_delay_hours, 24);
@@ -1267,6 +1302,8 @@ async function discoverSourcePosts(source, page, res, task) {
   const listPageLimit = 1;
   const stats = {
     sourceId: source.id,
+    pageId: crawlPage?.id || null,
+    pageUrl: crawlPage?.url || source.url,
     mode: 'discover',
     articleLimit,
     analyzeLimit: articleLimit,
@@ -1299,7 +1336,7 @@ async function discoverSourcePosts(source, page, res, task) {
   }
 
   sendLog(res, `第一步：发现帖子，从种子页提取帖子URL并加入观察池（复查时间：${observationDelayHours}小时后）`);
-  const listResult = await crawlListPages(page, source.url, listPageLimit, res, task);
+  const listResult = await crawlListPages(page, crawlPage?.url || source.url, listPageLimit, res, task);
   task?.throwIfCanceled();
   const urls = listResult.urls;
   stats.crawledPages = listResult.crawledPages;
@@ -1319,7 +1356,7 @@ async function discoverSourcePosts(source, page, res, task) {
   const candidateUrls = filteredUrls.filter((url) => !db.urlSeen(url) && !db.postExists(url));
   const discoveredUrls = candidateUrls.slice(0, discoverLimit);
   task?.throwIfCanceled();
-  const observedResult = db.addObservedUrls(source.id, discoveredUrls);
+  const observedResult = db.addObservedUrls(source.id, discoveredUrls, crawlPage?.id || null);
   stats.candidateUrls = candidateUrls.length;
   stats.discovered = discoveredUrls.length;
   stats.observedAdded = observedResult.added;
@@ -1390,21 +1427,8 @@ function getFirstAnalyzeUrl(source) {
   return dueItems[0]?.url || null;
 }
 
-async function runPreflight(session, sources, mode, res, task) {
+async function runPreflight(session, entries, res, task) {
   task?.throwIfCanceled();
-  const entries = sources
-    .map((source) => {
-      const url = mode === 'analyze' ? getFirstAnalyzeUrl(source) : source.url;
-      if (!url) return null;
-      return {
-        sourceId: source.id,
-        sourceName: source.name,
-        mode,
-        url,
-      };
-    })
-    .filter(Boolean);
-
   if (entries.length === 0) {
     sendLog(res, '人工确认模式：没有需要预先打开的页面，直接继续任务');
     return;
@@ -1584,17 +1608,21 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
   }
 }
 
-async function analyzeDueSourcePosts(source, page, res, task) {
+async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride = null) {
   if (getSelectedAiEndpoints().length === 0) {
     throw new Error('请先在设置页至少勾选一个参与正式分析的 AI 接口');
   }
   task?.throwIfCanceled();
-  const sourceType = resolveSourceType(source);
+  const sourceType = resolveSourceType(source, crawlPage?.url || source.url);
   const hardRejectRules = db.getActiveHardRejectRules();
-  const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
+  const articleLimit = analyzeLimitOverride === null || analyzeLimitOverride === undefined
+    ? Math.max(0, Number(source.max_pages ?? 3) || 0)
+    : Math.max(0, Math.floor(Number(analyzeLimitOverride) || 0));
   const observationDelayHours = normalizeObservationDelayHours(source.observation_delay_hours, 24);
   const stats = {
     sourceId: source.id,
+    pageId: crawlPage?.id || null,
+    pageUrl: crawlPage?.url || source.url,
     mode: 'analyze',
     sourceType,
     articleLimit,
@@ -1618,7 +1646,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
   }
 
   sendLog(res, `第二步：分析到期帖子，从观察池取出已达到复查时间的帖子`);
-  const dueItems = db.getDueObservedUrls(source.id, articleLimit, observationDelayHours);
+  const dueItems = db.getDueObservedUrls(source.id, articleLimit, observationDelayHours, crawlPage?.id || null);
   const newUrls = dueItems.map((item) => item.url);
   stats.dueUrls = newUrls.length;
   stats.newUrls = newUrls.length;
@@ -1640,7 +1668,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
 
     const existingPost = db.getPostByUrl(url);
     if (existingPost && ['completed', 'legacy'].includes(existingPost.analysis_status)) {
-      db.markUrlsSeen([url], source.id);
+      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
       db.markObservedUrlDone(url);
       stats.skipped += 1;
       sendLog(res, '已入库，跳过');
@@ -1714,7 +1742,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
         continue;
       }
       db.updatePostAnalysisStatus(postRecord.id, 'completed', valuable);
-      db.markUrlsSeen([url], source.id);
+      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
       db.markSeenUrlPost(url, postRecord.id);
       db.markObservedUrlDone(url);
       stats.processed += 1;
@@ -1865,7 +1893,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
     sendLog(res, 'AI分析完成');
 
     if (!analysis.is_valuable) {
-      db.markUrlsSeen([url], source.id);
+      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
       db.markObservedUrlDone(url);
       stats.processed += 1;
       sendLog(res, '无价值跳过');
@@ -1897,7 +1925,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
       });
 
     if (opportunities.length === 0) {
-      db.markUrlsSeen([url], source.id);
+      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
       db.markObservedUrlDone(url);
       stats.processed += 1;
       sendLog(res, 'AI返回机会均被硬过滤，跳过入库');
@@ -1926,7 +1954,7 @@ async function analyzeDueSourcePosts(source, page, res, task) {
 
     }
 
-    db.markUrlsSeen([url], source.id);
+    db.markUrlsSeen([url], source.id, crawlPage?.id || null);
     db.markObservedUrlDone(url);
     stats.processed += 1;
     stats.valuable += 1;
@@ -1940,22 +1968,271 @@ async function analyzeDueSourcePosts(source, page, res, task) {
   return stats;
 }
 
-async function processSource(source, page, res, task) {
+async function processSource(source, crawlPage, page, res, task, analyzeLimitOverride = null) {
   task?.throwIfCanceled();
-  const discoverStats = await discoverSourcePosts(source, page, res, task);
+  const discoverStats = await discoverSourcePosts(source, crawlPage, page, res, task);
   task?.throwIfCanceled();
-  const analyzeStats = await analyzeDueSourcePosts(source, page, res, task);
+  const analyzeStats = await analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride);
 
   return {
     sourceId: source.id,
+    pageId: crawlPage?.id || null,
     mode: 'combined',
     discover: discoverStats,
     analyze: analyzeStats,
   };
 }
 
+function buildPreflightEntries(runEntries = [], mode = 'discover') {
+  const entriesByProfileId = new Map();
+  for (const entry of runEntries) {
+    const profileId = Number(entry?.source?.id || 0);
+    if (!profileId) continue;
+    if (!entriesByProfileId.has(profileId)) {
+      entriesByProfileId.set(profileId, []);
+    }
+    entriesByProfileId.get(profileId).push(entry);
+  }
+
+  return Array.from(entriesByProfileId.values()).map((profileEntries) => {
+    const source = profileEntries[0]?.source;
+    if (!source) return null;
+
+    if (mode === 'analyze') {
+      for (const entry of profileEntries) {
+        const page = entry.page;
+        const dueUrl = db.getDueObservedUrls(
+          source.id,
+          1,
+          normalizeObservationDelayHours(source.observation_delay_hours, 24),
+          page?.id || null,
+        )[0]?.url || null;
+        if (!dueUrl) continue;
+        return {
+          sourceId: source.id,
+          sourceName: source.name,
+          pageId: page?.id || null,
+          pageName: page?.name || '',
+          mode,
+          url: dueUrl,
+        };
+      }
+      return null;
+    }
+
+    const representative = profileEntries.find((entry) => Number(entry?.page?.is_primary || 0) !== 0)
+      || profileEntries[0]
+      || null;
+    if (!representative?.page?.url && !source.url) return null;
+    return {
+      sourceId: source.id,
+      sourceName: source.name,
+      pageId: representative?.page?.id || null,
+      pageName: representative?.page?.name || '',
+      mode,
+      url: representative?.page?.url || source.url,
+    };
+  }).filter(Boolean);
+}
+
+async function runEntriesDiscover(runEntries, sessionPage, res, task) {
+  const allStats = [];
+  for (const entry of runEntries) {
+    task.throwIfCanceled();
+    sendLog(res, `开始发现帖子：${entry.source.name} / ${entry.page.name}`);
+    const stats = await discoverSourcePosts(entry.source, entry.page, sessionPage, res, task);
+    allStats.push(stats);
+  }
+  return allStats;
+}
+
+async function runEntriesAnalyze(runEntries, sessionPage, res, task) {
+  const allStats = [];
+  const remainingByProfileId = new Map();
+  for (const entry of runEntries) {
+    const profileId = Number(entry.source.id);
+    if (!remainingByProfileId.has(profileId)) {
+      remainingByProfileId.set(profileId, Math.max(0, Math.floor(Number(entry.source.max_pages ?? 3) || 0)));
+    }
+  }
+  for (const entry of runEntries) {
+    task.throwIfCanceled();
+    const profileId = Number(entry.source.id);
+    const remaining = remainingByProfileId.get(profileId) ?? 0;
+    if (remaining <= 0) {
+      sendLog(res, `跳过分析：${entry.source.name} / ${entry.page.name}，规则组总分析上限已用完`);
+      allStats.push({
+        sourceId: entry.source.id,
+        pageId: entry.page.id,
+        pageUrl: entry.page.url,
+        mode: 'analyze',
+        sourceType: resolveSourceType(entry.source, entry.page.url),
+        articleLimit: 0,
+        analyzeLimit: 0,
+        maxPages: 0,
+        dueUrls: 0,
+        newUrls: 0,
+        queuedUrls: 0,
+        processed: 0,
+        valuable: 0,
+        merged: 0,
+        created: 0,
+        opportunities: 0,
+        hardRejected: 0,
+        skipped: 0,
+      });
+      continue;
+    }
+    sendLog(res, `开始分析到期帖子：${entry.source.name} / ${entry.page.name}（规则组剩余额度 ${remaining}）`);
+    const stats = await analyzeDueSourcePosts(entry.source, entry.page, sessionPage, res, task, remaining);
+    remainingByProfileId.set(profileId, Math.max(0, remaining - Number(stats.queuedUrls || 0)));
+    allStats.push(stats);
+  }
+  return allStats;
+}
+
+async function executeCrawlEntries(req, res, runEntries, mode) {
+  const task = setupSse(req, res);
+  if (!Array.isArray(runEntries) || runEntries.length === 0) {
+    sendLog(res, '没有可执行的入口页，跳过任务');
+    sendSse(res, { type: 'done', stats: { sources: [] } });
+    res.end();
+    return;
+  }
+  let session = null;
+  const allStats = [];
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
+  try {
+    session = await launchBrowserSession();
+    sendLog(res, '已连接Chrome');
+    await runPreflight(session, buildPreflightEntries(runEntries, mode), res, task);
+    const stats = mode === 'discover'
+      ? await runEntriesDiscover(runEntries, session.page, res, task)
+      : await runEntriesAnalyze(runEntries, session.page, res, task);
+    allStats.push(...stats);
+    await closeBrowserSession(session);
+    session = null;
+    appendRuntimeLog(`${mode === 'discover' ? '发现帖子' : '分析到期帖子'}完成：${JSON.stringify({ sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { sources: allStats } });
+    res.end();
+  } catch (err) {
+    if (err instanceof TaskCanceledError || task.canceled) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
+      res.end();
+      return;
+    }
+    console.error(`[${mode}] 失败:`, err);
+    sendLog(res, `${mode === 'discover' ? '发现帖子' : '分析到期帖子'}失败：${err.message}`);
+    appendRuntimeLog(`${mode === 'discover' ? '发现帖子' : '分析到期帖子'}完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
+    res.end();
+  } finally {
+    unbindSessionCancel?.();
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}
+
+async function executeCombinedCrawlEntries(req, res, runEntries) {
+  const task = setupSse(req, res);
+  if (!Array.isArray(runEntries) || runEntries.length === 0) {
+    sendLog(res, '没有可执行的入口页，跳过任务');
+    sendSse(res, { type: 'done', stats: { sources: [] } });
+    res.end();
+    return;
+  }
+  let session = null;
+  const allStats = [];
+  const unbindSessionCancel = bindSessionCancel(task, () => session);
+  try {
+    session = await launchBrowserSession();
+    sendLog(res, '已连接Chrome');
+    await runPreflight(session, buildPreflightEntries(runEntries, 'discover'), res, task);
+    const remainingByProfileId = new Map();
+    for (const entry of runEntries) {
+      const profileId = Number(entry.source.id);
+      if (!remainingByProfileId.has(profileId)) {
+        remainingByProfileId.set(profileId, Math.max(0, Math.floor(Number(entry.source.max_pages ?? 3) || 0)));
+      }
+    }
+    for (const entry of runEntries) {
+      task.throwIfCanceled();
+      sendLog(res, `开始采集：${entry.source.name} / ${entry.page.name}`);
+      const profileId = Number(entry.source.id);
+      const remaining = remainingByProfileId.get(profileId) ?? 0;
+      const stats = await processSource(entry.source, entry.page, session.page, res, task, remaining);
+      remainingByProfileId.set(profileId, Math.max(0, remaining - Number(stats.analyze?.queuedUrls || 0)));
+      allStats.push(stats);
+    }
+    await closeBrowserSession(session);
+    session = null;
+    appendRuntimeLog(`采集完成：${JSON.stringify({ sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { sources: allStats } });
+    res.end();
+  } catch (err) {
+    if (err instanceof TaskCanceledError || task.canceled) {
+      sendLog(res, err.message);
+      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
+      res.end();
+      return;
+    }
+    console.error('[combined crawl] 失败:', err);
+    sendLog(res, `采集失败：${err.message}`);
+    appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
+    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
+    res.end();
+  } finally {
+    unbindSessionCancel?.();
+    if (session) {
+      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    }
+  }
+}
+
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'index.html'));
+});
+
+app.get('/api/crawl-sites/tree', (req, res) => {
+  res.json(db.getCrawlSitesTree());
+});
+
+app.get('/api/crawl-sites', (req, res) => {
+  res.json(db.listCrawlSites());
+});
+
+app.post('/api/crawl-sites', (req, res) => {
+  try {
+    const site = db.createCrawlSite({
+      name: requireString(req.body.name, 'name', 200),
+      base_url: normalizeOptionalText(req.body.base_url ?? req.body.baseUrl, 2000),
+    });
+    res.json({ ok: true, site });
+  } catch (err) {
+    badRequest(res, err.message);
+  }
+});
+
+app.put('/api/crawl-sites/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid site id');
+  const site = db.updateCrawlSite(id, {
+    name: req.body.name,
+    base_url: req.body.base_url ?? req.body.baseUrl,
+    is_active: req.body.is_active ?? req.body.isActive,
+  });
+  if (!site) return res.status(404).json({ error: 'site_not_found' });
+  res.json({ ok: true, site });
+});
+
+app.delete('/api/crawl-sites/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid site id');
+  const site = db.getCrawlSiteById(id);
+  if (!site) return res.status(404).json({ error: 'site_not_found' });
+  res.json({ ok: true, result: db.deleteCrawlSite(id) });
 });
 
 app.get('/api/sources', (req, res) => {
@@ -3278,7 +3555,11 @@ app.post('/api/sources', (req, res) => {
     const sourceType = normalizeSourceType(req.body.sourceType || req.body.source_type || 'auto');
     const observationDelayHours = normalizeObservationDelayHours(req.body.observationDelayHours, 24);
     const existing = db.getSources().find((source) => source.url === url);
-    const source = db.addSource(name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
+    let source = db.addSource(name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
+    const siteId = req.body.siteId ?? req.body.site_id;
+    if (siteId !== undefined && siteId !== null && siteId !== '') {
+      source = db.updateProfile(source.id, { site_id: Number(siteId) }) || source;
+    }
     res.json({
       ok: true,
       source,
@@ -3288,6 +3569,51 @@ app.post('/api/sources', (req, res) => {
   } catch (err) {
     badRequest(res, err.message);
   }
+});
+
+app.post('/api/crawl-sites/:siteId/profiles', (req, res) => {
+  const siteId = Number(req.params.siteId);
+  if (!Number.isInteger(siteId) || siteId <= 0) return badRequest(res, 'invalid site id');
+  try {
+    const profile = db.createProfile(siteId, {
+      name: requireString(req.body.name, 'name', 120),
+      url: normalizeHttpUrl(req.body.url),
+      analyzeLimit: normalizeMaxPages(req.body.analyzeLimit ?? req.body.maxPages, 3),
+      discoverPageLimit: normalizeDiscoverPageLimit(req.body.discoverPageLimit, 1),
+      sourceType: normalizeSourceType(req.body.sourceType || req.body.source_type || 'auto'),
+      observationDelayHours: normalizeObservationDelayHours(req.body.observationDelayHours, 24),
+    });
+    res.json({ ok: true, profile });
+  } catch (err) {
+    if (err.message === 'site_not_found') return res.status(404).json({ error: err.message });
+    badRequest(res, err.message);
+  }
+});
+
+app.put('/api/crawl-profiles/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid profile id');
+  const source = db.getSourceById(id);
+  if (!source) return res.status(404).json({ error: 'profile_not_found' });
+  const payload = {};
+  if (Object.prototype.hasOwnProperty.call(req.body, 'name')) payload.name = requireString(req.body.name, 'name', 120);
+  if (Object.prototype.hasOwnProperty.call(req.body, 'source_type') || Object.prototype.hasOwnProperty.call(req.body, 'sourceType')) {
+    payload.source_type = normalizeSourceType(req.body.source_type ?? req.body.sourceType ?? source.source_type);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'is_active') || Object.prototype.hasOwnProperty.call(req.body, 'isActive')) {
+    payload.is_active = Boolean(req.body.is_active ?? req.body.isActive);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'site_id') || Object.prototype.hasOwnProperty.call(req.body, 'siteId')) {
+    payload.site_id = Number(req.body.site_id ?? req.body.siteId);
+  }
+  const profile = db.updateProfile(id, payload);
+  res.json({ ok: true, profile });
+});
+
+app.delete('/api/crawl-profiles/:id', (req, res) => {
+  const source = db.getSourceById(req.params.id);
+  if (!source) return res.status(404).json({ error: 'profile_not_found' });
+  res.json({ ok: true, result: db.deleteSource(source.id) });
 });
 
 app.post('/api/sources/:id/toggle', (req, res) => {
@@ -3345,6 +3671,72 @@ app.delete('/api/sources/:id', (req, res) => {
 
   const result = db.deleteSource(source.id);
   res.json({ ok: true, result });
+});
+
+app.post('/api/crawl-profiles/:profileId/pages', (req, res) => {
+  const profileId = Number(req.params.profileId);
+  if (!Number.isInteger(profileId) || profileId <= 0) return badRequest(res, 'invalid profile id');
+  try {
+    const page = db.createCrawlPage(profileId, {
+      name: requireString(req.body.name, 'name', 200),
+      url: normalizeHttpUrl(req.body.url),
+      is_active: req.body.is_active ?? req.body.isActive ?? true,
+      is_primary: req.body.is_primary ?? req.body.isPrimary ?? false,
+    });
+    res.json({ ok: true, page });
+  } catch (err) {
+    if (err.message === 'source_not_found') return res.status(404).json({ error: err.message });
+    badRequest(res, normalizeCrawlPageErrorMessage(err));
+  }
+});
+
+app.put('/api/crawl-pages/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid page id');
+  const page = db.getCrawlPageById(id);
+  if (!page) return res.status(404).json({ error: 'page_not_found' });
+  let nextUrl;
+  try {
+    nextUrl = Object.prototype.hasOwnProperty.call(req.body, 'url') ? normalizeHttpUrl(req.body.url) : undefined;
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
+  try {
+    const updated = db.updateCrawlPage(id, {
+      name: Object.prototype.hasOwnProperty.call(req.body, 'name') ? requireString(req.body.name, 'name', 200) : undefined,
+      url: nextUrl,
+      is_active: req.body.is_active ?? req.body.isActive,
+      is_primary: req.body.is_primary ?? req.body.isPrimary,
+    });
+    res.json({ ok: true, page: updated });
+  } catch (err) {
+    badRequest(res, normalizeCrawlPageErrorMessage(err));
+  }
+});
+
+app.post('/api/crawl-pages/:id/toggle', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid page id');
+  const page = db.getCrawlPageById(id);
+  if (!page) return res.status(404).json({ error: 'page_not_found' });
+  try {
+    const updated = db.updateCrawlPage(id, { is_active: req.body.is_active ?? req.body.isActive });
+    res.json({ ok: true, page: updated });
+  } catch (err) {
+    badRequest(res, normalizeCrawlPageErrorMessage(err));
+  }
+});
+
+app.delete('/api/crawl-pages/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid page id');
+  const page = db.getCrawlPageById(id);
+  if (!page) return res.status(404).json({ error: 'page_not_found' });
+  try {
+    res.json({ ok: true, result: db.deleteCrawlPage(id) });
+  } catch (err) {
+    badRequest(res, normalizeCrawlPageErrorMessage(err));
+  }
 });
 
 app.delete('/api/database/reset', (req, res) => {
@@ -3463,8 +3855,34 @@ app.get('/api/sources/:id/collected-urls', (req, res) => {
 
   const page = Number(req.query.page) || 1;
   const pageSize = Number(req.query.pageSize) || 20;
+  const pageId = req.query.pageId ? Number(req.query.pageId) : null;
   const urlKeyword = String(req.query.urlKeyword || '').trim().slice(0, 500);
-  res.json(db.getSourceCollectedUrls(source.id, page, pageSize, urlKeyword));
+  res.json(db.getSourceCollectedUrls(source.id, page, pageSize, urlKeyword, pageId));
+});
+
+app.get('/api/crawl-pages/:id/collected-urls', (req, res) => {
+  const pageRow = db.getCrawlPageById(req.params.id);
+  if (!pageRow) {
+    return res.status(404).json({ error: 'page_not_found' });
+  }
+
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  const urlKeyword = String(req.query.urlKeyword || '').trim().slice(0, 500);
+  res.json(db.getPageCollectedUrls(pageRow.id, page, pageSize, urlKeyword));
+});
+
+app.get('/api/crawl-profiles/:profileId/collected-urls', (req, res) => {
+  const source = db.getSourceById(req.params.profileId);
+  if (!source) {
+    return res.status(404).json({ error: 'profile_not_found' });
+  }
+
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  const pageId = req.query.pageId ? Number(req.query.pageId) : null;
+  const urlKeyword = String(req.query.urlKeyword || '').trim().slice(0, 500);
+  res.json(db.getSourceCollectedUrls(source.id, page, pageSize, urlKeyword, pageId));
 });
 
 app.delete('/api/sources/:id/observed-url', (req, res) => {
@@ -3480,7 +3898,8 @@ app.delete('/api/sources/:id/observed-url', (req, res) => {
     return badRequest(res, err.message);
   }
 
-  const result = db.deleteObservedUrl(source.id, url);
+  const pageId = req.body?.pageId ? Number(req.body.pageId) : null;
+  const result = db.deleteObservedUrl(source.id, url, pageId);
   res.json({ ok: true, deleted: result.changes });
 });
 
@@ -3497,7 +3916,8 @@ app.post('/api/sources/:id/observed-url/recover', (req, res) => {
     return badRequest(res, err.message);
   }
 
-  const result = db.recoverObservedUrl(source.id, url);
+  const pageId = req.body?.pageId ? Number(req.body.pageId) : null;
+  const result = db.recoverObservedUrl(source.id, url, pageId);
   res.json({ ok: true, recovered: result.changes });
 });
 
@@ -3745,273 +4165,104 @@ app.post('/api/sources/:sid/discover-test', asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
-  const task = setupSse(req, res);
-
-  let session = null;
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
-  try {
-    const source = db.getSourceById(req.params.sourceId);
-    if (!source) {
-      sendSse(res, { type: 'done', stats: { error: 'source_not_found' } });
-      res.end();
-      return;
-    }
-
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-    await runPreflight(session, [source], 'discover', res, task);
-
-    const stats = await processSource(source, session.page, res, task);
-    await closeBrowserSession(session);
-    session = null;
-
-    appendRuntimeLog(`采集完成：${JSON.stringify(stats)}`);
-    sendSse(res, { type: 'done', stats });
-    res.end();
-  } catch (err) {
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true } });
-      res.end();
-      return;
-    }
-    console.error('[采集] 失败:', err);
-    sendLog(res, `采集失败：${err.message}`);
-    appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message } });
-    res.end();
-  } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
-    }
+  const source = db.getSourceById(req.params.sourceId);
+  if (!source) {
+    return res.status(404).send('source_not_found');
   }
+  const entries = buildPageRunEntriesForProfile(source);
+  await executeCombinedCrawlEntries(req, res, entries);
 }));
 
 app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) => {
-  const task = setupSse(req, res);
-
-  let session = null;
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
-  try {
-    const source = db.getSourceById(req.params.sourceId);
-    if (!source) {
-      sendSse(res, { type: 'done', stats: { error: 'source_not_found' } });
-      res.end();
-      return;
-    }
-
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-    await runPreflight(session, [source], 'discover', res, task);
-
-    const stats = await discoverSourcePosts(source, session.page, res, task);
-    await closeBrowserSession(session);
-    session = null;
-
-    appendRuntimeLog(`发现帖子完成：${JSON.stringify(stats)}`);
-    sendSse(res, { type: 'done', stats });
-    res.end();
-  } catch (err) {
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true } });
-      res.end();
-      return;
-    }
-    console.error('[发现帖子] 失败:', err);
-    sendLog(res, `发现帖子失败：${err.message}`);
-    appendRuntimeLog(`发现帖子完成：${JSON.stringify({ error: err.message })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message } });
-    res.end();
-  } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
-    }
+  const source = db.getSourceById(req.params.sourceId);
+  if (!source) {
+    return res.status(404).send('source_not_found');
   }
+  await executeCrawlEntries(req, res, buildPageRunEntriesForProfile(source), 'discover');
 }));
 
 app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) => {
-  const task = setupSse(req, res);
-
-  let session = null;
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
-  try {
-    const source = db.getSourceById(req.params.sourceId);
-    if (!source) {
-      sendSse(res, { type: 'done', stats: { error: 'source_not_found' } });
-      res.end();
-      return;
-    }
-
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-    await runPreflight(session, [source], 'analyze', res, task);
-
-    const stats = await analyzeDueSourcePosts(source, session.page, res, task);
-    await closeBrowserSession(session);
-    session = null;
-
-    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify(stats)}`);
-    sendSse(res, { type: 'done', stats });
-    res.end();
-  } catch (err) {
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true } });
-      res.end();
-      return;
-    }
-    console.error('[分析到期帖子] 失败:', err);
-    sendLog(res, `分析到期帖子失败：${err.message}`);
-    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ error: err.message })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message } });
-    res.end();
-  } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
-    }
+  const source = db.getSourceById(req.params.sourceId);
+  if (!source) {
+    return res.status(404).send('source_not_found');
   }
+  await executeCrawlEntries(req, res, buildPageRunEntriesForProfile(source), 'analyze');
 }));
 
 app.post('/api/crawl/all', asyncHandler(async (req, res) => {
-  const task = setupSse(req, res);
-
-  let session = null;
-  const allStats = [];
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
-
-  try {
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-
-    const sources = getActiveSources();
-    await runPreflight(session, sources, 'discover', res, task);
-    for (const source of sources) {
-      task.throwIfCanceled();
-      sendLog(res, `开始采集：${source.name}`);
-      const stats = await processSource(source, session.page, res, task);
-      allStats.push(stats);
-    }
-
-    await closeBrowserSession(session);
-    session = null;
-
-    appendRuntimeLog(`采集完成：${JSON.stringify({ sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { sources: allStats } });
-    res.end();
-  } catch (err) {
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
-      res.end();
-      return;
-    }
-    console.error('[采集] 失败:', err);
-    sendLog(res, `采集失败：${err.message}`);
-    appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
-    res.end();
-  } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
-    }
-  }
+  await executeCombinedCrawlEntries(req, res, getAllActivePageEntries());
 }));
 
 app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {
-  const task = setupSse(req, res);
-
-  let session = null;
-  const allStats = [];
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
-
-  try {
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-
-    const sources = getActiveSources();
-    await runPreflight(session, sources, 'discover', res, task);
-    for (const source of sources) {
-      task.throwIfCanceled();
-      sendLog(res, `开始发现帖子：${source.name}`);
-      const stats = await discoverSourcePosts(source, session.page, res, task);
-      allStats.push(stats);
-    }
-
-    await closeBrowserSession(session);
-    session = null;
-
-    appendRuntimeLog(`发现帖子完成：${JSON.stringify({ sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { sources: allStats } });
-    res.end();
-  } catch (err) {
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
-      res.end();
-      return;
-    }
-    console.error('[发现帖子] 失败:', err);
-    sendLog(res, `发现帖子失败：${err.message}`);
-    appendRuntimeLog(`发现帖子完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
-    res.end();
-  } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
-    }
-  }
+  await executeCrawlEntries(req, res, getAllActivePageEntries(), 'discover');
 }));
 
 app.post('/api/crawl/all/analyze', asyncHandler(async (req, res) => {
-  const task = setupSse(req, res);
+  await executeCrawlEntries(req, res, getAllActivePageEntries(), 'analyze');
+}));
 
-  let session = null;
-  const allStats = [];
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
-
-  try {
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-
-    const sources = getActiveSources();
-    await runPreflight(session, sources, 'analyze', res, task);
-    for (const source of sources) {
-      task.throwIfCanceled();
-      sendLog(res, `开始分析到期帖子：${source.name}`);
-      const stats = await analyzeDueSourcePosts(source, session.page, res, task);
-      allStats.push(stats);
-    }
-
-    await closeBrowserSession(session);
-    session = null;
-
-    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { sources: allStats } });
-    res.end();
-  } catch (err) {
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
-      res.end();
-      return;
-    }
-    console.error('[分析到期帖子] 失败:', err);
-    sendLog(res, `分析到期帖子失败：${err.message}`);
-    appendRuntimeLog(`分析到期帖子完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
-    res.end();
-  } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
-    }
+app.post('/api/crawl/profile/:profileId/discover', asyncHandler(async (req, res) => {
+  const source = db.getSourceById(req.params.profileId);
+  if (!source) {
+    return res.status(404).send('profile_not_found');
   }
+  await executeCrawlEntries(req, res, buildPageRunEntriesForProfile(source), 'discover');
+}));
+
+app.post('/api/crawl/profile/:profileId/analyze', asyncHandler(async (req, res) => {
+  const source = db.getSourceById(req.params.profileId);
+  if (!source) {
+    return res.status(404).send('profile_not_found');
+  }
+  await executeCrawlEntries(req, res, buildPageRunEntriesForProfile(source), 'analyze');
+}));
+
+app.post('/api/crawl/page/:pageId/discover', asyncHandler(async (req, res) => {
+  const crawlPage = db.getCrawlPageById(req.params.pageId);
+  if (!crawlPage) {
+    return res.status(404).send('page_not_found');
+  }
+  const source = db.getSourceById(crawlPage.source_id);
+  if (!source || !isRunnableEntry(source, crawlPage)) {
+    return res.status(409).send('page_not_active');
+  }
+  await executeCrawlEntries(req, res, [{ source, page: crawlPage }], 'discover');
+}));
+
+app.post('/api/crawl/page/:pageId/analyze', asyncHandler(async (req, res) => {
+  const crawlPage = db.getCrawlPageById(req.params.pageId);
+  if (!crawlPage) {
+    return res.status(404).send('page_not_found');
+  }
+  const source = db.getSourceById(crawlPage.source_id);
+  if (!source || !isRunnableEntry(source, crawlPage)) {
+    return res.status(409).send('page_not_active');
+  }
+  await executeCrawlEntries(req, res, [{ source, page: crawlPage }], 'analyze');
+}));
+
+app.post('/api/crawl/site/:siteId/discover', asyncHandler(async (req, res) => {
+  const siteId = Number(req.params.siteId);
+  const site = db.getCrawlSiteById(siteId);
+  if (!site) {
+    return res.status(404).send('site_not_found');
+  }
+  const entries = db.getSources()
+    .filter((source) => Number(source.site_id) === siteId && Number(source.is_active) !== 0)
+    .flatMap((source) => buildPageRunEntriesForProfile(source));
+  await executeCrawlEntries(req, res, entries, 'discover');
+}));
+
+app.post('/api/crawl/site/:siteId/analyze', asyncHandler(async (req, res) => {
+  const siteId = Number(req.params.siteId);
+  const site = db.getCrawlSiteById(siteId);
+  if (!site) {
+    return res.status(404).send('site_not_found');
+  }
+  const entries = db.getSources()
+    .filter((source) => Number(source.site_id) === siteId && Number(source.is_active) !== 0)
+    .flatMap((source) => buildPageRunEntriesForProfile(source));
+  await executeCrawlEntries(req, res, entries, 'analyze');
 }));
 
 app.get('/api/hard-reject-rules', (req, res) => {
