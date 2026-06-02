@@ -3506,6 +3506,20 @@ function getPostsComparison(filters = {}) {
   }
   if (filters.resultStatus === 'valuable') {
     where.push('EXISTS (SELECT 1 FROM post_ai_analyses va WHERE va.post_id = p.id AND va.is_valuable = 1)');
+  } else if (filters.resultStatus === 'pending_opportunity') {
+    where.push(`
+      EXISTS (
+        SELECT 1
+        FROM post_ai_opportunity_results r
+        JOIN post_ai_analyses a ON a.id = r.analysis_id
+        JOIN opportunities o ON o.id = r.opportunity_id
+        WHERE a.post_id = p.id
+          AND (
+            (o.label IS NULL OR TRIM(o.label) = '' OR TRIM(o.label) = 'pending')
+            AND COALESCE(NULLIF(TRIM(o.rejection_reason), ''), '') = ''
+          )
+      )
+    `);
   } else if (filters.resultStatus === 'not_valuable') {
     where.push("p.analysis_status = 'completed' AND NOT EXISTS (SELECT 1 FROM post_ai_analyses va WHERE va.post_id = p.id AND va.is_valuable = 1)");
   } else if (filters.resultStatus === 'partial_failure') {

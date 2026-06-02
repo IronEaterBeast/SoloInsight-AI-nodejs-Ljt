@@ -1014,6 +1014,7 @@
           <select name="endpointId" id="postComparisonEndpointSelect"><option value="">全部 API</option></select>
           <select name="resultStatus">
             <option value="">全部结果</option>
+            <option value="pending_opportunity" selected>至少有一个机会是待查看</option>
             <option value="valuable">至少一个 API 发现机会</option>
             <option value="not_valuable">没有 API 发现机会</option>
             <option value="partial_failure">部分 API 失败</option>
@@ -4285,8 +4286,7 @@ uniqueLinks`;
         <div class="meta">${escapeHtml(formatDbTime(post.crawled_at))} | ${escapeHtml(post.source_name || '-')} | ${escapeHtml(post.analysis_status || 'legacy')}</div>
         <h3><a href="${escapeHtml(post.url)}" target="_blank" rel="noreferrer">${escapeHtml(post.title || post.url)}</a></h3>
         <div class="actions">${analyses.length ? analyses.map(postAnalysisBadge).join(' ') : '<span class="origin-badge manual">历史数据不完整</span>'}</div>
-        <div id="post-comparison-detail-${post.id}"></div>
-        <button class="secondary" onclick="togglePostComparisonDetail(${post.id}, this)">展开 API 详情</button>
+        <div id="post-comparison-detail-${post.id}"><div class="meta">正在加载 API 详情...</div></div>
       </article>`;
     }
 
@@ -4311,22 +4311,34 @@ uniqueLinks`;
         : '<div class="help-box">历史帖子没有完整的多 API 对比数据。</div>';
     }
 
-    async function openComparisonOpportunityModal(opportunityId) {
-      state.comparisonOpportunityId = opportunityId;
-      $('#comparisonOpportunityModal').classList.add('active');
+    async function renderComparisonOpportunityModal(opportunityId, options = {}) {
+      const showLoading = options.showLoading !== false;
       $('#comparisonOpportunitySummary').textContent = `机会 #${opportunityId}`;
-      $('#comparisonOpportunityBody').innerHTML = '<div class="empty">正在加载机会详情...</div>';
+      if (showLoading) {
+        $('#comparisonOpportunityBody').innerHTML = '<div class="empty">正在加载机会详情...</div>';
+      }
       try {
-        const opportunity = await api(`/api/opportunities/${opportunityId}`);
+        const [opportunity, postData] = await Promise.all([
+          api(`/api/opportunities/${opportunityId}`),
+          api(`/api/opportunities/${opportunityId}/posts?page=1&pageSize=3`),
+        ]);
+        const posts = Array.isArray(postData?.items) ? postData.items : [];
+        const postCount = Number(postData?.total || 0);
         $('#comparisonOpportunitySummary').textContent = `机会 #${opportunityId} | 当前标签：${opportunityLabelText[opportunity.label] || opportunity.label || 'pending'}`;
         $('#comparisonOpportunityBody').innerHTML = renderOpportunityCard({
           ...opportunity,
-          post_count: opportunity.post_count || 0,
-          posts: Array.isArray(opportunity.posts) ? opportunity.posts : [],
+          post_count: postCount,
+          posts,
         });
       } catch (err) {
         $('#comparisonOpportunityBody').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
       }
+    }
+
+    async function openComparisonOpportunityModal(opportunityId) {
+      state.comparisonOpportunityId = opportunityId;
+      $('#comparisonOpportunityModal').classList.add('active');
+      await renderComparisonOpportunityModal(opportunityId, { showLoading: true });
     }
 
     function closeComparisonOpportunityModal() {
@@ -4335,33 +4347,42 @@ uniqueLinks`;
       $('#comparisonOpportunityBody').innerHTML = '';
     }
 
-    async function togglePostComparisonDetail(id, button) {
-      const container = $(`#post-comparison-detail-${id}`);
-      if (container.innerHTML) {
-        container.innerHTML = '';
-        button.textContent = '展开 API 详情';
-        return;
-      }
-      button.disabled = true;
-      const post = await api(`/api/posts/${id}/comparison`);
-      container.innerHTML = renderPostComparisonDetail(post);
-      button.disabled = false;
-      button.textContent = '收起 API 详情';
+    async function loadPostComparisonDetails(postIds = []) {
+      await Promise.allSettled((postIds || []).map(async (id) => {
+        const container = $(`#post-comparison-detail-${id}`);
+        if (!container) return;
+        try {
+          const post = await api(`/api/posts/${id}/comparison`);
+          container.innerHTML = renderPostComparisonDetail(post);
+        } catch (err) {
+          container.innerHTML = `<div class="help-box risk">API 详情加载失败：${escapeHtml(err.message)}</div>`;
+        }
+      }));
     }
 
-    async function loadPostComparisons(page = state.postComparisonPage) {
+    async function loadPostComparisons(page = state.postComparisonPage, options = {}) {
+      const silent = options.silent === true;
+      const previousScrollY = window.scrollY;
       const params = new URLSearchParams({ page: String(page), pageSize: String(state.postComparisonPageSize) });
       Object.entries(Object.fromEntries(new FormData($('#postComparisonFilterForm')))).forEach(([key, value]) => {
         if (String(value || '').trim()) params.set(key, String(value).trim());
       });
-      $('#postComparisonList').innerHTML = '<div class="empty">正在加载帖子对比...</div>';
+      if (!silent) {
+        $('#postComparisonList').innerHTML = '<div class="empty">正在加载帖子对比...</div>';
+      }
       const data = await api(`/api/posts/comparison?${params}`);
       $('#postComparisonList').innerHTML = data.items?.length ? data.items.map(renderPostComparisonCard).join('') : '<div class="empty">暂无符合条件的帖子。</div>';
+      if (data.items?.length) {
+        loadPostComparisonDetails(data.items.map((item) => item.id));
+      }
       state.postComparisonPage = data.page;
       state.postComparisonTotalPages = data.totalPages;
       $('#postComparisonPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
       $('#prevPostComparisonBtn').disabled = data.page <= 1;
       $('#nextPostComparisonBtn').disabled = data.page >= data.totalPages;
+      if (silent) {
+        window.scrollTo(0, previousScrollY);
+      }
     }
 
     function opportunityFilterQuery(page) {
@@ -4516,10 +4537,10 @@ uniqueLinks`;
       });
       await loadOpportunities(state.opportunityPage);
       if (state.activeTab === 'post-comparison') {
-        await loadPostComparisons(state.postComparisonPage);
+        await loadPostComparisons(state.postComparisonPage, { silent: true });
       }
       if (state.comparisonOpportunityId === id && $('#comparisonOpportunityModal').classList.contains('active')) {
-        await openComparisonOpportunityModal(id);
+        await renderComparisonOpportunityModal(id, { showLoading: false });
       }
     }
 
