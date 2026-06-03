@@ -2559,6 +2559,46 @@ function getDueObservedUrls(sourceId, limit, observationDelayHours = 24, pageId 
   });
 }
 
+function getDueObservedUrlsOutsidePageIds(sourceId, limit, observationDelayHours = 24, pageIds = []) {
+  const safeLimit = Math.max(0, Number(limit) || 0);
+  if (safeLimit === 0) return [];
+  const safeDelayHours = Math.max(0, Number(observationDelayHours) || 0);
+  const normalizedPageIds = Array.isArray(pageIds)
+    ? [...new Set(pageIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))]
+    : [];
+  const pageFilter = normalizedPageIds.length > 0
+    ? `AND (page_id IS NULL OR page_id NOT IN (${normalizedPageIds.map(() => '?').join(', ')}))`
+    : '';
+
+  return db.prepare(`
+    SELECT
+      url,
+      page_id,
+      discovered_at,
+      (discovered_at + ? * 3600000) AS due_at
+    FROM seen_urls
+    WHERE source_id = ?
+      ${pageFilter}
+      AND status = 'observing'
+      AND (discovered_at + ? * 3600000) <= ?
+      AND NOT EXISTS (
+        SELECT 1
+        FROM posts p
+        WHERE p.url = seen_urls.url
+          AND p.analysis_status IN ('completed', 'legacy')
+      )
+    ORDER BY discovered_at DESC, url ASC
+    LIMIT ?
+  `).all(
+    safeDelayHours,
+    sourceId,
+    ...normalizedPageIds,
+    safeDelayHours,
+    nowTimestamp(),
+    safeLimit,
+  );
+}
+
 function markObservedUrlDone(url) {
   return db.prepare(`
     UPDATE seen_urls
@@ -5255,6 +5295,7 @@ module.exports = {
   urlObserved,
   addObservedUrls,
   getDueObservedUrls,
+  getDueObservedUrlsOutsidePageIds,
   markObservedUrlDone,
   markObservedUrlRetry,
   markObservedUrlAnalyzeAttempt,

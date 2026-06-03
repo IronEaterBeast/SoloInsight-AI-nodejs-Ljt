@@ -1285,13 +1285,26 @@ function buildPageRunEntriesForProfile(source, options = {}) {
     return [];
   }
   const pages = includeInactive ? db.listPagesBySourceId(source.id) : getEnabledPagesForSource(source.id);
+  const preferredPageId = pages.find((page) => Number(page?.is_primary || 0) !== 0)?.id || pages[0]?.id || null;
   return pages
     .filter((page) => includeInactive || Number(page.is_active) !== 0)
-    .map((crawlPage) => ({ source, page: crawlPage }));
+    .map((crawlPage) => ({
+      source,
+      page: crawlPage,
+      allowsBacklogFallback: !includeInactive && preferredPageId !== null && Number(crawlPage.id) === Number(preferredPageId),
+    }));
 }
 
 function getAllActivePageEntries() {
   return getActiveSources().flatMap((source) => buildPageRunEntriesForProfile(source));
+}
+
+function getFallbackDueObservedUrls(source, limit) {
+  const safeLimit = Math.max(0, Number(limit) || 0);
+  if (safeLimit === 0) return [];
+  const observationDelayHours = normalizeObservationDelayHours(source?.observation_delay_hours, 24);
+  const activePageIds = getEnabledPagesForSource(source.id).map((page) => Number(page.id)).filter((id) => Number.isInteger(id) && id > 0);
+  return db.getDueObservedUrlsOutsidePageIds(source.id, safeLimit, observationDelayHours, activePageIds);
 }
 
 async function discoverSourcePosts(source, crawlPage, page, res, task) {
@@ -1608,7 +1621,7 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
   }
 }
 
-async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride = null) {
+async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride = null, options = {}) {
   if (getSelectedAiEndpoints().length === 0) {
     throw new Error('请先在设置页至少勾选一个参与正式分析的 AI 接口');
   }
@@ -1647,10 +1660,16 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
 
   sendLog(res, `第二步：分析到期帖子，从观察池取出已达到复查时间的帖子`);
   const dueItems = db.getDueObservedUrls(source.id, articleLimit, observationDelayHours, crawlPage?.id || null);
-  const newUrls = dueItems.map((item) => item.url);
+  const backlogLimit = Math.max(0, articleLimit - dueItems.length);
+  const backlogDueItems = options.includeBacklogFallback ? getFallbackDueObservedUrls(source, backlogLimit) : [];
+  const selectedDueItems = [...dueItems, ...backlogDueItems];
+  const newUrls = selectedDueItems.map((item) => item.url);
   stats.dueUrls = newUrls.length;
   stats.newUrls = newUrls.length;
   stats.queuedUrls = newUrls.length;
+  if (backlogDueItems.length > 0) {
+    sendLog(res, `补入历史观察池到期帖子${backlogDueItems.length}个（来自停用或旧入口页）`);
+  }
   sendLog(res, `到期帖子${stats.dueUrls}个，本次按分析帖子上限处理${stats.queuedUrls}个`);
 
   if (stats.queuedUrls === 0) {
@@ -2007,14 +2026,18 @@ function buildPreflightEntries(runEntries = [], mode = 'discover') {
           normalizeObservationDelayHours(source.observation_delay_hours, 24),
           page?.id || null,
         )[0]?.url || null;
-        if (!dueUrl) continue;
+        const fallbackDueUrl = entry.allowsBacklogFallback
+          ? getFallbackDueObservedUrls(source, 1)[0]?.url || null
+          : null;
+        const preflightUrl = dueUrl || fallbackDueUrl;
+        if (!preflightUrl) continue;
         return {
           sourceId: source.id,
           sourceName: source.name,
           pageId: page?.id || null,
           pageName: page?.name || '',
           mode,
-          url: dueUrl,
+          url: preflightUrl,
         };
       }
       return null;
@@ -2084,7 +2107,15 @@ async function runEntriesAnalyze(runEntries, sessionPage, res, task) {
       continue;
     }
     sendLog(res, `开始分析到期帖子：${entry.source.name} / ${entry.page.name}（规则组剩余额度 ${remaining}）`);
-    const stats = await analyzeDueSourcePosts(entry.source, entry.page, sessionPage, res, task, remaining);
+    const stats = await analyzeDueSourcePosts(
+      entry.source,
+      entry.page,
+      sessionPage,
+      res,
+      task,
+      remaining,
+      { includeBacklogFallback: Boolean(entry.allowsBacklogFallback) },
+    );
     remainingByProfileId.set(profileId, Math.max(0, remaining - Number(stats.queuedUrls || 0)));
     allStats.push(stats);
   }
