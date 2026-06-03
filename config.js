@@ -39,6 +39,15 @@ const configuredAiEndpoints = [
     supportsThinking: true,
   },
   {
+    id: 'deepseek-v4-pro',
+    provider: 'deepseek',
+    apiKey: process.env.DEEPSEEK_API_KEY || 'sk-ec28ee3caba446d1a4198ff2bf1912d9', // 与默认 DeepSeek 共用同一个 key。
+    baseURL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+    model: 'deepseek-v4-pro',
+    thinkingType: enumFromEnv('DEEPSEEK_THINKING_TYPE', 'disabled', ['enabled', 'disabled']),
+    supportsThinking: true,
+  },
+  {
     id: 'openrouter-default',
     provider: 'openrouter',
     apiKey: process.env.OPENROUTER_API_KEY || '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', // 直接配置时，在 '' 中填写 OpenRouter key。

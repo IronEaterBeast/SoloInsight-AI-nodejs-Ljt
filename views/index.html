@@ -2254,11 +2254,13 @@
 
     function getLogLineClass(message) {
       const text = String(message || '');
+      // 先移除 URL，再按语义关键词分类，避免链接路径中的 error 等单词触发误报。
+      const semanticText = text.replace(/https?:\/\/\S+/gi, '');
       if (text.includes('合并至已有机会')) return 'opportunity-merged';
       if (text.includes('新机会')) return 'opportunity-new';
-      if (/(失败|错误|异常|超时|source_not_found|error)/i.test(text)) return 'error';
-      if (/(完成|成功|已确认|已连接|已保存|已重置)/.test(text)) return 'success';
-      if (/(跳过|无价值|被硬过滤|取消)/.test(text)) return 'skipped';
+      if (/(失败|错误|异常|超时|source_not_found|error)/i.test(semanticText)) return 'error';
+      if (/(完成|成功|已确认|已连接|已保存|已重置)/.test(semanticText)) return 'success';
+      if (/(跳过|无价值|被硬过滤|取消)/.test(semanticText)) return 'skipped';
       return '';
     }
 
