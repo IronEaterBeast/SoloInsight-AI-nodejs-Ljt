@@ -191,6 +191,20 @@ def stop_npm_service(icon=None, item=None) -> None:
     refresh_menu()
 
 
+def restart_npm_service(icon=None, item=None) -> None:
+    del icon, item
+
+    was_running = is_npm_service_running()
+    if was_running:
+        show_notification("Service restart", "Restarting npm service...")
+        stop_npm_service()
+        # Give Windows a brief moment to release the process tree and port.
+        time.sleep(0.6)
+    else:
+        show_notification("Service restart", "npm service is not running. Starting it now...")
+    start_npm_service()
+
+
 def open_manage_page(icon=None, item=None) -> None:
     del icon, item
 
@@ -212,6 +226,7 @@ def build_menu() -> pystray.Menu:
         pystray.MenuItem("Start Chrome", lambda icon, item: run_bat_in_thread(START_CHROME_BAT)),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Start Service", start_npm_service, enabled=lambda item: not is_npm_service_running()),
+        pystray.MenuItem("Restart Service", restart_npm_service),
         pystray.MenuItem("Stop Service", stop_npm_service, enabled=lambda item: is_npm_service_running()),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Open Manage Page", open_manage_page),
