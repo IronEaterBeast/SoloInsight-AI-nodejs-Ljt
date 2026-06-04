@@ -889,6 +889,99 @@
       background: rgba(224, 184, 94, 0.2);
     }
 
+    .crawl-summary-log {
+      padding: 10px 12px;
+      border-left: 3px solid #69c483;
+      border-radius: 6px;
+      background: rgba(102, 211, 143, 0.16);
+      color: #f3ffe9;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      line-height: 1.55;
+      white-space: normal;
+    }
+
+    .crawl-summary-title {
+      font-weight: 800;
+      color: #daf7e2;
+      margin-bottom: 6px;
+    }
+
+    .crawl-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 6px;
+      margin: 8px 0;
+    }
+
+    .crawl-summary-metric {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      min-width: 0;
+    }
+
+    .crawl-summary-metric strong {
+      display: block;
+      color: #ffffff;
+      font-size: 16px;
+      line-height: 1.25;
+    }
+
+    .crawl-summary-metric span {
+      display: block;
+      color: #d9e8cb;
+      font-size: 12px;
+    }
+
+    .crawl-summary-items {
+      display: grid;
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .crawl-summary-item {
+      padding: 7px 8px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.16);
+    }
+
+    .crawl-summary-item-title {
+      font-weight: 700;
+      color: #ffffff;
+      overflow-wrap: anywhere;
+    }
+
+    .crawl-summary-item-meta {
+      color: #d9e8cb;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .crawl-summary-log details {
+      margin-top: 8px;
+    }
+
+    .crawl-summary-log summary {
+      cursor: pointer;
+      color: #c8e7ff;
+      font-size: 12px;
+    }
+
+    .crawl-summary-raw {
+      margin: 6px 0 0;
+      max-height: 180px;
+      overflow: auto;
+      padding: 8px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.28);
+      color: #f7e6bf;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
     .url-row.observing {
       background: rgba(169, 132, 62, 0.14);
       color: #6f5522;
@@ -2225,6 +2318,146 @@
       line.className = `log-line ${getLogLineClass(message)}`.trim();
       line.innerHTML = linkifyLogText(`[${time}] ${message}`);
       log.appendChild(line);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function getCrawlStatsEntries(stats) {
+      const sources = Array.isArray(stats?.sources) ? stats.sources : [];
+      const entries = [];
+      sources.forEach((item) => {
+        if (item?.mode === 'combined') {
+          if (item.discover) {
+            entries.push({
+              ...item.discover,
+              sourceId: item.discover.sourceId ?? item.sourceId,
+              pageId: item.discover.pageId ?? item.pageId,
+              mode: 'discover',
+            });
+          }
+          if (item.analyze) {
+            entries.push({
+              ...item.analyze,
+              sourceId: item.analyze.sourceId ?? item.sourceId,
+              pageId: item.analyze.pageId ?? item.pageId,
+              mode: 'analyze',
+            });
+          }
+          return;
+        }
+        entries.push(item);
+      });
+      return entries;
+    }
+
+    function findCrawlStatsTarget(entry) {
+      const sourceId = Number(entry?.sourceId || 0);
+      const pageId = Number(entry?.pageId || 0);
+      for (const site of state.crawlSites || []) {
+        for (const profile of site.profiles || []) {
+          if (Number(profile.id) !== sourceId) continue;
+          const page = (profile.pages || []).find((item) => Number(item.id) === pageId) || null;
+          return { site, profile, page };
+        }
+      }
+      return { site: null, profile: null, page: null };
+    }
+
+    function getCrawlStatsLabel(entry) {
+      const target = findCrawlStatsTarget(entry);
+      const sourceName = target.profile?.name || (entry?.sourceId ? `采集源 #${entry.sourceId}` : '采集源');
+      const pageName = target.page?.name || '';
+      if (pageName) return `${sourceName} / ${pageName}`;
+      if (entry?.pageUrl) {
+        try {
+          return `${sourceName} / ${new URL(entry.pageUrl).hostname}`;
+        } catch (err) {
+          return `${sourceName} / ${entry.pageUrl}`;
+        }
+      }
+      return sourceName;
+    }
+
+    function sumCrawlStats(entries, key) {
+      return entries.reduce((sum, item) => sum + (Number(item?.[key]) || 0), 0);
+    }
+
+    function formatCrawlNumber(value) {
+      return Number(value || 0).toLocaleString('zh-CN');
+    }
+
+    function renderCrawlMetric(label, value) {
+      return `<div class="crawl-summary-metric"><strong>${escapeHtml(formatCrawlNumber(value))}</strong><span>${escapeHtml(label)}</span></div>`;
+    }
+
+    function getCrawlEntrySummary(entry) {
+      const mode = entry?.mode === 'analyze' ? '分析' : '发现';
+      if (entry?.mode === 'analyze') {
+        return [
+          `到期 ${formatCrawlNumber(entry.dueUrls)}`,
+          `排队 ${formatCrawlNumber(entry.queuedUrls)}`,
+          `已分析 ${formatCrawlNumber(entry.processed)}`,
+          `有价值 ${formatCrawlNumber(entry.valuable)}`,
+          `新机会 ${formatCrawlNumber(entry.created)}`,
+          `合并 ${formatCrawlNumber(entry.merged)}`,
+          `硬过滤 ${formatCrawlNumber(entry.hardRejected)}`,
+        ].join(' | ');
+      }
+      return [
+        `列表页 ${formatCrawlNumber(entry.crawledPages)}`,
+        `链接 ${formatCrawlNumber(entry.links)}`,
+        `过滤后 ${formatCrawlNumber(entry.filtered)}`,
+        `候选 ${formatCrawlNumber(entry.candidateUrls)}`,
+        `新增观察 ${formatCrawlNumber(entry.observedAdded)}`,
+        `已在观察池 ${formatCrawlNumber(entry.observedExisting)}`,
+      ].join(' | ');
+    }
+
+    function appendCrawlDoneSummary(stats) {
+      const log = $('#crawlLog');
+      if (!log) return;
+      const entries = getCrawlStatsEntries(stats);
+      const time = new Date().toLocaleTimeString();
+      const title = stats?.canceled
+        ? '任务已取消'
+        : stats?.error
+          ? `任务完成但有错误：${stats.error}`
+          : '任务已完成';
+      const targetCount = new Set(entries.map((entry) => `${entry?.sourceId || ''}:${entry?.pageId || entry?.pageUrl || ''}`)).size;
+      const metrics = [
+        ['入口页', targetCount],
+        ['阶段数', entries.length],
+        ['采集列表页', sumCrawlStats(entries, 'crawledPages')],
+        ['提取链接', sumCrawlStats(entries, 'links')],
+        ['新增观察', sumCrawlStats(entries, 'observedAdded')],
+        ['已在观察池', sumCrawlStats(entries, 'observedExisting')],
+        ['到期帖子', sumCrawlStats(entries, 'dueUrls')],
+        ['已分析', sumCrawlStats(entries, 'processed')],
+        ['有价值', sumCrawlStats(entries, 'valuable')],
+        ['新机会', sumCrawlStats(entries, 'created')],
+        ['合并机会', sumCrawlStats(entries, 'merged')],
+        ['硬过滤', sumCrawlStats(entries, 'hardRejected')],
+        ['跳过', sumCrawlStats(entries, 'skipped')],
+      ];
+      const itemRows = entries.length
+        ? entries.map((entry) => `
+          <div class="crawl-summary-item">
+            <div class="crawl-summary-item-title">${escapeHtml(getCrawlStatsLabel(entry))} · ${escapeHtml(entry?.mode === 'analyze' ? '分析' : '发现')}</div>
+            <div class="crawl-summary-item-meta">${escapeHtml(getCrawlEntrySummary(entry))}</div>
+          </div>
+        `).join('')
+        : '<div class="crawl-summary-item"><div class="crawl-summary-item-meta">没有可执行的入口页。</div></div>';
+      const item = document.createElement('div');
+      item.className = 'crawl-summary-log';
+      item.innerHTML = `
+        <div class="crawl-summary-title">[${escapeHtml(time)}] ${escapeHtml(title)}</div>
+        <div class="crawl-summary-grid">${metrics.map(([label, value]) => renderCrawlMetric(label, value)).join('')}</div>
+        <div class="crawl-summary-items">${itemRows}</div>
+        <details>
+          <summary>查看原始统计 JSON</summary>
+          <pre class="crawl-summary-raw">${escapeHtml(JSON.stringify(stats || {}, null, 2))}</pre>
+        </details>
+      `;
+      log.appendChild(item);
       log.scrollTop = log.scrollHeight;
     }
 
@@ -5866,7 +6099,7 @@ uniqueLinks`;
             if (payload.type === 'ai_content') appendAiContentLog(payload);
             if (payload.type === 'done') {
               hidePreflightPanel();
-              appendLog(`完成：${JSON.stringify(payload.stats)}`);
+              appendCrawlDoneSummary(payload.stats);
               setCrawlTaskStatus('任务已完成', 'success');
             }
           }
