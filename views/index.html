@@ -4738,11 +4738,11 @@ uniqueLinks`;
         <h3>${escapeHtml(opportunity.title || '未命名机会')}</h3>
         <div class="meta">来源类型：<span class="origin-badge ${originBadgeClass(originType)}">${escapeHtml(formatOpportunityOrigin(originType))}</span></div>
         <div class="meta">标签：${escapeHtml(opportunityLabelText[label] || label)}</div>
+        <div class="summary"><strong>证据：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
         <div class="summary"><strong>目标用户：</strong>${escapeHtml(opportunity.target_user || '-')}</div>
         <div class="summary"><strong>痛点：</strong>${escapeHtml(opportunity.pain_point || '-')}</div>
         <div class="summary"><strong>方案：</strong>${escapeHtml(opportunity.solution || '-')}</div>
         <div class="summary"><strong>时机：</strong>${escapeHtml(opportunity.why_now || '-')}</div>
-        <div class="summary"><strong>证据：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
         <div class="summary"><strong>商业模式：</strong>${escapeHtml(opportunity.business_model || '-')}</div>
         ${originType === 'system' && hasAiAttribution
           ? `<div class="meta">生成 AI：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} | host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>`
