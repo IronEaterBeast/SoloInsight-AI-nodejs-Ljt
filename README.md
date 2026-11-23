@@ -8,7 +8,7 @@
 
 ## 技术栈
 
-- Node.js 18+
+- Node.js 24 LTS
 - Express
 - better-sqlite3
 - SQLite 本地数据库

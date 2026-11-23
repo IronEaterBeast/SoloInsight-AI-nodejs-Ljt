@@ -8,7 +8,7 @@
 
 ## 技术与运行环境
 
-- 主程序是 Node.js 18+ CommonJS 项目，依赖 Express、better-sqlite3、Playwright、cheerio、OpenAI SDK 和 `@xenova/transformers`；雷达 XPath 提取另使用轻量 `xpath` 与 `@xmldom/xmldom`。
+- 主程序是 Node.js 24 LTS CommonJS 项目，依赖 Express、better-sqlite3、Playwright、cheerio、OpenAI SDK 和 `@xenova/transformers`；雷达 XPath 提取另使用轻量 `xpath` 与 `@xmldom/xmldom`。
 - 前端是单文件原生页面 `views/index.html`，服务端入口是 `server.js`。
 - 默认服务地址是 `http://localhost:4000`，本地假站点默认地址是 `http://localhost:3100`。
 - Windows 是主要运行环境。`start_chrome.bat` 会启动带远程调试端口的独立 Chrome，并使用 `data/chrome-profile` 保存采集登录态。
