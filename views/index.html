@@ -1257,6 +1257,7 @@
         <div class="workflow-next-action">
           <span id="dailyNextActionHint">正在读取今天的待办...</span>
           <button type="button" id="dailyNextActionBtn">正在判断下一步</button>
+          <button type="button" id="dailyRunCycleBtn" class="secondary">执行一轮工作流</button>
         </div>
       </div>
       <div class="daily-task-progress" aria-live="polite">
@@ -6193,12 +6194,13 @@ uniqueLinks`;
       await loadSources();
     }
 
-    async function postSse(url, button) {
-      if (state.crawling) return;
+    async function postSse(url, button, options = {}) {
+      if (state.crawling) return false;
       state.crawling = true;
       state.crawlAbortController = new AbortController();
+      let taskSucceeded = false;
       const dailyLog = $('#dailyTaskLog');
-      if (dailyLog) dailyLog.innerHTML = '';
+      if (dailyLog && !options.preserveDailyLog) dailyLog.innerHTML = '';
       button.disabled = true;
       $('#stopCrawlBtn').disabled = false;
       setCrawlTaskStatus('任务运行中', 'warning');
@@ -6233,7 +6235,8 @@ uniqueLinks`;
             if (payload.type === 'done') {
               hidePreflightPanel();
               appendCrawlDoneSummary(payload.stats);
-              setCrawlTaskStatus('任务已完成', 'success');
+              taskSucceeded = !payload.stats?.canceled && !payload.stats?.error;
+              setCrawlTaskStatus(taskSucceeded ? '任务已完成' : '任务结束，存在异常', taskSucceeded ? 'success' : 'danger');
             }
           }
         }
@@ -6258,6 +6261,34 @@ uniqueLinks`;
         }, 1800);
         await loadSources();
         await loadOpportunities(1);
+        await loadDailyWorkflowSummary();
+      }
+      return taskSucceeded;
+    }
+
+    async function runDailyWorkflowCycle(button) {
+      if (state.crawling || button.disabled) return;
+      button.disabled = true;
+      try {
+        appendLog('开始执行一轮工作流：先发现新帖子，再分析已经到期的内容。');
+        appendLog('第一阶段：发现新帖子。');
+        const discovered = await postSse('/api/crawl/all/discover', $('#quickDiscoverBtn'), { preserveDailyLog: true });
+        if (!discovered) {
+          appendLog('发现阶段未正常完成，本轮工作流已停止。');
+          return;
+        }
+
+        const dueCount = Number($('#dailyDueCount')?.textContent || 0);
+        if (dueCount <= 0) {
+          appendLog('发现阶段完成；当前没有到期待分析内容，本轮结束。');
+          return;
+        }
+
+        appendLog('第二阶段：分析到期内容（当前 ' + dueCount + ' 条）。');
+        const analyzed = await postSse('/api/crawl/all/analyze', $('#quickAnalyzeBtn'), { preserveDailyLog: true });
+        appendLog(analyzed ? '本轮工作流完成。' : '分析阶段未正常完成，本轮工作流已停止。');
+      } finally {
+        button.disabled = false;
         await loadDailyWorkflowSummary();
       }
     }
@@ -6422,6 +6453,12 @@ uniqueLinks`;
       postSse('/api/crawl/all/analyze', event.currentTarget);
     });
     $('#dailyStopTaskBtn').addEventListener('click', stopCurrentCrawl);
+    $('#dailyRunCycleBtn').addEventListener('click', (event) => {
+      runDailyWorkflowCycle(event.currentTarget).catch((err) => {
+        appendLog('工作流执行失败：' + err.message);
+        setCrawlTaskStatus('工作流执行失败', 'danger');
+      });
+    });
     $('#quickReviewBtn').addEventListener('click', () => {
       setActiveTab('opportunities');
       const filterForm = $('#opportunityFilterForm');
