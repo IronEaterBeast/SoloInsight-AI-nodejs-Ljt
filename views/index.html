@@ -1163,6 +1163,12 @@
     .workflow-status-metrics strong { font-size:22px; }
     .workflow-next-action { display:flex; align-items:center; gap:10px; justify-content:flex-end; }
     .workflow-next-action span { color:var(--muted); font-size:13px; }
+    .daily-task-progress { margin:12px 0 14px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:rgba(255,253,246,.72); }
+    .daily-task-progress-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    #dailyTaskStatus { font-size:13px; }
+    .daily-task-log { display:grid; gap:4px; margin-top:8px; max-height:116px; overflow:auto; color:var(--muted); font-size:12px; line-height:1.45; }
+    .daily-task-log:empty { display:none; }
+    .daily-task-log .log-line { overflow-wrap:anywhere; }
     @media (max-width:720px) { .workflow-status { grid-template-columns:1fr; } .workflow-next-action { justify-content:stretch; flex-direction:column; align-items:stretch; } .workflow-status-metrics strong { font-size:20px; } }
     @media (max-width: 720px) {
       header { padding-top: 24px; }
@@ -1252,6 +1258,13 @@
           <span id="dailyNextActionHint">正在读取今天的待办...</span>
           <button type="button" id="dailyNextActionBtn">正在判断下一步</button>
         </div>
+      </div>
+      <div class="daily-task-progress" aria-live="polite">
+        <div class="daily-task-progress-header">
+          <strong id="dailyTaskStatus">当前空闲</strong>
+          <button type="button" id="dailyStopTaskBtn" class="danger" disabled>停止任务</button>
+        </div>
+        <div id="dailyTaskLog" class="daily-task-log"><span class="meta">启动发现或分析任务后，进度会显示在这里。</span></div>
       </div>
       <div class="workflow-steps">
         <div class="workflow-step"><strong>1. 发现新帖子</strong><span>从已配置来源收集新链接，放入观察池。</span><button type="button" id="quickDiscoverBtn">开始发现</button></div>
@@ -2179,10 +2192,18 @@
 
     function setCrawlTaskStatus(text, type = '') {
       const status = $('#crawlTaskStatus');
-      if (!status) return;
-      status.textContent = text;
-      status.classList.remove('success', 'warning', 'danger');
-      if (type) status.classList.add(type);
+      if (status) {
+        status.textContent = text;
+        status.classList.remove('success', 'warning', 'danger');
+        if (type) status.classList.add(type);
+      }
+      const dailyStatus = $('#dailyTaskStatus');
+      if (dailyStatus) {
+        dailyStatus.textContent = text;
+        dailyStatus.dataset.state = type;
+      }
+      const dailyStopButton = $('#dailyStopTaskBtn');
+      if (dailyStopButton) dailyStopButton.disabled = !state.crawling;
     }
 
     function escapeHtml(value) {
@@ -2364,14 +2385,21 @@
     }
 
     function appendLog(message) {
-      const log = $('#crawlLog');
-      if (!log) return;
       const time = new Date().toLocaleTimeString();
       const line = document.createElement('div');
       line.className = `log-line ${getLogLineClass(message)}`.trim();
       line.innerHTML = linkifyLogText(`[${time}] ${message}`);
-      log.appendChild(line);
-      log.scrollTop = log.scrollHeight;
+      const log = $('#crawlLog');
+      if (log) {
+        log.appendChild(line);
+        log.scrollTop = log.scrollHeight;
+      }
+      const dailyLog = $('#dailyTaskLog');
+      if (dailyLog) {
+        dailyLog.appendChild(line.cloneNode(true));
+        while (dailyLog.children.length > 12) dailyLog.firstElementChild.remove();
+        dailyLog.scrollTop = dailyLog.scrollHeight;
+      }
     }
 
     function getCrawlStatsEntries(stats) {
@@ -6217,6 +6245,7 @@ uniqueLinks`;
         }, 1800);
         await loadSources();
         await loadOpportunities(1);
+        await loadDailyWorkflowSummary();
       }
     }
 
@@ -6373,14 +6402,13 @@ uniqueLinks`;
       });
     });
 
-    $('#quickDiscoverBtn').addEventListener('click', () => {
-      setActiveTab('manage');
-      $('#discoverAllBtn').click();
+    $('#quickDiscoverBtn').addEventListener('click', (event) => {
+      postSse('/api/crawl/all/discover', event.currentTarget);
     });
-    $('#quickAnalyzeBtn').addEventListener('click', () => {
-      setActiveTab('manage');
-      $('#analyzeAllBtn').click();
+    $('#quickAnalyzeBtn').addEventListener('click', (event) => {
+      postSse('/api/crawl/all/analyze', event.currentTarget);
     });
+    $('#dailyStopTaskBtn').addEventListener('click', stopCurrentCrawl);
     $('#quickReviewBtn').addEventListener('click', () => {
       setActiveTab('opportunities');
       const filterForm = $('#opportunityFilterForm');
