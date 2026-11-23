@@ -6322,6 +6322,8 @@ uniqueLinks`;
     });
     $('#quickReviewBtn').addEventListener('click', () => {
       setActiveTab('opportunities');
+      const filterForm = $('#opportunityFilterForm');
+      if (filterForm) filterForm.reset();
       const labelSelect = $('#opportunityFilterForm select[name="label"]');
       if (labelSelect) labelSelect.value = 'pending';
       loadOpportunities(1);
