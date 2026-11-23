@@ -1138,6 +1138,9 @@
       width: 150px;
     }
 
+    .opportunity-advanced-filters { flex-basis: 100%; margin: 4px 0; }
+    .opportunity-advanced-filters summary { cursor: pointer; color: var(--muted); padding: 8px 2px; }
+    .advanced-filter-fields { display:flex; gap:10px; flex-wrap:wrap; padding:8px 0; }
     .daily-workflow {
       margin-bottom: 18px;
       padding: 18px;
@@ -1246,32 +1249,37 @@
         <button type="button" id="openManualOpportunityBtn">新增手动机会</button>
         <form id="opportunityFilterForm">
           <input name="titleKeyword" type="text" maxlength="10" placeholder="标题关键词（最多10字）">
-          <select name="originType">
-            <option value="">全部发现方式</option>
-            <option value="system">系统发现</option>
-            <option value="manual">手动发现</option>
-          </select>
-          <select name="sourceType">
-            <option value="">全部内容来源</option>
-            <option value="forum">forum</option>
-            <option value="job">job</option>
-            <option value="product">product</option>
-            <option value="reddit">reddit</option>
-            <option value="trend">trend</option>
-            <option value="unknown">unknown</option>
-          </select>
-          <select name="opportunityType">
-            <option value="">全部类型</option>
-            <option value="SaaS">SaaS</option>
-            <option value="内容站">内容站</option>
-            <option value="工具">工具</option>
-            <option value="AI自动化服务">AI自动化服务</option>
-            <option value="数据服务">数据服务</option>
-            <option value="affiliate">affiliate</option>
-            <option value="电商">电商</option>
-            <option value="咨询">咨询</option>
-            <option value="其他">其他</option>
-          </select>
+          <details class="opportunity-advanced-filters">
+            <summary>更多筛选条件（发现方式、来源、类型）</summary>
+            <div class="advanced-filter-fields">
+              <select name="originType">
+                <option value="">全部发现方式</option>
+                <option value="system">系统发现</option>
+                <option value="manual">手动发现</option>
+              </select>
+              <select name="sourceType">
+                <option value="">全部内容来源</option>
+                <option value="forum">forum</option>
+                <option value="job">job</option>
+                <option value="product">product</option>
+                <option value="reddit">reddit</option>
+                <option value="trend">trend</option>
+                <option value="unknown">unknown</option>
+              </select>
+              <select name="opportunityType">
+                <option value="">全部类型</option>
+                <option value="SaaS">SaaS</option>
+                <option value="内容站">内容站</option>
+                <option value="工具">工具</option>
+                <option value="AI自动化服务">AI自动化服务</option>
+                <option value="数据服务">数据服务</option>
+                <option value="affiliate">affiliate</option>
+                <option value="电商">电商</option>
+                <option value="咨询">咨询</option>
+                <option value="其他">其他</option>
+              </select>
+            </div>
+          </details>
           <select name="label">
             <option value="pending">待查看</option>
             <option value="">查看所有</option>
