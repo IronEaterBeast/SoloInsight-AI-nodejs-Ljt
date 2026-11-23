@@ -6188,6 +6188,8 @@ uniqueLinks`;
       if (state.crawling) return;
       state.crawling = true;
       state.crawlAbortController = new AbortController();
+      const dailyLog = $('#dailyTaskLog');
+      if (dailyLog) dailyLog.innerHTML = '';
       button.disabled = true;
       $('#stopCrawlBtn').disabled = false;
       setCrawlTaskStatus('任务运行中', 'warning');
@@ -6238,6 +6240,8 @@ uniqueLinks`;
         hidePreflightPanel();
         state.crawling = false;
         state.crawlAbortController = null;
+        const dailyStopButton = $('#dailyStopTaskBtn');
+        if (dailyStopButton) dailyStopButton.disabled = true;
         button.disabled = false;
         $('#stopCrawlBtn').disabled = true;
         setTimeout(() => {
