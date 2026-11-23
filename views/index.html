@@ -2540,6 +2540,15 @@
       `;
       log.appendChild(item);
       log.scrollTop = log.scrollHeight;
+      const dailyLog = $('#dailyTaskLog');
+      if (dailyLog) {
+        const compactResult = document.createElement('div');
+        compactResult.className = 'log-line success';
+        compactResult.textContent = `[${time}] ${title}：新增观察 ${sumCrawlStats(entries, 'observedAdded')}，已分析 ${sumCrawlStats(entries, 'processed')}，新机会 ${sumCrawlStats(entries, 'created')}，有价值 ${sumCrawlStats(entries, 'valuable')}`;
+        dailyLog.appendChild(compactResult);
+        while (dailyLog.children.length > 12) dailyLog.firstElementChild.remove();
+        dailyLog.scrollTop = dailyLog.scrollHeight;
+      }
     }
 
     function appendRadarLog(message, type = '') {
