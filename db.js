@@ -3279,7 +3279,7 @@ function deleteHardRejectRule(id) {
 function getRejectedSummary() {
   const rows = db
     .prepare(`
-      SELECT title, solution AS summary, risk_points
+      SELECT title, solution AS summary, risk_points, rejection_reason, label
       FROM opportunities
       WHERE label IN ('rejected', 'ai_rejected')
       ORDER BY created_at DESC
@@ -3288,7 +3288,13 @@ function getRejectedSummary() {
     .all();
 
   return rows
-    .map((row) => [row.title, row.summary, row.risk_points].filter(Boolean).join(' | '))
+    .map((row) => [
+      row.label === 'ai_rejected' ? 'AI筛除' : '人工拒绝',
+      String(row.title || '').slice(0, 100),
+      String(row.summary || '').slice(0, 200),
+      String(row.risk_points || '').slice(0, 160),
+      String(row.rejection_reason || '').slice(0, 300),
+    ].filter(Boolean).join(' | '))
     .join('\\n');
 }
 
