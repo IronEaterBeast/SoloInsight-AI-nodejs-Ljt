@@ -1138,6 +1138,21 @@
       width: 150px;
     }
 
+    .daily-workflow {
+      margin-bottom: 18px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(255, 251, 240, 0.94);
+      box-shadow: var(--shadow);
+    }
+    .daily-workflow h2 { margin: 0 0 8px; font-size: 22px; }
+    .daily-workflow p { margin: 0 0 12px; color: var(--muted); line-height: 1.6; }
+    .workflow-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .workflow-step { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: rgba(255,253,246,.8); }
+    .workflow-step strong { display:block; margin-bottom: 6px; }
+    .workflow-step button { width:100%; margin-top:8px; }
+    .workflow-step span { color:var(--muted); font-size:13px; line-height:1.5; }
     @media (max-width: 720px) {
       header { padding-top: 24px; }
       .hero { grid-template-columns: 1fr; }
@@ -1212,6 +1227,15 @@
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
     </nav>
 
+    <section class="daily-workflow" aria-label="日常工作流程">
+      <h2>日常使用：只做这三步</h2>
+      <p>不要每天调整系统。先发现新内容，再分析到期帖子，最后人工筛选机会。规则设置只在采集质量出现问题时再进入。</p>
+      <div class="workflow-steps">
+        <div class="workflow-step"><strong>1. 发现新帖子</strong><span>从已配置来源收集新链接，放入观察池。</span><button type="button" id="quickDiscoverBtn">开始发现</button></div>
+        <div class="workflow-step"><strong>2. 分析到期帖子</strong><span>采集正文并调用已选 AI 接口提炼方向。</span><button type="button" id="quickAnalyzeBtn">分析到期内容</button></div>
+        <div class="workflow-step"><strong>3. 人工筛选</strong><span>只处理待查看机会；把有潜力的方向留给外部决策系统验证。</span><button type="button" id="quickReviewBtn">查看待筛选机会</button></div>
+      </div>
+    </section>
     <section id="panel-opportunities" class="panel active">
       <div class="toolbar" id="opportunityModeToolbar">
         <button type="button" id="startValidationModeBtn">开始进入验证一个方向模式</button>
@@ -6279,6 +6303,21 @@ uniqueLinks`;
       });
     });
 
+    $('#quickDiscoverBtn').addEventListener('click', () => {
+      setActiveTab('manage');
+      $('#discoverAllBtn').click();
+    });
+    $('#quickAnalyzeBtn').addEventListener('click', () => {
+      setActiveTab('manage');
+      $('#analyzeAllBtn').click();
+    });
+    $('#quickReviewBtn').addEventListener('click', () => {
+      setActiveTab('opportunities');
+      const labelSelect = $('#opportunityFilterForm select[name="label"]');
+      if (labelSelect) labelSelect.value = 'pending';
+      loadOpportunities(1);
+      document.querySelector('#opportunityBrowseMode')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     $('#opportunityFilterForm').addEventListener('submit', (event) => {
       event.preventDefault();
       loadOpportunities(1);
