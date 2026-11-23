@@ -1156,6 +1156,14 @@
     .workflow-step strong { display:block; margin-bottom: 6px; }
     .workflow-step button { width:100%; margin-top:8px; }
     .workflow-step span { color:var(--muted); font-size:13px; line-height:1.5; }
+    .workflow-status { display:grid; grid-template-columns:1fr auto; gap:14px; align-items:center; margin:14px 0; padding:12px; border:1px solid rgba(222,208,184,.85); border-radius:8px; background:rgba(247,240,223,.72); }
+    .workflow-status-metrics { display:grid; grid-template-columns:repeat(3,minmax(90px,1fr)); gap:10px; }
+    .workflow-status-metrics div { display:flex; flex-direction:column; gap:3px; }
+    .workflow-status-metrics span { color:var(--muted); font-size:12px; }
+    .workflow-status-metrics strong { font-size:22px; }
+    .workflow-next-action { display:flex; align-items:center; gap:10px; justify-content:flex-end; }
+    .workflow-next-action span { color:var(--muted); font-size:13px; }
+    @media (max-width:720px) { .workflow-status { grid-template-columns:1fr; } .workflow-next-action { justify-content:stretch; flex-direction:column; align-items:stretch; } .workflow-status-metrics strong { font-size:20px; } }
     @media (max-width: 720px) {
       header { padding-top: 24px; }
       .hero { grid-template-columns: 1fr; }
@@ -1234,6 +1242,17 @@
     <section class="daily-workflow" aria-label="日常工作流程">
       <h2>日常使用：只做这三步</h2>
       <p>不要每天调整系统。先发现新内容，再分析到期帖子，最后人工筛选机会。规则设置只在采集质量出现问题时再进入。</p>
+      <div class="workflow-status" aria-live="polite">
+        <div class="workflow-status-metrics">
+          <div><span>待筛选机会</span><strong id="dailyPendingCount">—</strong></div>
+          <div><span>到期待分析</span><strong id="dailyDueCount">—</strong></div>
+          <div><span>观察池中</span><strong id="dailyObservedCount">—</strong></div>
+        </div>
+        <div class="workflow-next-action">
+          <span id="dailyNextActionHint">正在读取今天的待办...</span>
+          <button type="button" id="dailyNextActionBtn">正在判断下一步</button>
+        </div>
+      </div>
       <div class="workflow-steps">
         <div class="workflow-step"><strong>1. 发现新帖子</strong><span>从已配置来源收集新链接，放入观察池。</span><button type="button" id="quickDiscoverBtn">开始发现</button></div>
         <div class="workflow-step"><strong>2. 分析到期帖子</strong><span>采集正文并调用已选 AI 接口提炼方向。</span><button type="button" id="quickAnalyzeBtn">分析到期内容</button></div>
@@ -2286,6 +2305,7 @@
       document.querySelectorAll('.panel').forEach((item) => item.classList.toggle('active', item.id === `panel-${tab}`));
 
       if (tab === 'opportunities') {
+        loadDailyWorkflowSummary();
         renderOpportunityMode();
         if (!state.opportunityValidationMode) {
           loadOpportunities(1).catch((err) => showOpportunityNotice(`加载失败：${err.message}`, 'error'));
@@ -4938,6 +4958,45 @@ uniqueLinks`;
       return params;
     }
 
+    async function loadDailyWorkflowSummary() {
+      const hint = $('#dailyNextActionHint');
+      const actionButton = $('#dailyNextActionBtn');
+      if (!hint || !actionButton) return;
+      try {
+        const [stats, sources] = await Promise.all([
+          api('/api/stats'),
+          api('/api/sources'),
+        ]);
+        const activeSources = (sources || []).filter((source) => Number(source.is_active) !== 0);
+        const dueCount = activeSources.reduce((sum, source) => sum + Math.max(0, Number(source.due_observed_url_count) || 0), 0);
+        const observedCount = activeSources.reduce((sum, source) => sum + Math.max(0, Number(source.observed_url_count) || 0), 0);
+        const pendingCount = Math.max(0, Number(stats.pending) || 0);
+        setText('#dailyPendingCount', pendingCount);
+        setText('#dailyDueCount', dueCount);
+        setText('#dailyObservedCount', observedCount);
+
+        if (pendingCount > 0) {
+          hint.textContent = '有 ' + pendingCount + ' 条机会等待人工判断。优先完成筛选，不要急着继续收集。';
+          actionButton.textContent = '先筛选机会';
+          actionButton.dataset.action = 'review';
+        } else if (dueCount > 0) {
+          hint.textContent = '有 ' + dueCount + ' 条帖子已到分析时间。先处理现有队列。';
+          actionButton.textContent = '分析到期帖子';
+          actionButton.dataset.action = 'analyze';
+        } else {
+          hint.textContent = observedCount > 0
+            ? '目前有 ' + observedCount + ' 条帖子仍在观察期，暂时没有到期任务。可以发现新内容。'
+            : '当前没有待筛选或到期分析任务。可以发现新内容。';
+          actionButton.textContent = '发现新帖子';
+          actionButton.dataset.action = 'discover';
+        }
+      } catch (err) {
+        hint.textContent = '待办状态暂时无法读取：' + err.message;
+        actionButton.textContent = '重新读取状态';
+        actionButton.dataset.action = 'refresh';
+      }
+    }
+
     async function loadOpportunities(page = state.opportunityPage) {
       if (state.opportunityValidationMode) {
         renderOpportunityMode();
@@ -6328,6 +6387,13 @@ uniqueLinks`;
       if (labelSelect) labelSelect.value = 'pending';
       loadOpportunities(1);
       document.querySelector('#opportunityBrowseMode')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    $('#dailyNextActionBtn').addEventListener('click', () => {
+      const action = $('#dailyNextActionBtn').dataset.action;
+      if (action === 'review') return $('#quickReviewBtn').click();
+      if (action === 'analyze') return $('#quickAnalyzeBtn').click();
+      if (action === 'discover') return $('#quickDiscoverBtn').click();
+      loadDailyWorkflowSummary();
     });
     $('#opportunityFilterForm').addEventListener('submit', (event) => {
       event.preventDefault();
