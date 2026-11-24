@@ -13,6 +13,7 @@ import os
 import subprocess
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import pystray
@@ -27,6 +28,24 @@ MANAGE_URL = "http://localhost:4000"
 npm_process: subprocess.Popen | None = None
 npm_process_lock = threading.Lock()
 icon_instance: pystray.Icon | None = None
+SERVICE_LOG_PATH = PROJECT_DIR / "tray-manager-service.log"
+STARTUP_TIMEOUT_SECONDS = 25
+
+
+def log_message(message: str) -> None:
+    try:
+        with SERVICE_LOG_PATH.open("a", encoding="utf-8") as log_file:
+            log_file.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {message}\\n")
+    except Exception:
+        pass
+
+
+def is_http_service_ready() -> bool:
+    try:
+        with urllib.request.urlopen(MANAGE_URL, timeout=2) as response:
+            return response.status < 500
+    except Exception:
+        return False
 
 
 def is_npm_service_running() -> bool:
@@ -143,25 +162,56 @@ def start_npm_service(icon=None, item=None) -> None:
 
     global npm_process
     with npm_process_lock:
-        if npm_process is not None and npm_process.poll() is None:
-            show_notification("Service status", "npm service is already running.")
+        if is_http_service_ready():
+            show_notification("Service status", "Service is already responding at localhost:4000.")
+            log_message("Service already healthy; skipping startup.")
             return
+        if npm_process is not None and npm_process.poll() is None:
+            show_notification("Service status", "Startup is already in progress.")
+            return
+
         killed = kill_old_server_on_port_4000()
         if killed > 0:
-            # Give Windows a moment to release the port before starting a fresh service.
-            time.sleep(0.4)
+            log_message(f"Stopped {killed} stale process(es) on port 4000.")
+            time.sleep(1)
 
         try:
+            service_log = SERVICE_LOG_PATH.open("a", encoding="utf-8")
+            log_message("Launching npm start...")
             npm_process = subprocess.Popen(
-                NPM_START_CMD,
+                ["cmd.exe", "/c", "npm.cmd", "start"],
                 cwd=str(PROJECT_DIR),
-                shell=True,
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                shell=False,
+                stdout=service_log,
+                stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
-            show_notification("Service started", "npm start has been launched.")
         except Exception as exc:
             npm_process = None
-            show_notification("Start failed", str(exc))
+            log_message(f"Process launch exception: {exc}")
+            show_notification("Start failed", f"Could not launch npm. Details: {SERVICE_LOG_PATH.name}")
+            refresh_menu()
+            return
+
+    # Wait for the HTTP server to respond, rather than assuming process creation means success.
+    deadline = time.time() + STARTUP_TIMEOUT_SECONDS
+    while time.time() < deadline:
+        if is_http_service_ready():
+            log_message("Service health check passed.")
+            show_notification("Service started", "Service is responding at http://localhost:4000")
+            refresh_menu()
+            return
+        if npm_process is not None and npm_process.poll() is not None:
+            exit_code = npm_process.returncode
+            log_message(f"npm start exited early with code {exit_code}.")
+            npm_process = None
+            show_notification("Start failed", f"Service exited (code {exit_code}). Check {SERVICE_LOG_PATH.name}")
+            refresh_menu()
+            return
+        time.sleep(1)
+
+    log_message(f"Startup health check timed out after {STARTUP_TIMEOUT_SECONDS}s.")
+    show_notification("Start timeout", f"No HTTP response on port 4000. Check {SERVICE_LOG_PATH.name}")
     refresh_menu()
 
 
