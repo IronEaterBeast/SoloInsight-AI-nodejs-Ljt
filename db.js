@@ -989,6 +989,8 @@ function initDb() {
       created_at INTEGER DEFAULT (unixepoch('now') * 1000)
     );
 
+    CREATE TABLE IF NOT EXISTS opportunity_validation_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, opportunity_id INTEGER NOT NULL, note TEXT NOT NULL, outcome TEXT DEFAULT '', created_at INTEGER DEFAULT (unixepoch('now') * 1000), FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE);
+
     CREATE TABLE IF NOT EXISTS post_opportunities (
       post_id INTEGER NOT NULL,
       opportunity_id INTEGER NOT NULL,
@@ -2380,6 +2382,7 @@ function deleteSource(sourceId) {
 function resetDatabase() {
   const reset = db.transaction(() => {
     const tables = [
+      'opportunity_validation_logs',
       'opportunity_vectors',
       'ai_request_logs',
       'post_ai_opportunity_results',
@@ -3203,6 +3206,9 @@ function getAiEndpointStats() {
 function getOpportunityById(id) {
   return parseOpportunity(db.prepare('SELECT * FROM opportunities WHERE id = ?').get(id));
 }
+
+function addOpportunityValidationLog(opportunityId, note, outcome = '') { db.prepare('INSERT INTO opportunity_validation_logs (opportunity_id, note, outcome) VALUES (?, ?, ?)').run(opportunityId, String(note || '').trim().slice(0, 5000), String(outcome || '').trim().slice(0, 1000)); return getOpportunityValidationLogs(opportunityId)[0]; }
+function getOpportunityValidationLogs(opportunityId) { return db.prepare('SELECT * FROM opportunity_validation_logs WHERE opportunity_id = ? ORDER BY created_at DESC, id DESC LIMIT 50').all(opportunityId); }
 
 function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
   const safePage = Math.max(1, Number(page) || 1);
@@ -5328,6 +5334,8 @@ module.exports = {
   getPostComparisonDetail,
   updateOpportunityLabel,
   getOpportunityById,
+  addOpportunityValidationLog,
+  getOpportunityValidationLogs,
   getOpportunityPosts,
   addHardRejectRule,
   getHardRejectRules,
