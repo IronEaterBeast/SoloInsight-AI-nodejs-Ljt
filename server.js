@@ -34,6 +34,9 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 db.initDb();
+db.expireExperiments();
+setInterval(() => db.expireExperiments(), 60_000).unref();
+const experimentLimit = Math.max(1, Math.floor(Number(process.env.EXPERIMENT_LIMIT) || 2));
 
 function getSelectedAiEndpointIds() {
   const usableIds = new Set(getAiEndpoints().map((endpoint) => endpoint.id));
@@ -1574,6 +1577,7 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
       keywords: [
         ...getHardRejectKeywords(direction, hardRejectRules),
         ...(direction.payment_evidence_level === 0 ? ['no_payment_evidence'] : []),
+        ...(!direction.experiment_plan ? ['invalid_experiment_plan'] : []),
       ],
     }));
     const rejectedDirections = evaluated.filter((item) => item.keywords.length > 0);
@@ -4351,6 +4355,7 @@ app.get('/api/posts/:id/comparison', (req, res) => {
 });
 
 app.get('/api/opportunities', (req, res) => {
+  db.expireExperiments();
   res.json(db.getOpportunities({
     page: req.query.page,
     pageSize: req.query.pageSize,
@@ -4387,7 +4392,25 @@ app.post('/api/opportunities', asyncHandler(async (req, res) => {
   });
 }));
 
-app.get('/api/opportunities/:id/validation-logs', (req, res) => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id'); if (!db.getOpportunityById(id)) return res.status(404).json({ error: 'opportunity_not_found' }); res.json(db.getOpportunityValidationLogs(id)); });
+app.get('/api/experiments', (req, res) => res.json({ items: db.getExperiments(req.query.active === '1'), limit: experimentLimit }));
+
+app.post('/api/opportunities/:id/experiment', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id');
+  const error = db.startExperiment(id, req.body?.plan, experimentLimit);
+  if (error) return res.status(error === 'opportunity_not_found' ? 404 : error === 'invalid_experiment_plan' ? 400 : 409).json({ error });
+  return res.status(201).json({ ok: true });
+});
+
+app.post('/api/opportunities/:id/experiment/conclude', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id');
+  const error = db.concludeExperiment(id, req.body?.status, req.body?.note);
+  if (error) return res.status(error === 'experiment_not_active' ? 409 : 400).json({ error });
+  return res.json({ ok: true });
+});
+
+app.get('/api/opportunities/:id/validation-logs', (req, res) => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id'); if (!db.getOpportunityById(id)) return res.status(404).json({ error: 'opportunity_not_found' }); db.expireExperiments(); res.json(db.getOpportunityValidationLogs(id)); });
 app.post('/api/opportunities/:id/validation-logs', (req, res) => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id'); if (!db.getOpportunityById(id)) return res.status(404).json({ error: 'opportunity_not_found' }); const note = String(req.body.note || '').trim(); if (!note) return badRequest(res, 'note_required'); res.status(201).json(db.addOpportunityValidationLog(id, note, req.body.outcome || '')); });
 
 app.get('/api/opportunities/:id/posts', (req, res) => {

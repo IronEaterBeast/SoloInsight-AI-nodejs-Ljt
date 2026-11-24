@@ -1245,7 +1245,13 @@
     </nav>
 
     <section id="panel-opportunities" class="panel active">
-    <section class="daily-workflow" aria-label="日常工作流程">
+    <section class="daily-workflow" aria-label="进行中的实验">
+      <h2>进行中的实验 <small id="activeExperimentCount"></small></h2>
+      <div id="activeExperiments" aria-live="polite"></div>
+    </section>
+    <details aria-label="日常工作流程">
+    <summary>采集与筛选</summary>
+    <section class="daily-workflow">
       <h2>日常使用：只做这三步</h2>
       <p>不要每天调整系统。先发现新内容，再分析到期帖子，最后人工筛选机会。规则设置只在采集质量出现问题时再进入。</p>
       <div class="workflow-status" aria-live="polite">
@@ -1273,6 +1279,7 @@
         <div class="workflow-step"><strong>3. 人工筛选</strong><span>只处理待查看机会；把有潜力的方向留给外部决策系统验证。</span><button type="button" id="quickReviewBtn">查看待筛选机会</button></div>
       </div>
     </section>
+    </details>
 
       <div class="toolbar" id="opportunityModeToolbar">
         <button type="button" id="startValidationModeBtn">开始进入验证一个方向模式</button>
@@ -4852,6 +4859,54 @@ uniqueLinks`;
     async function loadValidationLogs(id) { const container = document.getElementById('validation-logs-' + id); if (!container) return; try { const logs = await api('/api/opportunities/' + id + '/validation-logs'); container.innerHTML = logs.length ? '<div class="summary"><strong>验证记录</strong></div>' + logs.map((log) => '<div class="help-box"><div class="meta">' + escapeHtml(formatDbTime(log.created_at)) + (log.outcome ? ' | ' + escapeHtml(log.outcome) : '') + '</div><div class="summary">' + escapeHtml(log.note) + '</div></div>').join('') : ''; } catch (err) { container.innerHTML = '<div class="meta">验证记录加载失败</div>'; } }
     async function addValidationCheckin(id) { const note = prompt('记录验证行动与证据（不能为空）：'); if (!note || !note.trim()) return; const outcome = prompt('结果或下一步（可选）：') || ''; try { await api('/api/opportunities/' + id + '/validation-logs', { method: 'POST', body: JSON.stringify({ note: note.trim(), outcome }) }); await loadValidationLogs(id); showSettingsNotice('验证记录已保存。'); } catch (err) { showSettingsNotice('保存验证记录失败：' + err.message, 'error'); } }
 
+    function renderExperimentPlan(plan) {
+      return [['假设', plan.hypothesis], ['动作', plan.action], ['通过标准', plan.pass_criteria], ['止损条件', plan.stop_condition],
+        ['时限 / 预算', `${plan.days} 天 / ¥${plan.budget}`]].map(([label, text]) => `<div><strong>${label}：</strong>${escapeHtml(text)}</div>`).join('');
+    }
+
+    async function loadActiveExperiments() {
+      try {
+        const { items, limit } = await api('/api/experiments?active=1');
+        $('#activeExperimentCount').textContent = `${items.length} / ${limit}`;
+        $('#activeExperiments').innerHTML = items.length ? items.map((item) => `<article class="help-box">
+          <strong>${escapeHtml(item.title)}</strong><div class="meta">到期：${escapeHtml(formatDbTime(item.due_at))}</div>
+          ${renderExperimentPlan(item.plan)}
+          <div class="actions"><button onclick="finishExperiment(${item.opportunity_id}, 'passed')">通过</button>
+          <button class="secondary" onclick="finishExperiment(${item.opportunity_id}, 'stopped')">终止</button></div>
+        </article>`).join('') : '<div class="meta">暂无进行中的实验</div>';
+      } catch (err) {
+        $('#activeExperiments').textContent = `实验加载失败：${err.message}`;
+      }
+    }
+
+    async function beginExperiment(id) {
+      const opportunity = await api(`/api/opportunities/${id}`).catch((err) => { showOpportunityNotice(err.message, 'error'); });
+      if (!opportunity) return;
+      let plan = opportunity.experiment_plan;
+      if (!plan) {
+        plan = {};
+        for (const [field, label, initial] of [['hypothesis', '可证伪假设'], ['action', '一个验证动作'], ['pass_criteria', '通过标准'], ['stop_condition', '止损条件'], ['days', '天数（1 至 3）', '3'], ['budget', '预算（人民币，0 至 100 元）', '0']]) {
+          const input = prompt(label, initial || '');
+          if (input === null || !input.trim()) return;
+          plan[field] = initial === undefined ? input.trim() : Number(input);
+        }
+      }
+      if (!confirm('启动此实验并开始计时？')) return;
+      try {
+        await api(`/api/opportunities/${id}/experiment`, { method: 'POST', body: JSON.stringify({ plan }) });
+        await loadOpportunities(state.opportunityPage);
+      } catch (err) { showOpportunityNotice(err.message, 'error'); }
+    }
+
+    async function finishExperiment(id, status) {
+      const note = prompt(status === 'passed' ? '记录通过依据' : '记录终止原因');
+      if (!note || !note.trim()) return;
+      try {
+        await api(`/api/opportunities/${id}/experiment/conclude`, { method: 'POST', body: JSON.stringify({ status, note }) });
+        await loadOpportunities(state.opportunityPage);
+      } catch (err) { showOpportunityNotice(err.message, 'error'); await loadActiveExperiments(); }
+    }
+
     function renderOpportunityCard(opportunity) {
       const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
       const label = opportunity.label || 'pending';
@@ -4892,11 +4947,12 @@ uniqueLinks`;
           : ''}
         ${opportunity.manual_notes ? `<div class="summary manual-note"><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</div>` : ''}
         <div class="risk"><strong>风险：</strong>${escapeHtml(opportunity.risk_points || '暂无风险描述')}</div>
-        <div class="summary"><strong>验证动作：</strong>${steps.length ? steps.map(escapeHtml).join('；') : '-'}</div>
+        ${opportunity.score_version === 2 ? `<div class="summary"><strong>评分 V2：${escapeHtml(opportunity.overall_score)} / 10</strong> · 付费证据 ${escapeHtml(opportunity.payment_evidence_level)} 级：${escapeHtml(opportunity.payment_evidence_quote || '')}</div>` : opportunity.overall_score != null ? `<div class="meta">旧版评分：${escapeHtml(opportunity.overall_score)}</div>` : ''}
+        ${opportunity.experiment_plan ? `<div class="summary">${renderExperimentPlan(opportunity.experiment_plan)}</div>` : `<div class="summary"><strong>历史验证动作：</strong>${steps.length ? steps.map(escapeHtml).join('；') : '-'}</div>`}
         <div class="validation-log-list" id="validation-logs-${opportunity.id}"></div>
         ${renderOpportunityPosts(opportunity)}
         <div class="actions">
-          <button class="secondary" onclick="copyOpportunityValidationPlan(${opportunity.id})">复制验证任务</button>
+          ${opportunity.experiment_status ? `<span class="meta">实验：${({ active: '进行中', passed: '已通过', stopped: '已终止' })[opportunity.experiment_status] || ''}</span>` : `<button class="secondary" onclick="beginExperiment(${opportunity.id})">启动实验</button>`}
           <button class="secondary" onclick="addValidationCheckin(${opportunity.id})">记录验证进展</button>
           ${labelButtons.map(([itemLabel, text, className]) => (
             itemLabel === 'rejected' || itemLabel === 'ai_rejected'
@@ -5086,6 +5142,7 @@ uniqueLinks`;
     }
 
     async function loadOpportunities(page = state.opportunityPage) {
+      loadActiveExperiments();
       if (state.opportunityValidationMode) {
         renderOpportunityMode();
         return;

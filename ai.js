@@ -115,6 +115,7 @@ function summarizeParseError(content) {
 }
 
 const { normalizeScoreFields, normalizePaymentEvidence } = require('./opportunityRules');
+const { normalizeExperiment } = require('./opportunityExperiment');
 
 function normalizeDirection(direction) {
   // 把 AI 输出统一约束到系统可消费的结构：
@@ -124,6 +125,7 @@ function normalizeDirection(direction) {
   return {
     ...normalizeScoreFields(direction),
     ...normalizePaymentEvidence(direction),
+    experiment_plan: normalizeExperiment(direction.experiment_plan),
     title: String(direction.title || '').slice(0, 20),
     opportunity_type: String(direction.opportunity_type || ''),
     target_user: String(direction.target_user || '').slice(0, 80),
@@ -426,7 +428,7 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
     const request = {
       // 默认只放通用字段，避免对非兼容 provider 发送额外参数造成失败。
       model: endpoint.model,
-      max_tokens: 2000,
+      max_tokens: 3800,
       temperature: 0,
       messages: [
         {
@@ -588,10 +590,12 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
       "competition_risk": 0,
       "business_model": "谁付钱、为什么付钱、怎么收费、是否有复购或合理客单价，控制在220字以内",
       "risk_points": "赚钱难点、获客风险、免费替代、平台/合规风险，控制在220字以内",
-      "next_validation_steps": ["验证动作1", "验证动作2"]
+      "experiment_plan": {"hypothesis": "一个可证伪假设", "action": "只做一个可执行的验证动作", "days": 3, "budget": 0, "pass_criteria": "可测量的通过标准", "stop_condition": "可执行的止损条件"}
     }
   ]
 }
+
+每个方向只给一个实验，最多 3 天，预算单位人民币、最多 100 元，优先零成本。不能设计出符合约束的实验则不返回该方向。
 
 无价值：
 {"is_valuable": false}`,

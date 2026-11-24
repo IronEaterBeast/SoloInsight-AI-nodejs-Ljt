@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
+const { normalizeExperiment } = require('./opportunityExperiment');
 const config = require('./config');
 
 const dbPath = config.DB_PATH || './data/opportunity.db';
@@ -990,6 +991,12 @@ function initDb() {
     );
 
     CREATE TABLE IF NOT EXISTS opportunity_validation_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, opportunity_id INTEGER NOT NULL, note TEXT NOT NULL, outcome TEXT DEFAULT '', created_at INTEGER DEFAULT (unixepoch('now') * 1000), FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS opportunity_experiments (
+      opportunity_id INTEGER PRIMARY KEY REFERENCES opportunities(id) ON DELETE CASCADE,
+      plan TEXT NOT NULL, started_at INTEGER NOT NULL, due_at INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('active', 'passed', 'stopped')),
+      closed_at INTEGER
+    );
 
     CREATE TABLE IF NOT EXISTS post_opportunities (
       post_id INTEGER NOT NULL,
@@ -1590,6 +1597,7 @@ function initDb() {
     ['payment_evidence_quote', 'TEXT'],
     ['risk_points', 'TEXT'],
     ['next_validation_steps', 'TEXT'],
+    ['experiment_plan', 'TEXT'],
     // manual_notes: 手动机会的长备注字段，系统机会默认留空。
     ['manual_notes', 'TEXT'],
     // 将 AI 路由信息固化到机会表，便于按机会质量直接回看来源模型。
@@ -2379,6 +2387,7 @@ function resetDatabase() {
   const reset = db.transaction(() => {
     const tables = [
       'opportunity_validation_logs',
+      'opportunity_experiments',
       'opportunity_vectors',
       'ai_request_logs',
       'post_ai_opportunity_results',
@@ -2784,6 +2793,7 @@ function addOpportunity(opportunity) {
         score_version, payment_evidence_level, payment_evidence_quote,
         risk_points,
         next_validation_steps,
+        experiment_plan,
         manual_notes,
         ai_endpoint_index,
         ai_base_url_host,
@@ -2819,6 +2829,7 @@ function addOpportunity(opportunity) {
         @score_version, @payment_evidence_level, @payment_evidence_quote,
         @risk_points,
         @next_validation_steps,
+        @experiment_plan,
         @manual_notes,
         @ai_endpoint_index,
         @ai_base_url_host,
@@ -2858,6 +2869,7 @@ function addOpportunity(opportunity) {
     payment_evidence_quote: opportunity.payment_evidence_quote ?? null,
     risk_points: String(opportunity.risk_points || ''),
     next_validation_steps: JSON.stringify(Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : []),
+    experiment_plan: opportunity.experiment_plan ? JSON.stringify(opportunity.experiment_plan) : null,
     manual_notes: String(opportunity.manual_notes || ''),
     ai_endpoint_index: nullableNumber(opportunity.ai_endpoint_index, true),
     ai_base_url_host: String(opportunity.ai_base_url_host || ''),
@@ -2928,6 +2940,7 @@ function parseOpportunity(row) {
     ...row,
     required_skills: parseJsonArray(row.required_skills),
     next_validation_steps: parseJsonArray(row.next_validation_steps),
+    experiment_plan: row.experiment_plan ? JSON.parse(row.experiment_plan) : null,
   };
 }
 
@@ -3004,6 +3017,7 @@ function getOpportunities(filters = {}) {
         score_version, payment_evidence_level, payment_evidence_quote,
         risk_points,
         next_validation_steps,
+        experiment_plan,
         manual_notes,
         ai_endpoint_index,
         ai_base_url_host,
@@ -3013,6 +3027,7 @@ function getOpportunities(filters = {}) {
         label,
         created_at,
         CASE WHEN COALESCE(NULLIF(TRIM(rejection_reason), ''), '') = '' THEN 0 ELSE 1 END AS has_rejection_reason,
+        (SELECT status FROM opportunity_experiments WHERE opportunity_id = opportunities.id) AS experiment_status,
         SUBSTR(COALESCE(rejection_reason, ''), 1, 120) AS rejection_reason_preview
       FROM opportunities
       ${whereSql}
@@ -3211,6 +3226,48 @@ function getOpportunityById(id) {
 
 function addOpportunityValidationLog(opportunityId, note, outcome = '') { db.prepare('INSERT INTO opportunity_validation_logs (opportunity_id, note, outcome) VALUES (?, ?, ?)').run(opportunityId, String(note || '').trim().slice(0, 5000), String(outcome || '').trim().slice(0, 1000)); return getOpportunityValidationLogs(opportunityId)[0]; }
 function getOpportunityValidationLogs(opportunityId) { return db.prepare('SELECT * FROM opportunity_validation_logs WHERE opportunity_id = ? ORDER BY created_at DESC, id DESC LIMIT 50').all(opportunityId); }
+
+function closeExperiment(id, status, note, now) {
+  const result = db.prepare("UPDATE opportunity_experiments SET status = ?, closed_at = ? WHERE opportunity_id = ? AND status = 'active'").run(status, now, id);
+  if (result.changes) db.prepare('INSERT INTO opportunity_validation_logs (opportunity_id, note, outcome, created_at) VALUES (?, ?, ?, ?)').run(id, note, status, now);
+  return Boolean(result.changes);
+}
+
+function expireExperiments(now = Date.now()) {
+  return db.transaction(() => {
+    const due = db.prepare("SELECT opportunity_id FROM opportunity_experiments WHERE status = 'active' AND due_at <= ?").all(now);
+    for (const row of due) closeExperiment(row.opportunity_id, 'stopped', '到期前未记录结论，按止损规则终止。', now);
+    return due.length;
+  }).immediate();
+}
+
+function getExperiments(activeOnly = false, now = Date.now()) {
+  expireExperiments(now);
+  return db.prepare(`SELECT e.*, o.title FROM opportunity_experiments e JOIN opportunities o ON o.id = e.opportunity_id
+    ${activeOnly ? "WHERE e.status = 'active'" : ''} ORDER BY e.due_at, e.opportunity_id`).all()
+    .map((row) => ({ ...row, plan: JSON.parse(row.plan) }));
+}
+
+function startExperiment(id, input, limit = 2, now = Date.now()) {
+  expireExperiments(now);
+  return db.transaction(() => {
+    const opportunity = getOpportunityById(id);
+    if (!opportunity) return 'opportunity_not_found';
+    if (db.prepare('SELECT 1 FROM opportunity_experiments WHERE opportunity_id = ?').get(id)) return 'experiment_exists';
+    const plan = normalizeExperiment(input ?? opportunity.experiment_plan);
+    if (!plan) return 'invalid_experiment_plan';
+    if (db.prepare("SELECT COUNT(*) AS count FROM opportunity_experiments WHERE status = 'active'").get().count >= limit) return 'experiment_limit';
+    db.prepare("INSERT INTO opportunity_experiments (opportunity_id, plan, started_at, due_at, status) VALUES (?, ?, ?, ?, 'active')")
+      .run(id, JSON.stringify(plan), now, now + plan.days * 86400000);
+    return null;
+  }).immediate();
+}
+
+function concludeExperiment(id, status, note, now = Date.now()) {
+  if (!['passed', 'stopped'].includes(status) || typeof note !== 'string' || !note.trim()) return 'invalid_experiment_conclusion';
+  expireExperiments(now);
+  return db.transaction(() => closeExperiment(id, status, note.trim().slice(0, 5000), now) ? null : 'experiment_not_active').immediate();
+}
 
 function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
   const safePage = Math.max(1, Number(page) || 1);
@@ -5341,6 +5398,10 @@ module.exports = {
   getOpportunityById,
   addOpportunityValidationLog,
   getOpportunityValidationLogs,
+  getExperiments,
+  expireExperiments,
+  startExperiment,
+  concludeExperiment,
   getOpportunityPosts,
   addHardRejectRule,
   getHardRejectRules,
