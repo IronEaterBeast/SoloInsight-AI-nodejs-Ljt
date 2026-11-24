@@ -114,12 +114,16 @@ function summarizeParseError(content) {
   return `${category}\n模型完整返回：\n${raw || '[empty]'}`;
 }
 
+const { normalizeScoreFields, normalizePaymentEvidence } = require('./opportunityRules');
+
 function normalizeDirection(direction) {
   // 把 AI 输出统一约束到系统可消费的结构：
   // - 只保留当前精简协议字段；
   // - 文本字段做字符串化和长度限制；
   // - 数组字段做类型校正与裁剪，避免脏数据污染数据库。
   return {
+    ...normalizeScoreFields(direction),
+    ...normalizePaymentEvidence(direction),
     title: String(direction.title || '').slice(0, 20),
     opportunity_type: String(direction.opportunity_type || ''),
     target_user: String(direction.target_user || '').slice(0, 80),
@@ -555,6 +559,8 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
 如果只有模糊启发、泛泛趋势、普通产品介绍、普通岗位信息，必须返回无价值。
 如果方向类似模板库、资料库、简单API、账号检测、频道评分、普通工作流、小微线下商户管理工具，必须特别严格审查赚钱逻辑、客户群体规模、线上获客路径和复用性；没有强证据时直接返回无价值。
 
+付费证据：0=无证据；1=明确愿意付费或寻求付费外包；2=明确预算或已有实际付费。卖方标价和推测不是买方证据。无证据则无价值。六个子分数均为 0 至 10，越高表示对应特征越强。
+
 返回格式：
 {
   "is_valuable": true,
@@ -567,6 +573,14 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
       "solution": "解决方案，控制在200字以内",
       "why_now": "为什么现在有机会，控制在150字以内",
       "evidence": "来自原文的机会信号，控制在250字以内",
+      "payment_evidence_level": 0,
+      "payment_evidence_quote": "逐字摘录与方向直接相关的付费原文，否则留空",
+      "solo_score": 0,
+      "automation_potential": 0,
+      "asset_potential": 0,
+      "sales_dependency": 0,
+      "speed_to_money": 0,
+      "competition_risk": 0,
       "business_model": "谁付钱、为什么付钱、怎么收费、是否有复购或合理客单价，控制在220字以内",
       "risk_points": "赚钱难点、获客风险、免费替代、平台/合规风险，控制在220字以内",
       "next_validation_steps": ["验证动作1", "验证动作2"]

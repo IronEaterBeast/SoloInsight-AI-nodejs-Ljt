@@ -1585,6 +1585,9 @@ function initDb() {
     ['competition_risk', 'INTEGER'],
     ['speed_to_money', 'INTEGER'],
     ['overall_score', 'REAL'],
+    ['score_version', 'INTEGER'],
+    ['payment_evidence_level', 'INTEGER'],
+    ['payment_evidence_quote', 'TEXT'],
     ['risk_points', 'TEXT'],
     ['next_validation_steps', 'TEXT'],
     // manual_notes: 手动机会的长备注字段，系统机会默认留空。
@@ -2776,6 +2779,7 @@ function addOpportunity(opportunity) {
         competition_risk,
         speed_to_money,
         overall_score,
+        score_version, payment_evidence_level, payment_evidence_quote,
         risk_points,
         next_validation_steps,
         manual_notes,
@@ -2810,6 +2814,7 @@ function addOpportunity(opportunity) {
         @competition_risk,
         @speed_to_money,
         @overall_score,
+        @score_version, @payment_evidence_level, @payment_evidence_quote,
         @risk_points,
         @next_validation_steps,
         @manual_notes,
@@ -2846,6 +2851,9 @@ function addOpportunity(opportunity) {
     competition_risk: nullableClampedScore(opportunity.competition_risk),
     speed_to_money: nullableClampedScore(opportunity.speed_to_money),
     overall_score: nullableNumber(opportunity.overall_score),
+    score_version: opportunity.score_version ?? null,
+    payment_evidence_level: opportunity.payment_evidence_level ?? null,
+    payment_evidence_quote: opportunity.payment_evidence_quote ?? null,
     risk_points: String(opportunity.risk_points || ''),
     next_validation_steps: JSON.stringify(Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : []),
     manual_notes: String(opportunity.manual_notes || ''),
@@ -2991,6 +2999,7 @@ function getOpportunities(filters = {}) {
         competition_risk,
         speed_to_money,
         overall_score,
+        score_version, payment_evidence_level, payment_evidence_quote,
         risk_points,
         next_validation_steps,
         manual_notes,
@@ -3005,7 +3014,7 @@ function getOpportunities(filters = {}) {
         SUBSTR(COALESCE(rejection_reason, ''), 1, 120) AS rejection_reason_preview
       FROM opportunities
       ${whereSql}
-      ORDER BY created_at DESC, id DESC
+      ORDER BY (score_version = 2) DESC, overall_score DESC, created_at DESC, id DESC
       LIMIT @limit OFFSET @offset
     `)
     .all(params);

@@ -22,6 +22,7 @@ const {
 } = require('./vectorizer');
 const {
   calculateOpportunityScore,
+  assessPaymentEvidence,
   getHardRejectKeywords,
   hardRejectOpportunity,
 } = require('./opportunityRules');
@@ -1554,8 +1555,11 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
     const directions = analysis?.is_valuable
       ? (Array.isArray(analysis.directions) ? analysis.directions : [analysis])
       : [];
+    const sourceText = require('cheerio').load(content)('body').text();
     const preparedDirections = directions.map((direction) => ({
       ...direction,
+      ...assessPaymentEvidence(direction, sourceText),
+      score_version: 2,
       origin_type: 'system',
       source_type: analysis.source_type || sourceType,
       ai_endpoint_index: endpoint.index,
@@ -1563,12 +1567,16 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
       ai_provider: endpoint.provider,
       ai_model: endpoint.model,
       ai_thinking_type: endpoint.thinkingType,
-      overall_score: calculateOpportunityScore(direction),
       label: 'pending',
     }));
-    const rejectedDirections = preparedDirections
-      .map((direction) => ({ direction, keywords: getHardRejectKeywords(direction, hardRejectRules) }))
-      .filter((item) => item.keywords.length > 0);
+    const evaluated = preparedDirections.map((direction) => ({
+      direction: { ...direction, overall_score: calculateOpportunityScore(direction) },
+      keywords: [
+        ...getHardRejectKeywords(direction, hardRejectRules),
+        ...(direction.payment_evidence_level === 0 ? ['no_payment_evidence'] : []),
+      ],
+    }));
+    const rejectedDirections = evaluated.filter((item) => item.keywords.length > 0);
 
     const analysisId = db.addPostAiAnalysis({
       post_id: postRecord.id,
@@ -1599,7 +1607,7 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
       stats.hardRejected += 1;
     }
 
-    for (const direction of preparedDirections.filter((candidate) => !hardRejectOpportunity(candidate, hardRejectRules))) {
+    for (const { direction } of evaluated.filter((item) => item.keywords.length === 0)) {
       const saveResult = await saveOpportunityWithVector(direction, {
         allowMerge: true,
         task,
@@ -1752,7 +1760,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
       });
       const analyses = db.getPostComparisonDetail(postRecord.id)?.analyses || [];
       const hasSuccess = analyses.some((item) => item.status === 'success');
-      const valuable = analyses.some((item) => item.status === 'success' && item.is_valuable === 1);
+      const valuable = analyses.some((item) => item.status === 'success' && item.opportunity_count > item.hard_rejected_count);
       if (!hasSuccess) {
         db.updatePostAnalysisStatus(postRecord.id, 'failed_retryable', false);
         db.markObservedUrlRetry(url, '全部 AI 接口分析失败，等待重试');
