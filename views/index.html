@@ -4865,7 +4865,7 @@ uniqueLinks`;
         ['rejected', '不适合', 'danger'],
       ].filter(([itemLabel]) => itemLabel !== label);
 
-      loadValidationLogs(opportunity.id);
+      setTimeout(() => loadValidationLogs(opportunity.id), 0);
       return `<article class="card" id="opportunity-${opportunity.id}">
         <div class="meta">${escapeHtml(opportunity.opportunity_type || '其他')} | ${escapeHtml(opportunity.source_type || 'unknown')}</div>
         <h3>${escapeHtml(opportunity.title || '未命名机会')}</h3>
