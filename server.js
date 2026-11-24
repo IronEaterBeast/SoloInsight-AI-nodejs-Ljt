@@ -28,7 +28,7 @@ const {
 } = require('./opportunityRules');
 const crawler = require('./crawler');
 const { extractSignals, signalEndpoint } = require('./signalExtractor');
-const { weekKey, clusterSignals, selectEvidence } = require('./signalClusters');
+const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, isPaymentSignal } = require('./signalClusters');
 
 const app = express();
 
@@ -4434,17 +4434,13 @@ app.post('/api/signal-clusters/rebuild', async (req, res, next) => {
   clusterBusy = true;
   try {
     const now = Date.now(), week = weekKey(now);
-    const signals = db.getSignalCorpus(week - 21 * 86400000);
+    const signals = db.getSignalCorpus(week - 21 * DAY);
     for (const row of signals) {
       if (row.vector) continue;
       row.vector = await encode(`${row.role}\n${row.task}`);
       db.saveSignalVector(row.id, row.vector);
     }
-    const clusters = clusterSignals(signals, {
-      similarity: Math.max(0, Math.min(1, config.SIGNAL_CLUSTER_SIMILARITY)),
-      minPosts: Math.max(1, Math.floor(config.SIGNAL_CLUSTER_MIN_POSTS)),
-      minSources: Math.max(1, Math.floor(config.SIGNAL_CLUSTER_MIN_SOURCES)), now,
-    }).filter((item) => item.recent > 0);
+    const clusters = clusterSignals(signals, clusterOptions(config, now)).filter((item) => item.recent > 0);
     db.saveSignalClusters(week, clusters);
     return res.json(weeklySignalClusters());
   } catch (err) { return next(err); }
@@ -4456,8 +4452,12 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
   const week = weekKey();
   const topN = Math.max(0, Math.floor(config.SIGNAL_CLUSTER_TOP_N));
   const items = db.getSignalClusters(week);
-  const targets = items.filter((item) => item.eligible && item.review !== 'rejected' && !item.result)
-    .slice(0, Math.max(0, topN - items.filter((item) => item.result).length));
+  const targets = items.filter((item) => item.eligible && item.spend > 0 && item.review !== 'rejected' && !item.result)
+    .filter((item) => {
+      const members = db.getSignalsByIds(item.signal_ids);
+      return members.length === item.signal_ids.length && members.some(isPaymentSignal);
+    })
+    .slice(0, Math.max(0, topN - db.countSignalClusterAttempts(week)));
   if (!targets.length) return res.json(weeklySignalClusters());
   const endpoint = signalEndpoint(config.SIGNAL_SYNTHESIS_ENDPOINT_ID);
   if (!endpoint) return badRequest(res, 'synthesis_endpoint_unavailable');
@@ -4466,15 +4466,15 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
     const rules = db.getActiveHardRejectRules(), rejected = db.getRejectedSummary();
     for (const item of targets) {
       const members = db.getSignalsByIds(item.signal_ids);
-      if (members.length !== item.signal_ids.length || !db.claimSignalCluster(week, item.anchor)) continue;
+      if (members.length !== item.signal_ids.length || !members.some(isPaymentSignal) || !db.claimSignalCluster(week, item.anchor)) continue;
       try {
         const evidence = selectEvidence(members);
-        const content = evidence.map((row) => `[${row.post_id}/${row.id}] ${row.quote}`).join('\n\n');
+        const content = evidence.map((row) => `[${row.post_id}/${row.id} ${row.type}] ${row.quote}`).join('\n\n');
         const response = await analyzePost(`${item.role}：${item.task}`, content, rejected, 'unknown', undefined, undefined, endpoint.id, { cluster: true });
         if (!response.analysis) { db.finishSignalCluster(week, item.anchor, 'failed'); continue; }
         const direction = response.analysis.directions?.[0];
         if (!direction) { db.finishSignalCluster(week, item.anchor, 'no_opportunity'); continue; }
-        const payment = evidence.map((row) => assessPaymentEvidence(direction, row.quote)).find((row) => row.payment_evidence_level > 0);
+        const payment = evidence.filter(isPaymentSignal).map((row) => assessPaymentEvidence(direction, row.quote)).find((row) => row.payment_evidence_level > 0);
         const keywords = getHardRejectKeywords(direction, rules);
         if (!payment || !direction.experiment_plan || direction.prohibited_single_upstream || keywords.length) {
           db.finishSignalCluster(week, item.anchor, 'filtered'); continue;

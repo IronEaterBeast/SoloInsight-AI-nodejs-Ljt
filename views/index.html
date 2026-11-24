@@ -6479,11 +6479,11 @@ uniqueLinks`;
         const resultLabels = { running: '处理中', failed: '综合失败', filtered: '已过滤', accepted: '已关联机会', no_opportunity: '未产出机会' };
         $('#signalClusterList').innerHTML = data.items.map((item) => `<article class="help-box">
           <strong>${escapeHtml(item.role)} · ${escapeHtml(item.task)}</strong>
-          <div class="meta">${item.score} 分 · ${item.evidence_count} 条证据 · ${item.post_count} 篇帖子 · ${item.sources.length} 个来源 · ${item.eligible ? '达到门槛' : '未达到门槛'}</div>
+          <div class="meta">${item.score} 分 · ${item.evidence_count} 条证据 · ${item.post_count} 篇帖子 · ${item.sources.length} 个来源 · ${item.spend > 0 ? (item.eligible ? '达到门槛' : '未达到门槛') : '无付费信号'}</div>
           <div class="meta">${item.sources.map((source) => `${escapeHtml(source.name || source.source_id)}：${source.post_count} 篇`).join('；')}</div>
           <ul>${item.evidence.map((row) => `<li>${escapeHtml(row.quote)} <span class="meta">${escapeHtml(row.source_name || '')} · ${escapeHtml(row.title || '')} (#${row.post_id})</span></li>`).join('')}</ul>
           <div class="meta">${reviewLabels[item.review] || '未评审'}${item.result ? ` · ${resultLabels[item.result] || ''}` : ''}${item.opportunity_id ? ` · 机会 #${item.opportunity_id}` : ''}</div>
-          <div class="actions">${Object.entries(reviewLabels).map(([value, text]) => `<button type="button" class="secondary" ${item.review === value ? 'disabled' : ''} onclick="loadSignalClusters('/${item.week}/${item.anchor}/review', {review:'${value}'})">${text}</button>`).join('')}</div>
+          ${item.inherited_review && item.review !== 'later' ? '<div class="meta">沿用已有评审</div>' : `<div class="actions">${Object.entries(reviewLabels).map(([value, text]) => `<button type="button" class="secondary" ${item.review === value ? 'disabled' : ''} onclick="loadSignalClusters('/${item.week}/${item.anchor}/review', {review:'${value}'})">${text}</button>`).join('')}</div>`}
         </article>`).join('') || '<div class="empty">本周暂无聚类</div>';
         $('#signalSourceReviews').innerHTML = data.sources.length ? `<table><thead><tr><th>来源</th><th>确认 / 已评审</th><th>命中率</th></tr></thead><tbody>${data.sources.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td>${row.confirmed} / ${row.reviewed}</td><td>${row.reviewed < 5 ? '样本不足' : `${(100 * row.confirmed / row.reviewed).toFixed(1)}%`}</td></tr>`).join('')}</tbody></table>` : '<div class="meta">无数据</div>';
       } catch (err) { status.textContent = `操作失败：${err.message}`; }

@@ -1,5 +1,12 @@
 const { cosineSimilarity } = require('./vectorizer');
 const DAY = 86400000;
+const isPaymentSignal = ({ type }) => type === 'spend' || type === 'paid_request';
+
+function clusterOptions(config, now = Date.now()) {
+  return { similarity: Math.max(0, Math.min(1, config.SIGNAL_CLUSTER_SIMILARITY)),
+    minPosts: Math.max(1, Math.floor(config.SIGNAL_CLUSTER_MIN_POSTS)),
+    minSources: Math.max(1, Math.floor(config.SIGNAL_CLUSTER_MIN_SOURCES)), now };
+}
 
 function weekKey(now = Date.now()) {
   const localDay = Math.floor((now + 8 * 3600000) / DAY);
@@ -29,7 +36,7 @@ function clusterSignals(signals, { similarity, minPosts, minSources, now = Date.
       sources.get(item.source_id).posts.add(item.post_id);
     }
     const recent = countPosts((item) => item.crawled_at >= weekKey(now)) / posts.size;
-    const spend = countPosts((item) => ['spend', 'paid_request'].includes(item.type));
+    const spend = countPosts(isPaymentSignal);
     const dissatisfaction = countPosts((item) => item.type === 'tool_dissatisfaction');
     const mature = countPosts((item) => item.alternative === 'mature');
     const partial = new Set(members.filter((item) => item.alternative === 'partial').map((item) => item.post_id));
@@ -48,7 +55,7 @@ function clusterSignals(signals, { similarity, minPosts, minSources, now = Date.
 }
 
 function selectEvidence(members, limit = 20) {
-  const ordered = [...members].sort((a, b) => Number(['spend', 'paid_request'].includes(b.type)) - Number(['spend', 'paid_request'].includes(a.type)) || a.id - b.id);
+  const ordered = [...members].sort((a, b) => Number(isPaymentSignal(b)) - Number(isPaymentSignal(a)) || a.id - b.id);
   const result = [], posts = new Set(), ids = new Set();
   for (const item of ordered) if (!posts.has(item.post_id) && result.length < limit) {
     result.push(item); posts.add(item.post_id); ids.add(item.id);
@@ -56,4 +63,4 @@ function selectEvidence(members, limit = 20) {
   return [...result, ...ordered.filter((item) => !ids.has(item.id))].slice(0, limit);
 }
 
-module.exports = { weekKey, clusterSignals, selectEvidence };
+module.exports = { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, isPaymentSignal };

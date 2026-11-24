@@ -43,6 +43,10 @@
 
 综合只提交代表性引文，仍执行付费证据、硬过滤、原评分与机会去重，并保留提交给模型的来源信号。人工标记“确认需求 / 不成立 / 待复核”持久化；采集源命中率按确认数除以已确认或否决数统计，待复核不入分母。
 
+综合前要求至少一条 `spend` 或 `paid_request`；付费引文也必须匹配这两类信号。重新聚类时，成员交并比至少 0.5 且至少两条重叠（单条完全相同也可）会继承评审；继承不重复计入评审命中率。
+
+校准命令：`node scripts/calibrate-signal-clusters.js --report clusters.json --signals signals.json`。只读库，用已存向量比较 0.70/0.75/0.80/0.85，缺失或无效向量跳过并计数，不生成或下载向量。报告按本周聚类窗口计算门槛通过数（不扣评审与每周调用额度），信号 JSON 则导出全部引文与出处。可用 `--db`、`--thresholds`、`--asof` 指定样本。输出文件须不存在。确定阈值后设置 `SIGNAL_CLUSTER_SIMILARITY` 并重启；默认仍为 0.82。
+
 `node scripts/extract-post-signals.js --input bodies.jsonl --output report.json` 只读打开现有库、按 `post_id` 或精确 `url` 匹配已有帖子，不写库、不聚类。每行输入一个 JSON 对象，例如 `{"post_id":42,"content":"每周都要手工核对订单。","response":{"signals":[{"type":"pain","role":"店主","task":"核对订单","quote":"每周都要手工核对订单。"}]}}`。正文需来自已留存的清洗内容，`posts` 本身没有正文。未匹配、缺正文和缺模拟响应会单独标记；报告包含有效信号、丢弃数和失败状态。
 
 默认只验证模拟响应，不联网。明确加 `--live` 才会把提供的正文送往模型；可用 `--endpoint ID` 或 `SIGNAL_AI_ENDPOINT_ID` 指定配置池端点。`--db` 可指定副本，`--limit` 默认 100；输出文件须不存在。

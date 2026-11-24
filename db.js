@@ -4361,7 +4361,28 @@ function saveSignalClusters(week, clusters) {
   const upsert = db.prepare(`INSERT INTO signal_clusters (week, anchor, snapshot) VALUES (?, ?, ?)
     ON CONFLICT(week, anchor) DO UPDATE SET snapshot = excluded.snapshot WHERE signal_clusters.review IS NULL AND signal_clusters.result IS NULL`);
   db.transaction(() => {
-    for (const cluster of clusters) upsert.run(week, cluster.anchor, JSON.stringify(cluster));
+    const history = db.prepare(`SELECT c.week, c.anchor, c.snapshot, c.review, c.reviewed_at, original.review AS previous_review
+      FROM signal_clusters c LEFT JOIN signal_clusters original
+        ON original.week = json_extract(c.snapshot, '$.inherited_review.week')
+        AND original.anchor = json_extract(c.snapshot, '$.inherited_review.anchor')
+      WHERE c.week <= ? AND (c.review IS NOT NULL OR (c.week < ? AND json_extract(c.snapshot, '$.inherited_review.value') IS NOT NULL))
+      ORDER BY COALESCE(c.reviewed_at, original.reviewed_at) DESC, c.week DESC, c.anchor`).all(week, week)
+      .map((row) => {
+        const snapshot = JSON.parse(row.snapshot);
+        return { ...row, ids: new Set(snapshot.signal_ids), origin: row.review
+          ? { week: row.week, anchor: row.anchor, value: row.review }
+          : { ...snapshot.inherited_review, value: row.previous_review ?? snapshot.inherited_review.value } };
+      });
+    for (const cluster of clusters) {
+      const candidate = history.map((row) => {
+        const overlap = cluster.signal_ids.filter((id) => row.ids.has(id)).length;
+        return { row, overlap, ratio: overlap / (row.ids.size + cluster.signal_ids.length - overlap) };
+      }).filter(({ overlap, ratio, row }) => ratio >= 0.5 && (overlap >= 2 || (row.ids.size === 1 && cluster.signal_ids.length === 1)))
+        .sort((a, b) => b.ratio - a.ratio || b.overlap - a.overlap)[0]?.row;
+      const inherited = candidate && (candidate.week !== week || candidate.anchor !== cluster.anchor)
+        ? { inherited_review: candidate.origin } : {};
+      upsert.run(week, cluster.anchor, JSON.stringify({ ...cluster, ...inherited }));
+    }
     const anchors = new Set(clusters.map((cluster) => cluster.anchor));
     const remove = db.prepare('DELETE FROM signal_clusters WHERE week = ? AND anchor = ?');
     for (const row of db.prepare('SELECT anchor FROM signal_clusters WHERE week = ? AND review IS NULL AND result IS NULL').all(week)) {
@@ -4371,9 +4392,18 @@ function saveSignalClusters(week, clusters) {
 }
 
 function getSignalClusters(week) {
-  return db.prepare('SELECT * FROM signal_clusters WHERE week = ?').all(week)
-    .map(({ snapshot, ...row }) => ({ ...JSON.parse(snapshot), ...row }))
-    .sort((a, b) => b.score - a.score || a.anchor - b.anchor);
+  const clusters = db.prepare(`SELECT c.*, original.review AS previous_review, original.result AS previous_result,
+    original.opportunity_id AS previous_opportunity FROM signal_clusters c LEFT JOIN signal_clusters original
+      ON original.week = json_extract(c.snapshot, '$.inherited_review.week')
+      AND original.anchor = json_extract(c.snapshot, '$.inherited_review.anchor') WHERE c.week = ?`).all(week)
+    .map(({ snapshot, previous_review, previous_result, previous_opportunity, ...row }) => {
+      const cluster = JSON.parse(snapshot);
+      const sameWeek = cluster.inherited_review?.week === week;
+      return { ...cluster, ...row, review: row.review ?? previous_review ?? cluster.inherited_review?.value ?? null,
+        result: row.result ?? (sameWeek ? previous_result : null), opportunity_id: row.opportunity_id ?? (sameWeek ? previous_opportunity : null) };
+    });
+  const superseded = new Set(clusters.filter((row) => row.inherited_review?.week === week).map((row) => row.inherited_review.anchor));
+  return clusters.filter((row) => !superseded.has(row.anchor)).sort((a, b) => b.score - a.score || a.anchor - b.anchor);
 }
 
 function markInterruptedSignalClusters() {
@@ -4393,7 +4423,12 @@ function getSignalSourceReviews() {
 }
 
 function claimSignalCluster(week, anchor) {
-  return Boolean(db.prepare("UPDATE signal_clusters SET result = 'running' WHERE week = ? AND anchor = ? AND result IS NULL AND COALESCE(review, '') <> 'rejected'").run(week, anchor).changes);
+  return Boolean(db.prepare(`UPDATE signal_clusters SET result = 'running' WHERE week = ? AND anchor = ? AND result IS NULL
+    AND COALESCE(review, json_extract(snapshot, '$.inherited_review.value'), '') <> 'rejected'`).run(week, anchor).changes);
+}
+
+function countSignalClusterAttempts(week) {
+  return db.prepare('SELECT COUNT(*) AS count FROM signal_clusters WHERE week = ? AND result IS NOT NULL').get(week).count;
 }
 
 function finishSignalCluster(week, anchor, result, opportunityId = null, signals = []) {
@@ -5506,6 +5541,7 @@ function getRadarProjectSummary(projectId) {
 module.exports = {
   hasSignalExtraction, savePostSignals, getSignalCorpus, getSignalsByIds, saveSignalVector, saveSignalClusters, getSignalClusters,
   reviewSignalCluster, getSignalSourceReviews, claimSignalCluster, finishSignalCluster, getOpportunitySignals, markInterruptedSignalClusters,
+  countSignalClusterAttempts,
   initDb,
   getAppSetting,
   setAppSetting,
