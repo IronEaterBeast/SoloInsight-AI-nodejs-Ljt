@@ -4844,6 +4844,9 @@ uniqueLinks`;
       }
     }
 
+    async function loadValidationLogs(id) { const container = document.getElementById('validation-logs-' + id); if (!container) return; try { const logs = await api('/api/opportunities/' + id + '/validation-logs'); container.innerHTML = logs.length ? '<div class="summary"><strong>验证记录</strong></div>' + logs.map((log) => '<div class="help-box"><div class="meta">' + escapeHtml(formatDbTime(log.created_at)) + (log.outcome ? ' | ' + escapeHtml(log.outcome) : '') + '</div><div class="summary">' + escapeHtml(log.note) + '</div></div>').join('') : ''; } catch (err) { container.innerHTML = '<div class="meta">验证记录加载失败</div>'; } }
+    async function addValidationCheckin(id) { const note = prompt('记录验证行动与证据（不能为空）：'); if (!note || !note.trim()) return; const outcome = prompt('结果或下一步（可选）：') || ''; try { await api('/api/opportunities/' + id + '/validation-logs', { method: 'POST', body: JSON.stringify({ note: note.trim(), outcome }) }); await loadValidationLogs(id); showSettingsNotice('验证记录已保存。'); } catch (err) { showSettingsNotice('保存验证记录失败：' + err.message, 'error'); } }
+
     function renderOpportunityCard(opportunity) {
       const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
       const label = opportunity.label || 'pending';
@@ -4862,6 +4865,7 @@ uniqueLinks`;
         ['rejected', '不适合', 'danger'],
       ].filter(([itemLabel]) => itemLabel !== label);
 
+      loadValidationLogs(opportunity.id);
       return `<article class="card" id="opportunity-${opportunity.id}">
         <div class="meta">${escapeHtml(opportunity.opportunity_type || '其他')} | ${escapeHtml(opportunity.source_type || 'unknown')}</div>
         <h3>${escapeHtml(opportunity.title || '未命名机会')}</h3>
@@ -4884,9 +4888,11 @@ uniqueLinks`;
         ${opportunity.manual_notes ? `<div class="summary manual-note"><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</div>` : ''}
         <div class="risk"><strong>风险：</strong>${escapeHtml(opportunity.risk_points || '暂无风险描述')}</div>
         <div class="summary"><strong>验证动作：</strong>${steps.length ? steps.map(escapeHtml).join('；') : '-'}</div>
+        <div class="validation-log-list" id="validation-logs-${opportunity.id}"></div>
         ${renderOpportunityPosts(opportunity)}
         <div class="actions">
           <button class="secondary" onclick="copyOpportunityValidationPlan(${opportunity.id})">复制验证任务</button>
+          <button class="secondary" onclick="addValidationCheckin(${opportunity.id})">记录验证进展</button>
           ${labelButtons.map(([itemLabel, text, className]) => (
             itemLabel === 'rejected' || itemLabel === 'ai_rejected'
               ? `<button class="${className}" onclick="openRejectOpportunityModal(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
