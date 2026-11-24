@@ -1217,6 +1217,24 @@
     #backToTopBtn:hover {
       filter: brightness(0.98);
     }
+    .home-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-bottom:14px; }
+    .home-metrics button { text-align:left; display:grid; gap:4px; }
+    .home-metrics strong { font-size:1.45rem; }
+    .home-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+    #panel-opportunities .workflow-next-action { flex-wrap:wrap; }
+    .inbox-row { display:grid; grid-template-columns:minmax(140px,2fr) minmax(220px,3fr) auto; align-items:center; gap:12px; padding:12px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
+    .inbox-row:hover, .inbox-row:focus-within { background:rgba(127,112,79,.09); }
+    .inbox-title { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+    .inbox-meta { display:flex; gap:8px 16px; flex-wrap:wrap; }
+    .inbox-segments button[aria-pressed="true"] { background:var(--moss); color:white; }
+    #opportunityDrawer { justify-content:flex-end; padding:0; z-index:990; }
+    #opportunityDrawer .modal { width:min(700px,100%); height:100%; max-height:none; border-radius:0; }
+    .drawer-header { position:sticky; top:0; z-index:1; background:var(--paper, #fffaf0); padding:8px 0; }
+    @media (max-width:720px) {
+      .home-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .inbox-row { grid-template-columns:1fr; gap:6px; }
+      #opportunityDrawer .modal { width:100%; height:100dvh; }
+    }
   </style>
 </head>
 <body>
@@ -1227,72 +1245,68 @@
         <h1>个人创业机会情报系统</h1>
         <p class="subtitle">从网页采集到 AI 情报提炼，再到机会筛选和标签沉淀。</p>
       </div>
-      <div class="stat-pill">
-        <span>待查看机会</span>
-        <strong id="heroPending">0</strong>
-      </div>
     </div>
   </header>
 
   <main>
     <nav class="tabs" role="tablist" aria-label="主要功能">
-      <button class="tab active" data-tab="opportunities" role="tab" aria-selected="true">机会情报</button>
-      <button class="tab" data-tab="post-comparison" role="tab" aria-selected="false">帖子对比</button>
+      <button class="tab active" data-tab="opportunities" role="tab" aria-selected="true">首页</button>
+      <button class="tab" data-tab="signal-clusters" role="tab" aria-selected="false">本周聚类</button>
       <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
+      <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
+      <button class="tab" data-tab="post-comparison" role="tab" aria-selected="false">帖子对比</button>
       <button class="tab" data-tab="radar" role="tab" aria-selected="false">垂直市场雷达</button>
       <button class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
-      <button class="tab" data-tab="signal-clusters" role="tab" aria-selected="false">本周聚类</button>
-      <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
     </nav>
 
     <section id="panel-opportunities" class="panel active">
-    <section class="daily-workflow" aria-label="进行中的实验">
-      <h2>进行中的实验 <small id="activeExperimentCount"></small></h2>
-      <div id="activeExperiments" aria-live="polite"></div>
-    </section>
-    <details aria-label="日常工作流程">
-    <summary>采集与筛选</summary>
-    <section class="daily-workflow">
-      <h2>日常使用：只做这三步</h2>
-      <p>不要每天调整系统。先发现新内容，再分析到期帖子，最后人工筛选机会。规则设置只在采集质量出现问题时再进入。</p>
-      <div class="workflow-status" aria-live="polite">
-        <div class="workflow-status-metrics">
-          <div><span>待筛选机会</span><strong id="dailyPendingCount">—</strong></div>
-          <div><span>到期待分析</span><strong id="dailyDueCount">—</strong></div>
-          <div><span>观察池中</span><strong id="dailyObservedCount">—</strong></div>
-        </div>
+    <div class="home-metrics" aria-label="首页指标">
+      <button type="button" class="secondary" onclick="jumpToInbox('pending')">待筛选机会<strong id="dailyPendingCount">—</strong></button>
+      <button type="button" class="secondary" onclick="openHomeQueue(true)">到期待分析<strong id="dailyDueCount">—</strong></button>
+      <button type="button" class="secondary" onclick="openHomeQueue(false)">观察池<strong id="dailyObservedCount">—</strong></button>
+      <button type="button" class="secondary" onclick="jumpToInbox('active')">进行中实验<strong id="dailyExperimentCount">—</strong></button>
+    </div>
+    <section class="daily-workflow" aria-label="下一步">
+      <div class="home-toolbar">
         <div class="workflow-next-action">
           <span id="dailyNextActionHint">正在读取今天的待办...</span>
           <button type="button" id="dailyNextActionBtn">正在判断下一步</button>
           <button type="button" id="dailyRunCycleBtn" class="secondary">执行一轮工作流</button>
         </div>
       </div>
-      <div class="daily-task-progress" aria-live="polite">
+      <details id="homeTaskProgress" class="daily-task-progress">
+        <summary>任务进度与日志 · <strong id="dailyTaskStatus">当前空闲</strong></summary>
         <div class="daily-task-progress-header">
-          <strong id="dailyTaskStatus">当前空闲</strong>
           <button type="button" id="dailyStopTaskBtn" class="danger" disabled>停止任务</button>
         </div>
         <div id="dailyTaskLog" class="daily-task-log"><span class="meta">启动发现或分析任务后，进度会显示在这里。</span></div>
-      </div>
-      <div class="workflow-steps">
-        <div class="workflow-step"><strong>1. 发现新帖子</strong><span>从已配置来源收集新链接，放入观察池。</span><button type="button" id="quickDiscoverBtn">开始发现</button></div>
-        <div class="workflow-step"><strong>2. 分析到期帖子</strong><span>采集正文并调用已选 AI 接口提炼方向。</span><button type="button" id="quickAnalyzeBtn">分析到期内容</button></div>
-        <div class="workflow-step"><strong>3. 人工筛选</strong><span>只处理待查看机会；把有潜力的方向留给外部决策系统验证。</span><button type="button" id="quickReviewBtn">查看待筛选机会</button></div>
-      </div>
+      </details>
     </section>
-    </details>
-
-      <div class="toolbar" id="opportunityModeToolbar">
-        <button type="button" id="startValidationModeBtn">开始进入验证一个方向模式</button>
+    <section class="daily-workflow" id="homeExperiments" aria-label="进行中的实验">
+      <div class="home-toolbar">
+        <h2>进行中的实验 <small id="activeExperimentCount"></small></h2>
+        <button type="button" class="secondary" id="startValidationModeBtn">验证一个方向模式</button>
       </div>
+      <div id="activeExperiments" aria-live="polite">正在加载实验…</div>
+    </section>
+      <div id="opportunityNotice" class="notice"></div>
       <div id="opportunityBrowseMode">
-      <div class="toolbar">
+      <div class="home-toolbar">
+        <h2>机会收件箱</h2>
         <button type="button" id="openManualOpportunityBtn">新增手动机会</button>
+      </div>
+      <div class="actions inbox-segments" id="inboxSegments" role="group" aria-label="收件箱状态">
+        <button type="button" class="secondary" data-inbox="pending" aria-pressed="true">待查看</button>
+        <button type="button" class="secondary" data-inbox="later" aria-pressed="false">稍后</button>
+        <button type="button" class="secondary" data-inbox="active" aria-pressed="false">实验中</button>
+        <button type="button" class="secondary" data-inbox="rejected" aria-pressed="false">已拒绝</button>
+        <button type="button" class="secondary" data-inbox="all" aria-pressed="false">全部</button>
+      </div>
+      <details class="opportunity-advanced-filters">
+        <summary>高级筛选</summary>
         <form id="opportunityFilterForm">
-          <input name="titleKeyword" type="text" maxlength="10" placeholder="标题关键词（最多10字）">
-          <details class="opportunity-advanced-filters">
-            <summary>更多筛选条件（发现方式、来源、类型）</summary>
             <div class="advanced-filter-fields">
+              <input name="titleKeyword" type="text" maxlength="10" aria-label="标题关键词" placeholder="标题关键词（最多10字）">
               <select name="originType">
                 <option value="">全部发现方式</option>
                 <option value="system">系统发现</option>
@@ -1321,10 +1335,9 @@
                 <option value="其他">其他</option>
               </select>
             </div>
-          </details>
           <select name="label">
+            <option value="">不限标签</option>
             <option value="pending">待查看</option>
-            <option value="">查看所有</option>
             <option value="focus">重点关注</option>
             <option value="consider">可以考虑</option>
             <option value="later">稍后再看</option>
@@ -1334,9 +1347,8 @@
           <button type="submit">筛选</button>
           <button type="button" class="secondary" id="resetOpportunityFiltersBtn">重置</button>
         </form>
-      </div>
-      <div id="opportunityNotice" class="notice"></div>
-      <div id="opportunityList" class="grid"></div>
+      </details>
+      <div id="opportunityList" aria-live="polite"><div class="empty">正在加载机会…</div></div>
       <div class="pagination">
         <button id="prevOpportunityBtn" class="secondary">上一页</button>
         <span class="meta" id="opportunityPageInfo"></span>
@@ -1348,6 +1360,20 @@
         <button type="button" id="exitValidationModeBtn" class="quiet-action">恢复查看机会模式</button>
       </div>
     </section>
+
+    <div id="opportunityDrawer" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityDrawerTitle">
+      <div class="modal">
+        <div class="home-toolbar drawer-header"><strong id="opportunityDrawerTitle">机会详情</strong><button type="button" id="closeOpportunityDrawerBtn" class="secondary">关闭</button></div>
+        <div id="opportunityDrawerNotice" class="notice"></div>
+        <div id="opportunityDrawerBody"></div>
+      </div>
+    </div>
+    <div id="homeQueueModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="homeQueueTitle">
+      <div class="modal">
+        <div class="home-toolbar"><h2 id="homeQueueTitle">观察池</h2><button type="button" id="closeHomeQueueBtn" class="secondary">关闭</button></div>
+        <div id="homeQueueBody" aria-live="polite"></div>
+      </div>
+    </div>
 
     <section id="panel-post-comparison" class="panel">
       <div class="section">
@@ -2294,8 +2320,13 @@
       });
     }
 
+    function getTopModal() {
+      return document.querySelector('.modal-backdrop.active:not(#opportunityDrawer)')
+        || document.querySelector('#opportunityDrawer.active');
+    }
+
     function syncModalState() {
-      const activeModal = document.querySelector('.modal-backdrop.active');
+      const activeModal = getTopModal();
       const previousModal = state.activeModalElement;
       document.body.classList.toggle('modal-open', Boolean(activeModal));
       document.querySelectorAll('.modal-backdrop').forEach((modal) => {
@@ -2309,7 +2340,7 @@
     }
 
     function closeTopModal() {
-      const modal = document.querySelector('.modal-backdrop.active');
+      const modal = getTopModal();
       if (!modal) return false;
       const cancelButton = modal.querySelector('[id^="cancel"], [id^="close"]');
       if (cancelButton && !cancelButton.disabled) {
@@ -2356,9 +2387,7 @@
       if (tab === 'opportunities') {
         loadDailyWorkflowSummary();
         renderOpportunityMode();
-        if (!state.opportunityValidationMode) {
-          loadOpportunities(1).catch((err) => showOpportunityNotice(`加载失败：${err.message}`, 'error'));
-        }
+        loadOpportunities(1);
       }
       if (tab === 'manage') {
         loadSignalExtractionSummary();
@@ -2392,11 +2421,8 @@
     function renderOpportunityMode() {
       const browse = $('#opportunityBrowseMode');
       const validation = $('#opportunityValidationMode');
-      const toolbar = $('#opportunityModeToolbar');
-      if (!browse || !validation || !toolbar) return;
-
       browse.style.display = state.opportunityValidationMode ? 'none' : '';
-      toolbar.style.display = state.opportunityValidationMode ? 'none' : '';
+      $('#startValidationModeBtn').hidden = state.opportunityValidationMode;
       validation.classList.toggle('active', state.opportunityValidationMode);
     }
 
@@ -2783,7 +2809,7 @@
     }
 
     function showOpportunityNotice(message, type = 'success') {
-      showNotice('#opportunityNotice', message, type);
+      showNotice($('#opportunityDrawer').classList.contains('active') ? '#opportunityDrawerNotice' : '#opportunityNotice', message, type);
     }
 
     function showActiveError(message) {
@@ -4885,14 +4911,16 @@ uniqueLinks`;
     async function loadActiveExperiments() {
       try {
         const { items, limit } = await api('/api/experiments?active=1');
+        setText('#dailyExperimentCount', items.length);
         $('#activeExperimentCount').textContent = `${items.length} / ${limit}`;
-        $('#activeExperiments').innerHTML = items.length ? items.map((item) => `<article class="help-box">
+        $('#activeExperiments').innerHTML = items.length ? items.slice(0, 2).map((item) => `<article class="help-box">
           <strong>${escapeHtml(item.title)}</strong><div class="meta">到期：${escapeHtml(formatDbTime(item.due_at))}</div>
           ${renderExperimentPlan(item.plan)}
           <div class="actions"><button onclick="finishExperiment(${item.opportunity_id}, 'passed')">通过</button>
           <button class="secondary" onclick="finishExperiment(${item.opportunity_id}, 'stopped')">终止</button></div>
-        </article>`).join('') : '<div class="meta">暂无进行中的实验</div>';
+        </article>`).join('') + (items.length > 2 ? '<button type="button" class="secondary" onclick="jumpToInbox(\'active\')">查看全部进行中的实验</button>' : '') : '<div class="meta">暂无进行中的实验</div>';
       } catch (err) {
+        setText('#dailyExperimentCount', '—');
         $('#activeExperiments').textContent = `实验加载失败：${err.message}`;
       }
     }
@@ -5105,6 +5133,11 @@ uniqueLinks`;
       }
     }
 
+    let inboxSegment = 'pending';
+    let inboxRequest = 0;
+    let drawerOpportunityId = null;
+    let drawerRequest = 0;
+
     function opportunityFilterQuery(page) {
       const form = $('#opportunityFilterForm');
       const params = new URLSearchParams({
@@ -5118,6 +5151,163 @@ uniqueLinks`;
         if (text) params.set(key, text);
       });
       return params;
+    }
+
+    function jumpToInbox(segment, reset = true) {
+      if (state.opportunityValidationMode) {
+        if (!confirm('打开收件箱并退出验证一个方向模式？')) return;
+        state.opportunityValidationMode = false;
+        localStorage.removeItem('opportunityValidationMode');
+        renderOpportunityMode();
+      }
+      if (reset) $('#opportunityFilterForm').reset();
+      selectInboxSegment(segment);
+      loadOpportunities(1);
+      $('#opportunityBrowseMode').scrollIntoView({ block: 'start' });
+    }
+
+    function selectInboxSegment(segment) {
+      inboxSegment = segment;
+      $('#inboxSegments').querySelectorAll('[data-inbox]').forEach((button) => {
+        button.setAttribute('aria-pressed', String(button.dataset.inbox === segment));
+      });
+    }
+
+    function inboxAcceptsLabel(segment, label) {
+      return !label || segment === 'all' || segment === 'active' || segment === label
+        || (segment === 'rejected' && label === 'ai_rejected');
+    }
+
+    async function openHomeQueue(dueOnly) {
+      const modal = $('#homeQueueModal');
+      const body = $('#homeQueueBody');
+      const countField = dueOnly ? 'due_observed_url_count' : 'observed_url_count';
+      setText('#homeQueueTitle', dueOnly ? '到期待分析 · 按采集源' : '观察池 · 按采集源');
+      body.textContent = '正在加载…';
+      modal.classList.add('active');
+      syncModalState();
+      $('#closeHomeQueueBtn').focus();
+      try {
+        const sources = await api('/api/sources');
+        const filtered = sources.filter((source) => Number(source.is_active) !== 0 && Number(source[countField]) > 0);
+        body.innerHTML = filtered.length ? `<ul>${filtered.map((source) => `<li>${escapeHtml(source.name)} · ${Number(source[countField])} 条</li>`).join('')}</ul>` : '<div class="empty">当前没有符合条件的队列。</div>';
+        if (filtered.length && dueOnly) {
+          const analyze = document.createElement('button');
+          analyze.textContent = '分析到期帖子';
+          analyze.onclick = () => { closeHomeQueue(); runHomeCrawl('analyze', $('#dailyNextActionBtn')); };
+          body.append(analyze);
+        }
+      } catch (err) { body.textContent = `队列加载失败：${err.message}`; }
+    }
+
+    function closeHomeQueue() {
+      $('#homeQueueModal').classList.remove('active');
+      syncModalState();
+    }
+
+    function renderInboxRow(opportunity) {
+      const { id } = opportunity;
+      const source = opportunity.posts?.find((post) => post.source_name)?.source_name
+        || (opportunity.origin_type === 'manual' ? '手动录入' : opportunity.source_type || '未知来源');
+      const score = opportunity.overall_score == null ? '—' : `${opportunity.overall_score}${opportunity.score_version === 2 ? '' : '（旧版）'}`;
+      const payment = opportunity.payment_evidence_level == null ? '—' : `${opportunity.payment_evidence_level} 级`;
+      return `<article class="inbox-row" data-opportunity-id="${id}">
+        <button type="button" class="secondary inbox-title" onclick="openOpportunityDrawer(${id})">${escapeHtml(opportunity.title || '未命名机会')}</button>
+        <div class="meta inbox-meta"><span>评分 ${escapeHtml(score)}</span><span>付费证据 ${escapeHtml(payment)}</span><span>${escapeHtml(source)}</span><time>${escapeHtml(formatDbTime(opportunity.created_at))}</time></div>
+        <div class="actions">
+          ${opportunity.experiment_status ? '' : `<button type="button" class="secondary" onclick="beginExperiment(${id})">转实验</button>`}
+          ${opportunity.label === 'later' ? '' : `<button type="button" class="secondary" onclick="setOpportunityLabel(${id}, 'later').catch(err => showOpportunityNotice(err.message, 'error'))">稍后</button>`}
+          ${['rejected', 'ai_rejected'].includes(opportunity.label) ? '' : `<button type="button" class="secondary" onclick="openRejectOpportunityModal(${id}, 'rejected')">拒绝</button>`}
+        </div>
+      </article>`;
+    }
+
+    function closeOpportunityDrawer() {
+      drawerOpportunityId = null;
+      drawerRequest++;
+      $('#opportunityDrawer').classList.remove('active');
+      $('#opportunityDrawerBody').replaceChildren();
+      syncModalState();
+    }
+
+    async function openOpportunityDrawer(id, refresh = false) {
+      const request = ++drawerRequest;
+      drawerOpportunityId = id;
+      const body = $('#opportunityDrawerBody');
+      if (!refresh) {
+        body.innerHTML = '<div class="empty">正在加载详情…</div>';
+        $('#opportunityDrawerNotice').style.display = 'none';
+        $('#opportunityDrawer').classList.add('active');
+        syncModalState();
+        $('#closeOpportunityDrawerBtn').focus();
+      }
+      try {
+        const [opportunity, posts, experiments] = await Promise.all([
+          api(`/api/opportunities/${id}`), api(`/api/opportunities/${id}/posts?pageSize=3`), api('/api/experiments'),
+        ]);
+        if (request !== drawerRequest) return;
+        const experiment = experiments.items.find((item) => item.opportunity_id === id);
+        body.innerHTML = renderOpportunityCard({ ...opportunity, posts: posts.items, post_count: posts.total,
+          experiment_status: experiment?.status, has_rejection_reason: Boolean(opportunity.rejection_reason) });
+        if (experiment?.status === 'active') {
+          body.insertAdjacentHTML('beforeend', `<div class="actions"><button onclick="finishExperiment(${id}, 'passed')">通过</button><button class="secondary" onclick="finishExperiment(${id}, 'stopped')">终止</button></div>`);
+        }
+      } catch (err) {
+        if (request === drawerRequest) body.innerHTML = `<div class="empty">详情加载失败：${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function compareInboxRows(a, b) {
+      return Number(b.score_version === 2) - Number(a.score_version === 2)
+        || (b.overall_score ?? -Infinity) - (a.overall_score ?? -Infinity)
+        || b.created_at - a.created_at || b.id - a.id;
+    }
+
+    function inboxPage(items, page) {
+      const size = state.opportunityPageSize;
+      const totalPages = Math.max(1, Math.ceil(items.length / size));
+      const current = Math.min(page, totalPages);
+      return { items: items.slice((current - 1) * size, current * size), page: current, total: items.length, totalPages };
+    }
+
+    async function fetchInboxPage(segment, page) {
+      const params = opportunityFilterQuery(page);
+      if (segment === 'active') {
+        const { items } = await api('/api/experiments?active=1');
+        const rows = await Promise.all(items.map(async ({ opportunity_id }) => {
+          const [row, posts] = await Promise.all([api(`/api/opportunities/${opportunity_id}`), api(`/api/opportunities/${opportunity_id}/posts?pageSize=1`)]);
+          return { ...row, posts: posts.items, experiment_status: 'active' };
+        }));
+        const filtered = rows.filter((row) => ['label', 'originType', 'sourceType', 'opportunityType'].every((field) => {
+          const column = field.replace('Type', '_type');
+          return !params.has(field) || params.get(field) === row[column];
+        }) && (!params.has('titleKeyword') || row.title?.toLowerCase().includes(params.get('titleKeyword').toLowerCase())));
+        return inboxPage(filtered.sort(compareInboxRows), page);
+      }
+      if (segment === 'rejected') {
+        const labels = ['rejected', 'ai_rejected'].filter((label) => !params.has('label') || params.get('label') === label);
+        const groups = await Promise.all(labels.map(async (label) => {
+          const query = new URLSearchParams(params);
+          query.set('label', label);
+          query.set('pageSize', '100');
+          const rows = [];
+          for (let index = 1; ; index++) {
+            query.set('page', String(index));
+            const result = await api(`/api/opportunities?${query}`);
+            rows.push(...result.items);
+            if (index >= result.totalPages) return rows;
+          }
+        }));
+        return inboxPage(groups.flat().sort(compareInboxRows), page);
+      }
+      if (segment !== 'all') {
+        if (params.has('label') && params.get('label') !== segment) return inboxPage([], page);
+        params.set('label', segment);
+      }
+      const data = await api(`/api/opportunities?${params}`);
+      if (page <= data.totalPages) return data;
+      params.set('page', String(data.totalPages));
+      return api(`/api/opportunities?${params}`);
     }
 
     async function loadDailyWorkflowSummary() {
@@ -5161,17 +5351,23 @@ uniqueLinks`;
 
     async function loadOpportunities(page = state.opportunityPage) {
       loadActiveExperiments();
+      if (drawerOpportunityId != null) openOpportunityDrawer(drawerOpportunityId, true);
+      const request = ++inboxRequest;
       if (state.opportunityValidationMode) {
         renderOpportunityMode();
         return;
       }
-      $('#opportunityNotice').style.display = 'none';
-      $('#opportunityList').innerHTML = '<div class="empty">正在加载机会情报...</div>';
+      const list = $('#opportunityList');
+      list.setAttribute('aria-busy', 'true');
+      list.innerHTML = '<div class="empty">正在加载机会情报...</div>';
+      setText('#opportunityPageInfo', '正在加载…');
+      $('#prevOpportunityBtn').disabled = true;
+      $('#nextOpportunityBtn').disabled = true;
       try {
-        const data = await api(`/api/opportunities?${opportunityFilterQuery(page).toString()}`);
-        const list = data.items || [];
-        $('#opportunityList').innerHTML = list.length
-          ? list.map(renderOpportunityCard).join('')
+        const data = await fetchInboxPage(inboxSegment, page);
+        if (request !== inboxRequest) return;
+        list.innerHTML = data.items.length
+          ? data.items.map(renderInboxRow).join('')
           : '<div class="empty">暂时没有符合条件的机会。</div>';
 
         state.opportunityPage = data.page;
@@ -5180,13 +5376,12 @@ uniqueLinks`;
         $('#prevOpportunityBtn').disabled = data.page <= 1;
         $('#nextOpportunityBtn').disabled = data.page >= data.totalPages;
 
-        const labelFilter = new FormData($('#opportunityFilterForm')).get('label');
-        if (labelFilter === 'pending') {
-          setText('#heroPending', data.total);
-        }
       } catch (err) {
-        $('#opportunityList').innerHTML = renderRetryState(`机会情报加载失败：${err.message}`, "loadOpportunities(state.opportunityPage).catch((err) => showOpportunityNotice(`加载失败：${err.message}`, 'error'))");
-        throw err;
+        if (request !== inboxRequest) return;
+        setText('#opportunityPageInfo', '加载失败');
+        list.innerHTML = renderRetryState(`机会情报加载失败：${err.message}`, `loadOpportunities(${page})`);
+      } finally {
+        if (request === inboxRequest) list.setAttribute('aria-busy', 'false');
       }
     }
 
@@ -6370,7 +6565,13 @@ uniqueLinks`;
             if (!line) continue;
             const payload = JSON.parse(line.slice(6));
             if (payload.type === 'log') appendLog(payload.message);
-            if (payload.type === 'paused_preflight') showPreflightPanel(payload);
+            if (payload.type === 'paused_preflight') {
+              showPreflightPanel(payload);
+              if (options.fromHome && state.activeTab !== 'manage') {
+                setActiveTab('manage');
+                $('#preflightPanel').scrollIntoView({ block: 'center' });
+              }
+            }
             if (payload.type === 'ai_content') appendAiContentLog(payload);
             if (payload.type === 'done') {
               hidePreflightPanel();
@@ -6395,7 +6596,7 @@ uniqueLinks`;
         state.crawlAbortController = null;
         const dailyStopButton = $('#dailyStopTaskBtn');
         if (dailyStopButton) dailyStopButton.disabled = true;
-        button.disabled = false;
+        if (!options.keepButtonDisabled) button.disabled = false;
         $('#stopCrawlBtn').disabled = true;
         setTimeout(() => {
           if (!state.crawling) setCrawlTaskStatus('当前空闲');
@@ -6408,13 +6609,18 @@ uniqueLinks`;
       return taskSucceeded;
     }
 
+    function runHomeCrawl(action, button, options = {}) {
+      return postSse(`/api/crawl/all/${action}`, button, { ...options, fromHome: true });
+    }
+
     async function runDailyWorkflowCycle(button) {
       if (state.crawling || button.disabled) return;
       button.disabled = true;
       try {
         appendLog('开始执行一轮工作流：先发现新帖子，再分析已经到期的内容。');
         appendLog('第一阶段：发现新帖子。');
-        const discovered = await postSse('/api/crawl/all/discover', $('#quickDiscoverBtn'), { preserveDailyLog: true });
+        const options = { preserveDailyLog: true, keepButtonDisabled: true };
+        const discovered = await runHomeCrawl('discover', button, options);
         if (!discovered) {
           appendLog('发现阶段未正常完成，本轮工作流已停止。');
           return;
@@ -6427,7 +6633,7 @@ uniqueLinks`;
         }
 
         appendLog('第二阶段：分析到期内容（当前 ' + dueCount + ' 条）。');
-        const analyzed = await postSse('/api/crawl/all/analyze', $('#quickAnalyzeBtn'), { preserveDailyLog: true });
+        const analyzed = await runHomeCrawl('analyze', button, options);
         appendLog(analyzed ? '本轮工作流完成。' : '分析阶段未正常完成，本轮工作流已停止。');
       } finally {
         button.disabled = false;
@@ -6592,7 +6798,6 @@ uniqueLinks`;
         state.sources = [];
         state.selectedSource = null;
         renderCrawlTriggerButtons();
-        setText('#heroPending', '0');
         $('#sourceList').innerHTML = '<div class="empty">暂无采集源。</div>';
         $('#hardRejectRuleList').innerHTML = '<div class="empty">暂无硬过滤关键词。未配置时，硬过滤不会按关键词拒绝机会。</div>';
         $('#ruleArea').style.display = 'none';
@@ -6623,12 +6828,6 @@ uniqueLinks`;
       });
     });
 
-    $('#quickDiscoverBtn').addEventListener('click', (event) => {
-      postSse('/api/crawl/all/discover', event.currentTarget);
-    });
-    $('#quickAnalyzeBtn').addEventListener('click', (event) => {
-      postSse('/api/crawl/all/analyze', event.currentTarget);
-    });
     $('#dailyStopTaskBtn').addEventListener('click', stopCurrentCrawl);
     $('#dailyRunCycleBtn').addEventListener('click', (event) => {
       runDailyWorkflowCycle(event.currentTarget).catch((err) => {
@@ -6636,24 +6835,38 @@ uniqueLinks`;
         setCrawlTaskStatus('工作流执行失败', 'danger');
       });
     });
-    $('#quickReviewBtn').addEventListener('click', () => {
-      setActiveTab('opportunities');
-      const filterForm = $('#opportunityFilterForm');
-      if (filterForm) filterForm.reset();
-      const labelSelect = $('#opportunityFilterForm select[name="label"]');
-      if (labelSelect) labelSelect.value = 'pending';
-      loadOpportunities(1);
-      document.querySelector('#opportunityBrowseMode')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-    $('#dailyNextActionBtn').addEventListener('click', () => {
-      const action = $('#dailyNextActionBtn').dataset.action;
-      if (action === 'review') return $('#quickReviewBtn').click();
-      if (action === 'analyze') return $('#quickAnalyzeBtn').click();
-      if (action === 'discover') return $('#quickDiscoverBtn').click();
+    $('#dailyNextActionBtn').addEventListener('click', (event) => {
+      const button = event.currentTarget;
+      const action = button.dataset.action;
+      if (action === 'review') return jumpToInbox('pending');
+      if (action === 'analyze' || action === 'discover') return runHomeCrawl(action, button);
       loadDailyWorkflowSummary();
+    });
+    $('#inboxSegments').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-inbox]');
+      if (!button) return;
+      const label = $('#opportunityFilterForm select[name="label"]');
+      if (!inboxAcceptsLabel(button.dataset.inbox, label.value)) label.value = '';
+      jumpToInbox(button.dataset.inbox, false);
+    });
+    $('#opportunityList').addEventListener('click', (event) => {
+      const row = event.target.closest('.inbox-row');
+      if (row && !event.target.closest('button, a')) {
+        state.modalReturnFocus = row.querySelector('.inbox-title');
+        openOpportunityDrawer(Number(row.dataset.opportunityId));
+      }
+    });
+    $('#closeOpportunityDrawerBtn').addEventListener('click', closeOpportunityDrawer);
+    $('#closeHomeQueueBtn').addEventListener('click', closeHomeQueue);
+    $('#opportunityDrawer').addEventListener('click', (event) => {
+      if (event.target === event.currentTarget) closeOpportunityDrawer();
+    });
+    $('#homeQueueModal').addEventListener('click', (event) => {
+      if (event.target === event.currentTarget) closeHomeQueue();
     });
     $('#opportunityFilterForm').addEventListener('submit', (event) => {
       event.preventDefault();
+      if (!inboxAcceptsLabel(inboxSegment, event.currentTarget.elements.label.value)) selectInboxSegment('all');
       loadOpportunities(1);
     });
     $('#resetOpportunityFiltersBtn').addEventListener('click', () => {
@@ -7220,7 +7433,7 @@ uniqueLinks`;
         return;
       }
       if (event.key === 'Tab') {
-        const activeModal = document.querySelector('.modal-backdrop.active');
+        const activeModal = getTopModal();
         if (!activeModal) return;
         const focusable = [...activeModal.querySelectorAll(
           'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]',
