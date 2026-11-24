@@ -893,7 +893,7 @@
       padding: 10px 12px;
       border-left: 3px solid #69c483;
       border-radius: 6px;
-      background: rgba(102, 211, 143, 0.16);
+      background: #234534;
       color: #f3ffe9;
       font-family: "Segoe UI", system-ui, sans-serif;
       line-height: 1.55;
@@ -6279,6 +6279,7 @@ uniqueLinks`;
             if (payload.type === 'ai_content') appendAiContentLog(payload);
             if (payload.type === 'done') {
               hidePreflightPanel();
+              $('#stopCrawlBtn').disabled = true;
               appendCrawlDoneSummary(payload.stats);
               taskSucceeded = !payload.stats?.canceled && !payload.stats?.error;
               setCrawlTaskStatus(taskSucceeded ? '任务已完成' : '任务结束，存在异常', taskSucceeded ? 'success' : 'danger');
