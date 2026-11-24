@@ -35,6 +35,12 @@
 
 “垂直市场雷达”是独立的轻量流程：配置项目、来源页面和 CSS/XPath 链接提取规则，手动运行前先在真实 Chrome 中检查登录和访问验证，再采集以 URL 区分的 `raw item`。用户可将链接标为未阅、不重要、稍后查看、收藏或忽略，再人工归一化到 `unique_name` 并查看跨站分布。该流程当前不调用 AI，不自动判断别名，也不进入上述帖子观察池和机会入库流程。
 
+## 历史帖子信号质检
+
+`node scripts/extract-post-signals.js --input bodies.jsonl --output report.json` 只读打开现有库、按 `post_id` 或精确 `url` 匹配已有帖子，不写库、不聚类。每行输入一个 JSON 对象，例如 `{"post_id":42,"content":"每周都要手工核对订单。","response":{"signals":[{"type":"pain","role":"店主","task":"核对订单","quote":"每周都要手工核对订单。"}]}}`。正文需来自已留存的清洗内容，`posts` 本身没有正文。未匹配、缺正文和缺模拟响应会单独标记；报告包含有效信号、丢弃数和失败状态。
+
+默认只验证模拟响应，不联网。明确加 `--live` 才会把提供的正文送往模型；可用 `--endpoint ID` 或 `SIGNAL_AI_ENDPOINT_ID` 指定配置池端点。`--db` 可指定副本，`--limit` 默认 100；输出文件须不存在。
+
 ## 初次使用
 
 1. 安装依赖：

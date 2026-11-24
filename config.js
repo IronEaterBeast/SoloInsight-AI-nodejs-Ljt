@@ -80,6 +80,7 @@ module.exports = {
   SIMILARITY_THRESHOLD: numberFromEnv('SIMILARITY_THRESHOLD', 0.85),
   // SQLite 数据库路径。
   DB_PATH: process.env.DB_PATH || './data/opportunity.db',
+  SIGNAL_AI_ENDPOINT_ID: process.env.SIGNAL_AI_ENDPOINT_ID || '',
   // 本机 Chrome 远程调试地址（CDP）。
   CHROME_DEBUG_URL: process.env.CHROME_DEBUG_URL || 'http://localhost:9222',
   // Playwright 是否无头运行（当前项目默认 false）。
