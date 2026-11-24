@@ -157,3 +157,4 @@ my_changes.diff
 # Python cache
 __pycache__/
 *.pyc
+/config.js
