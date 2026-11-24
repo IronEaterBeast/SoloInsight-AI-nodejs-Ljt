@@ -1225,14 +1225,24 @@
     .home-metrics strong { font-size:1.45rem; }
     .home-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
     #panel-opportunities .workflow-next-action { flex-wrap:wrap; }
-    .inbox-workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); align-items:start; gap:16px; }
+    body:has(#panel-opportunity-inbox.active) { display:flex; flex-direction:column; height:100dvh; min-height:0; overflow:hidden; }
+    body:has(#panel-opportunity-inbox.active) > header { flex:none; }
+    body:has(#panel-opportunity-inbox.active) > main { display:flex; flex-direction:column; flex:1; min-height:0; width:100%; padding-bottom:16px; }
+    body:has(#panel-opportunity-inbox.active) .tabs { flex:none; }
+    #panel-opportunity-inbox.active { display:flex; flex-direction:column; flex:1; min-height:0; }
+    #panel-opportunity-inbox > :not(.inbox-workspace) { flex:none; }
+    .inbox-workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); grid-template-rows:minmax(0,1fr); flex:1; min-height:0; gap:16px; }
+    .inbox-list-column { display:flex; flex-direction:column; min-height:0; }
+    .inbox-list-column .pagination { flex:none; }
+    #opportunityList, #opportunityDetailBody { flex:1; min-height:0; overflow:auto; overscroll-behavior-y:contain; }
     .inbox-row { display:grid; grid-template-columns:minmax(0,1fr); align-items:center; gap:6px; padding:10px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
     .inbox-row:hover, .inbox-row:focus-within { background:rgba(127,112,79,.09); }
     .inbox-title { text-align:left; white-space:normal; overflow-wrap:anywhere; }
     .inbox-title[aria-current="true"] { background:var(--moss); color:white; }
     .inbox-meta { display:flex; gap:8px 16px; flex-wrap:wrap; }
     .inbox-segments button[aria-pressed="true"] { background:var(--moss); color:white; }
-    #opportunityDetail { position:sticky; top:12px; max-height:calc(100dvh - 24px); overflow:auto; overflow-wrap:anywhere; border-inline-start:1px solid var(--line); padding-inline-start:16px; }
+    #opportunityDetail { display:flex; flex-direction:column; min-height:0; overflow-wrap:anywhere; border-inline-start:1px solid var(--line); padding-inline-start:16px; }
+    #opportunityDetail > :not(#opportunityDetailBody) { flex:none; }
     #opportunityDetailTitle { margin:0 0 10px; font-size:16px; }
     @media (max-width:720px) {
       .home-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -1359,7 +1369,7 @@
         </form>
       </details>
       <div class="inbox-workspace">
-        <div>
+        <div class="inbox-list-column">
           <div id="opportunityList" aria-live="polite"><div class="empty">正在加载机会…</div></div>
           <div class="pagination">
             <button id="prevOpportunityBtn" class="secondary">上一页</button>
@@ -5243,7 +5253,6 @@ uniqueLinks`;
     async function loadOpportunityDetail(id, refresh = false) {
       const request = ++detailRequest;
       selectedOpportunityId = id;
-      const detail = $('#opportunityDetail');
       const body = $('#opportunityDetailBody');
       if (!refresh) {
         $('#opportunityList').querySelectorAll('.inbox-title').forEach((button) => {
@@ -5251,7 +5260,7 @@ uniqueLinks`;
         });
         body.innerHTML = '<div class="empty">正在加载详情…</div>';
         $('#opportunityDetailNotice').style.display = 'none';
-        detail.scrollTop = 0;
+        body.scrollTop = 0;
       }
       try {
         const [opportunity, posts, experiments] = await Promise.all([
@@ -5370,6 +5379,7 @@ uniqueLinks`;
       }
       if (selectedOpportunityId != null) loadOpportunityDetail(selectedOpportunityId, true);
       const list = $('#opportunityList');
+      list.scrollTop = 0;
       list.setAttribute('aria-busy', 'true');
       list.innerHTML = '<div class="empty">正在加载机会情报...</div>';
       setText('#opportunityPageInfo', '正在加载…');
