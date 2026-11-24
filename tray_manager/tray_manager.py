@@ -230,7 +230,7 @@ def start_npm_service(icon=None, item=None, auto_rebuild=True) -> None:
                         )
                     log_message(f"SQLite rebuild finished with code {repair.returncode}.")
                     if repair.returncode == 0:
-                        start_npm_service(auto_rebuild=False)
+                        _start_npm_service(auto_rebuild=False)
                         return
                 except Exception as repair_exc:
                     log_message(f"SQLite rebuild failed: {repair_exc}")
@@ -304,7 +304,7 @@ def build_menu() -> pystray.Menu:
     return pystray.Menu(
         pystray.MenuItem("Start Chrome", lambda icon, item: run_bat_in_thread(START_CHROME_BAT)),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Start Service", lambda icon, item: start_npm_service(icon, item), enabled=lambda item: not is_npm_service_running()),
+        pystray.MenuItem("Start Service", start_npm_service, enabled=lambda item: not is_npm_service_running()),
         pystray.MenuItem("Restart Service", restart_npm_service),
         pystray.MenuItem("Stop Service", stop_npm_service, enabled=lambda item: is_npm_service_running()),
         pystray.Menu.SEPARATOR,
