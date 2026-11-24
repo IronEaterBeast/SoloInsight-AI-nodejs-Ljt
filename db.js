@@ -1687,7 +1687,7 @@ function initDb() {
     CREATE INDEX IF NOT EXISTS idx_crawl_sites_domain ON crawl_sites(domain_key);
     CREATE INDEX IF NOT EXISTS idx_sources_site ON sources(site_id);
     CREATE INDEX IF NOT EXISTS idx_crawl_pages_source ON crawl_pages(source_id);
-    CREATE INDEX IF NOT EXISTS idx_seen_urls_source_page_status ON seen_urls(source_id, page_id, status);
+    CREATE INDEX IF NOT EXISTS idx_seen_urls_source_page_status ON seen_urls(source_id, page_id, status);\n    CREATE INDEX IF NOT EXISTS idx_seen_urls_source_status_discovered ON seen_urls(source_id, status, discovered_at);\n    CREATE INDEX IF NOT EXISTS idx_posts_source_valuable ON posts(source_id, is_valuable);
     CREATE INDEX IF NOT EXISTS idx_post_ai_analyses_post ON post_ai_analyses(post_id);
     CREATE INDEX IF NOT EXISTS idx_post_ai_analyses_endpoint ON post_ai_analyses(endpoint_id);
     CREATE INDEX IF NOT EXISTS idx_post_ai_results_post ON post_ai_opportunity_results(post_id);
@@ -2013,40 +2013,31 @@ function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observation
 }
 
 function getSources() {
+  // Avoid joining crawl_pages × seen_urls × posts into a large intermediate result.
+  // Each aggregate is calculated independently, preventing row multiplication as the database grows.
   return db.prepare(`
     SELECT
       s.*,
       cs.name AS site_name,
       cs.domain_key AS site_domain_key,
       cs.is_active AS site_is_active,
-      COUNT(DISTINCT cp.id) AS page_count,
-      (
-        SELECT cp2.url
-        FROM crawl_pages cp2
-        WHERE cp2.source_id = s.id
-          AND cp2.deleted_at IS NULL
+      (SELECT COUNT(*) FROM crawl_pages cp
+        WHERE cp.source_id = s.id AND cp.deleted_at IS NULL) AS page_count,
+      (SELECT cp2.url FROM crawl_pages cp2
+        WHERE cp2.source_id = s.id AND cp2.deleted_at IS NULL
         ORDER BY (CASE WHEN cp2.is_active != 0 AND cp2.is_primary = 1 THEN 0
           WHEN cp2.is_active != 0 THEN 1
-          WHEN cp2.is_primary = 1 THEN 2
-          ELSE 3 END), cp2.created_at ASC, cp2.id ASC
-        LIMIT 1
-      ) AS primary_page_url,
-      COUNT(DISTINCT su.url) AS seen_url_count,
-      COUNT(DISTINCT CASE WHEN su.status = 'observing' THEN su.url END) AS observed_url_count,
-      COUNT(DISTINCT CASE
-        WHEN su.status = 'observing'
-          AND (su.discovered_at + COALESCE(s.observation_delay_hours, 24) * 3600000) <= (unixepoch('now') * 1000)
-        THEN su.url
-      END) AS due_observed_url_count,
-      COUNT(DISTINCT p.id) AS post_count,
-      COUNT(DISTINCT CASE WHEN p.is_valuable = 1 THEN p.id END) AS valuable_post_count
+          WHEN cp2.is_primary = 1 THEN 2 ELSE 3 END), cp2.created_at ASC, cp2.id ASC
+        LIMIT 1) AS primary_page_url,
+      (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id) AS seen_url_count,
+      (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id AND su.status = 'observing') AS observed_url_count,
+      (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id AND su.status = 'observing'
+        AND (su.discovered_at + COALESCE(s.observation_delay_hours, 24) * 3600000) <= (unixepoch('now') * 1000)) AS due_observed_url_count,
+      (SELECT COUNT(*) FROM posts p WHERE p.source_id = s.id) AS post_count,
+      (SELECT COUNT(*) FROM posts p WHERE p.source_id = s.id AND p.is_valuable = 1) AS valuable_post_count
     FROM sources s
     LEFT JOIN crawl_sites cs ON cs.id = s.site_id AND cs.deleted_at IS NULL
-    LEFT JOIN crawl_pages cp ON cp.source_id = s.id AND cp.deleted_at IS NULL
-    LEFT JOIN seen_urls su ON su.source_id = s.id
-    LEFT JOIN posts p ON p.source_id = s.id
     WHERE s.deleted_at IS NULL
-    GROUP BY s.id
     ORDER BY s.created_at DESC, s.id DESC
   `).all();
 }
