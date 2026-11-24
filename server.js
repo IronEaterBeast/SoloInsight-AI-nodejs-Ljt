@@ -1558,10 +1558,9 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
     const directions = analysis?.is_valuable
       ? (Array.isArray(analysis.directions) ? analysis.directions : [analysis])
       : [];
-    const sourceText = require('cheerio').load(content)('body').text();
     const preparedDirections = directions.map((direction) => ({
       ...direction,
-      ...assessPaymentEvidence(direction, sourceText),
+      ...assessPaymentEvidence(direction, content),
       score_version: 2,
       origin_type: 'system',
       source_type: analysis.source_type || sourceType,

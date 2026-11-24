@@ -843,6 +843,29 @@ function normalizeTimestampSchemas() {
   }
 }
 
+function experimentTableSql(table) {
+  return `CREATE TABLE IF NOT EXISTS ${table} (
+    opportunity_id INTEGER PRIMARY KEY REFERENCES opportunities(id) ON DELETE CASCADE,
+    plan TEXT NOT NULL, started_at INTEGER NOT NULL, due_at INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('active', 'passed', 'stopped', 'expired')),
+    closed_at INTEGER
+  )`;
+}
+
+function migrateExperimentStatuses() {
+  db.transaction(() => {
+    const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'opportunity_experiments'").get();
+    if (sql.includes("'expired'")) return;
+    db.exec(`
+      ${experimentTableSql('opportunity_experiments_next')};
+      INSERT INTO opportunity_experiments_next (opportunity_id, plan, started_at, due_at, status, closed_at)
+        SELECT opportunity_id, plan, started_at, due_at, status, closed_at FROM opportunity_experiments;
+      DROP TABLE opportunity_experiments;
+      ALTER TABLE opportunity_experiments_next RENAME TO opportunity_experiments;
+    `);
+  }).immediate();
+}
+
 function initDb() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS app_metadata (
@@ -991,12 +1014,7 @@ function initDb() {
     );
 
     CREATE TABLE IF NOT EXISTS opportunity_validation_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, opportunity_id INTEGER NOT NULL, note TEXT NOT NULL, outcome TEXT DEFAULT '', created_at INTEGER DEFAULT (unixepoch('now') * 1000), FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE);
-    CREATE TABLE IF NOT EXISTS opportunity_experiments (
-      opportunity_id INTEGER PRIMARY KEY REFERENCES opportunities(id) ON DELETE CASCADE,
-      plan TEXT NOT NULL, started_at INTEGER NOT NULL, due_at INTEGER NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('active', 'passed', 'stopped')),
-      closed_at INTEGER
-    );
+    ${experimentTableSql('opportunity_experiments')};
 
     CREATE TABLE IF NOT EXISTS post_opportunities (
       post_id INTEGER NOT NULL,
@@ -1219,6 +1237,7 @@ function initDb() {
     );
   `);
 
+  migrateExperimentStatuses();
   db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
@@ -2933,6 +2952,14 @@ function parseJsonArray(value) {
   }
 }
 
+function parseExperimentPlan(value) {
+  try {
+    return normalizeExperiment(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
 function parseOpportunity(row) {
   if (!row) return row;
 
@@ -2940,7 +2967,7 @@ function parseOpportunity(row) {
     ...row,
     required_skills: parseJsonArray(row.required_skills),
     next_validation_steps: parseJsonArray(row.next_validation_steps),
-    experiment_plan: row.experiment_plan ? JSON.parse(row.experiment_plan) : null,
+    experiment_plan: parseExperimentPlan(row.experiment_plan),
   };
 }
 
@@ -3236,7 +3263,7 @@ function closeExperiment(id, status, note, now) {
 function expireExperiments(now = Date.now()) {
   return db.transaction(() => {
     const due = db.prepare("SELECT opportunity_id FROM opportunity_experiments WHERE status = 'active' AND due_at <= ?").all(now);
-    for (const row of due) closeExperiment(row.opportunity_id, 'stopped', '到期前未记录结论，按止损规则终止。', now);
+    for (const row of due) closeExperiment(row.opportunity_id, 'expired', '实验到期，未记录结论。', now);
     return due.length;
   }).immediate();
 }
@@ -3245,7 +3272,7 @@ function getExperiments(activeOnly = false, now = Date.now()) {
   expireExperiments(now);
   return db.prepare(`SELECT e.*, o.title FROM opportunity_experiments e JOIN opportunities o ON o.id = e.opportunity_id
     ${activeOnly ? "WHERE e.status = 'active'" : ''} ORDER BY e.due_at, e.opportunity_id`).all()
-    .map((row) => ({ ...row, plan: JSON.parse(row.plan) }));
+    .map((row) => ({ ...row, plan: parseExperimentPlan(row.plan) }));
 }
 
 function startExperiment(id, input, limit = 2, now = Date.now()) {
@@ -3342,28 +3369,35 @@ function deleteHardRejectRule(id) {
 }
 
 function getRejectedSummary() {
-  const rows = db
+  const manual = db
     .prepare(`
       SELECT title, solution AS summary, rejection_reason AS reason,
         COALESCE(rejection_tag, label) AS tag, COALESCE(rejected_at, created_at) AS rejected, id
       FROM opportunities
       WHERE label IN ('rejected', 'ai_rejected')
-      UNION ALL
-      SELECT json_extract(direction_json, '$.title'), json_extract(direction_json, '$.solution'),
-        matched_keywords, 'hard_rejected', created_at, id
-      FROM post_ai_opportunity_results WHERE result_status = 'hard_rejected'
-      ORDER BY rejected DESC, id DESC LIMIT 12
+      ORDER BY rejected DESC, id DESC LIMIT 10
+    `)
+    .all();
+  const hard = db
+    .prepare(`
+      SELECT
+        json_extract(direction_json, '$.title') AS title,
+        json_extract(direction_json, '$.solution') AS summary,
+        (SELECT group_concat(value, ', ') FROM json_each(CASE WHEN json_valid(matched_keywords) THEN matched_keywords ELSE '[]' END)
+         WHERE type = 'text' AND trim(value) <> '' AND value NOT IN ('no_payment_evidence', 'invalid_experiment_plan')) AS reason,
+        'hard_rejected' AS tag
+      FROM post_ai_opportunity_results
+      WHERE result_status = 'hard_rejected' AND reason IS NOT NULL
+      ORDER BY created_at DESC, id DESC LIMIT 5
     `)
     .all();
 
-  return rows
+  const field = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return [...manual, ...hard]
     .map((row) => [
-      String(row.tag || '').slice(0, 50),
-      String(row.title || '').slice(0, 100),
-      String(row.summary || '').slice(0, 200),
-      String(row.reason || '').slice(0, 150),
-    ].filter(Boolean).join(' | ').replace(/\s+/g, ' '))
-    .join('\n').slice(0, 1800);
+      field(row.tag, 14), field(row.title, 20), field(row.reason, 42), field(row.summary, 34),
+    ].filter(Boolean).join(' | '))
+    .join('\n');
 }
 
 function getExperimentStats() {
@@ -3386,7 +3420,8 @@ function getExperimentStats() {
     )
     SELECT dimension, key, name, COUNT(*) AS opportunities, COUNT(e.opportunity_id) AS started,
       COUNT(CASE WHEN e.status = 'passed' THEN 1 END) AS passed,
-      COUNT(CASE WHEN e.status = 'stopped' THEN 1 END) AS stopped
+      COUNT(CASE WHEN e.status = 'stopped' THEN 1 END) AS stopped,
+      COUNT(CASE WHEN e.status = 'expired' THEN 1 END) AS expired
     FROM attribution a LEFT JOIN opportunity_experiments e ON e.opportunity_id = a.opportunity_id
     WHERE NULLIF(a.key, '') IS NOT NULL GROUP BY dimension, key, name ORDER BY dimension, opportunities DESC, name
   `).all();

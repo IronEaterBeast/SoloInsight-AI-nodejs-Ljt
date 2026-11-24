@@ -4867,6 +4867,7 @@ uniqueLinks`;
     async function addValidationCheckin(id) { const note = prompt('记录验证行动与证据（不能为空）：'); if (!note || !note.trim()) return; const outcome = prompt('结果或下一步（可选）：') || ''; try { await api('/api/opportunities/' + id + '/validation-logs', { method: 'POST', body: JSON.stringify({ note: note.trim(), outcome }) }); await loadValidationLogs(id); showSettingsNotice('验证记录已保存。'); } catch (err) { showSettingsNotice('保存验证记录失败：' + err.message, 'error'); } }
 
     function renderExperimentPlan(plan) {
+      if (!plan) return '<div class="meta">实验计划不可用</div>';
       return [['假设', plan.hypothesis], ['动作', plan.action], ['通过标准', plan.pass_criteria], ['止损条件', plan.stop_condition],
         ['时限 / 预算', `${plan.days} 天 / ¥${plan.budget}`]].map(([label, text]) => `<div><strong>${label}：</strong>${escapeHtml(text)}</div>`).join('');
     }
@@ -4959,7 +4960,7 @@ uniqueLinks`;
         <div class="validation-log-list" id="validation-logs-${opportunity.id}"></div>
         ${renderOpportunityPosts(opportunity)}
         <div class="actions">
-          ${opportunity.experiment_status ? `<span class="meta">实验：${({ active: '进行中', passed: '已通过', stopped: '已终止' })[opportunity.experiment_status] || ''}</span>` : `<button class="secondary" onclick="beginExperiment(${opportunity.id})">启动实验</button>`}
+          ${opportunity.experiment_status ? `<span class="meta">实验：${({ active: '进行中', passed: '已通过', stopped: '已终止', expired: '已到期，未结论' })[opportunity.experiment_status] || ''}</span>` : `<button class="secondary" onclick="beginExperiment(${opportunity.id})">启动实验</button>`}
           <button class="secondary" onclick="addValidationCheckin(${opportunity.id})">记录验证进展</button>
           ${labelButtons.map(([itemLabel, text, className]) => (
             itemLabel === 'rejected' || itemLabel === 'ai_rejected'
@@ -6469,7 +6470,7 @@ uniqueLinks`;
         const titles = { source: '采集源', source_type: '来源类型', model: '模型' };
         container.innerHTML = Object.entries(titles).map(([dimension, title]) => {
           const group = rows.filter((row) => row.dimension === dimension);
-          return `<h3>${title}</h3>${group.length ? `<table><thead><tr><th>名称</th><th>转实验</th><th>通过</th><th>终止</th></tr></thead><tbody>${group.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td>${cell(row.conversion)}</td><td>${cell(row.pass)}</td><td>${cell(row.stop)}</td></tr>`).join('')}</tbody></table>` : '<div class="meta">无数据</div>'}`;
+          return `<h3>${title}</h3>${group.length ? `<table><thead><tr><th>名称</th><th>转实验</th><th>通过</th><th>终止</th><th>到期未结论</th></tr></thead><tbody>${group.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td>${cell(row.conversion)}</td><td>${cell(row.pass)}</td><td>${cell(row.stop)}</td><td>${escapeHtml(row.expired)}</td></tr>`).join('')}</tbody></table>` : '<div class="meta">无数据</div>'}`;
         }).join('');
       } catch (err) { container.textContent = `实验统计加载失败：${err.message}`; }
     }

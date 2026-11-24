@@ -38,18 +38,23 @@ function normalizePaymentEvidence(o) {
   };
 }
 
-function assessPaymentEvidence(direction, sourceText) {
+function normalizeQuote(text) {
+  return text.normalize('NFKC').replace(/[“”„‟「」『』]/g, '"').replace(/[‘’‚‛]/g, "'").replace(/\s+/g, ' ').trim();
+}
+
+function assessPaymentEvidence(direction, content) {
   const evidence = normalizePaymentEvidence(direction);
-  const compact = (text) => text.replace(/\s+/g, ' ').trim();
-  const quote = compact(evidence.payment_evidence_quote);
+  const quote = normalizeQuote(evidence.payment_evidence_quote);
   const verified = evidence.payment_evidence_level > 0 && /[\p{L}\p{N}]{2,}/u.test(quote)
-    && compact(sourceText).includes(quote);
+    && normalizeQuote(String(content ?? '')).includes(quote);
   return verified ? evidence : { payment_evidence_level: 0, payment_evidence_quote: '' };
 }
 
 function hardRejectOpportunity(o, rules = []) {
   return getHardRejectKeywords(o, rules).length > 0;
 }
+
+const PROHIBITED_UPSTREAM_RULES = ['号池', '反代', '逆向'].map((keyword) => ({ keyword }));
 
 function getHardRejectKeywords(o, rules = []) {
   const text = [
@@ -63,13 +68,14 @@ function getHardRejectKeywords(o, rules = []) {
     o.risk_points,
   ].filter(Boolean).join(' ').toLowerCase();
 
-  return rules
+  const matched = [...PROHIBITED_UPSTREAM_RULES, ...rules]
     .filter((rule) => rule && rule.is_active !== 0)
     .map((rule) => {
       const keyword = String(rule.keyword || rule.pattern || '').trim().toLowerCase();
       return keyword && text.includes(keyword) ? keyword : '';
     })
     .filter(Boolean);
+  return [...new Set(matched)];
 }
 
 module.exports = {

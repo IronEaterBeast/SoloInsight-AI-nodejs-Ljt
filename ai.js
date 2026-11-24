@@ -576,7 +576,7 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
       "why_now": "为什么现在有机会，控制在150字以内",
       "evidence": "来自原文的机会信号，控制在250字以内",
       "payment_evidence_level": 0,
-      "payment_evidence_quote": "逐字摘录与方向直接相关的付费原文，否则留空",
+      "payment_evidence_quote": "从收到的内容逐字复制一段连续且与方向直接相关的付费引文，保持原文语言与符号（包括原有 HTML 实体），禁止翻译、改写或拼接；否则留空",
       "solo_score": 0,
       "automation_potential": 0,
       "asset_potential": 0,

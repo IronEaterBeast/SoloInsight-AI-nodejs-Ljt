@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 process.env.DB_PATH = ':memory:';
 const db = require('../db');
 const { normalizeAnalysis, rejectedExampleMessages } = require('../ai');
-const { assessPaymentEvidence, calculateOpportunityScore } = require('../opportunityRules');
+const { assessPaymentEvidence, calculateOpportunityScore, getHardRejectKeywords } = require('../opportunityRules');
 const { normalizeExperiment } = require('../opportunityExperiment');
 
 db.initDb();
@@ -18,6 +18,14 @@ assert.ok(direction.prohibited_single_upstream);
 assert.deepEqual(direction.experiment_plan, plan);
 assert.equal(assessPaymentEvidence(direction, 'Budget: $300').payment_evidence_level, 0);
 assert.equal(assessPaymentEvidence(direction, 'Confirmed! Budget: $500.').payment_evidence_level, 2);
+assert.equal(assessPaymentEvidence({ ...direction, payment_evidence_quote: '预算："小于 ５００ 元"' }, '<p>预算：「小于\n 500 元」</p>').payment_evidence_level, 2);
+assert.equal(assessPaymentEvidence({ ...direction, payment_evidence_quote: "We'll pay < $500" }, '<p>We’ll pay\t＜ $５００</p>').payment_evidence_level, 2);
+assert.equal(assessPaymentEvidence({ ...direction, payment_evidence_quote: 'Budget &lt; $500' }, '<p>Budget &lt; $500</p>').payment_evidence_level, 2);
+assert.equal(assessPaymentEvidence({ ...direction, payment_evidence_quote: '预算 500 美元' }, '<p>Budget: $500</p>').payment_evidence_level, 0);
+for (const keyword of ['号池', '反代', '逆向']) {
+  assert.deepEqual(getHardRejectKeywords({ solution: `${keyword}服务`, prohibited_single_upstream: false }, [{ keyword }]), [keyword]);
+}
+assert.deepEqual(getHardRejectKeywords({ solution: '授权 API' }, [{ keyword: '授权', is_active: 0 }]), []);
 assert.equal(calculateOpportunityScore({ payment_evidence_level: 2 }), 8);
 assert.equal(calculateOpportunityScore({ payment_evidence_level: 1 }), 5);
 assert.equal(calculateOpportunityScore({ payment_evidence_level: 0 }), null);
@@ -35,6 +43,8 @@ assert.match(db.getRejectedSummary(), /payment.*Legacy.*No buyer/);
 assert.match(rejectedExampleMessages(db.getRejectedSummary())[0].content, /prohibited_single_upstream/);
 assert.equal(db.getOpportunityById(legacy).overall_score, 9);
 assert.equal(db.getOpportunityById(legacy).score_version, null);
+const badPlan = db.addOpportunity({ title: 'Invalid plan', experiment_plan: ['not a plan'], source_type: 'demand', ai_model: 'fixture' });
+assert.equal(db.getOpportunityById(badPlan).experiment_plan, null);
 
 const ids = Array.from({ length: 5 }, (_, i) => db.addOpportunity({
   title: `Fixture ${i}`, score_version: 2, overall_score: 8, source_type: 'demand', ai_model: 'fixture', experiment_plan: plan,
@@ -51,15 +61,35 @@ assert.equal(db.concludeExperiment(first, 'passed', 'One paid order', now + 1), 
 assert.equal(db.startExperiment(first, null, 2, now + 2), 'experiment_exists');
 assert.equal(db.expireExperiments(now + 86400000), 1);
 assert.equal(db.expireExperiments(now + 86400000), 0);
-assert.equal(db.getOpportunityValidationLogs(second)[0].outcome, 'stopped');
+assert.equal(db.getOpportunityValidationLogs(second)[0].outcome, 'expired');
+assert.equal(db.getOpportunities().items.find((item) => item.id === second).experiment_status, 'expired');
 assert.equal(db.getOpportunityValidationLogs(first)[0].outcome, 'passed');
 assert.equal(db.concludeExperiment(second, 'passed', 'Too late', now + 86400000), 'experiment_not_active');
 const stats = db.getExperimentStats();
 assert.deepEqual(stats.find((row) => row.key === 'unknown').conversion, { count: 0, total: 1, rate: null });
 for (const row of stats.filter((row) => row.key !== 'unknown')) {
-  assert.deepEqual(row.conversion, { count: 2, total: 5, rate: 0.4 });
-  assert.deepEqual(row.pass, { count: 1, total: 2, rate: null });
-  assert.deepEqual(row.stop, { count: 1, total: 2, rate: null });
+  const total = row.dimension === 'source' ? 5 : 6;
+  assert.deepEqual(row.conversion, { count: 2, total, rate: 2 / total });
+  assert.deepEqual(row.pass, { count: 1, total: 1, rate: null });
+  assert.deepEqual(row.stop, { count: 0, total: 1, rate: null });
+  assert.equal(row.expired, 1);
 }
 assert.equal(stats.length, 4);
+
+for (let i = 0; i < 10; i++) {
+  const id = db.addOpportunity({ title: `Manual ${i}`, solution: 'S'.repeat(200) });
+  db.updateOpportunityLabel(id, 'rejected', 'R'.repeat(150), 'other');
+}
+function hardReject(title, matched_keywords) {
+  db.addPostAiOpportunityResult({ analysis_id: analysisId, post_id: post.id, endpoint_id: 'fixture', result_status: 'hard_rejected', direction: { title, solution: 'S'.repeat(200) }, matched_keywords });
+}
+for (let i = 0; i < 5; i++) hardReject(`Hard ${i}`, ['no_payment_evidence', '反代', 'invalid_experiment_plan']);
+for (let i = 0; i < 6; i++) hardReject(`Excluded ${i}`, ['no_payment_evidence', 'invalid_experiment_plan']);
+const summary = db.getRejectedSummary();
+assert.ok(summary.length <= 1800);
+const lines = summary.split('\n');
+assert.equal(lines.slice(0, 10).filter((line) => line.startsWith('other | Manual')).length, 10);
+assert.equal(lines.slice(10).filter((line) => /^hard_rejected \| Hard \d \| 反代/.test(line)).length, 5);
+assert.equal(lines.length, 15);
+assert.doesNotMatch(summary, /no_payment_evidence|invalid_experiment_plan|Excluded/);
 console.log('Opportunity workflow assertions passed.');
