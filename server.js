@@ -4438,7 +4438,9 @@ app.post('/api/opportunities/:id/label', (req, res) => {
 
   const reason = String(req.body.reason || '').trim().slice(0, 10000);
   const shouldSaveReason = label === 'rejected' || label === 'ai_rejected';
-  db.updateOpportunityLabel(id, label, shouldSaveReason ? reason : undefined);
+  const tag = String(req.body.reasonTag || 'other');
+  if (shouldSaveReason && !['payment', 'reach', 'delivery', 'upstream', 'other'].includes(tag)) return badRequest(res, 'invalid reason tag');
+  db.updateOpportunityLabel(id, label, shouldSaveReason ? reason : undefined, tag);
 
   res.json({ ok: true });
 });

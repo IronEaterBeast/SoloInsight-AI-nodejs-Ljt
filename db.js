@@ -1599,6 +1599,8 @@ function initDb() {
     ['ai_model', 'TEXT'],
     ['ai_thinking_type', 'TEXT'],
     ['rejection_reason', 'TEXT'],
+    ['rejection_tag', 'TEXT'],
+    ['rejected_at', 'INTEGER'],
     ['label', "TEXT DEFAULT 'pending'"],
     ['created_at', 'INTEGER'],
   ];
@@ -3064,7 +3066,7 @@ function getOpportunities(filters = {}) {
   };
 }
 
-function updateOpportunityLabel(id, label, reason) {
+function updateOpportunityLabel(id, label, reason, tag = 'other') {
   if (reason === undefined) {
     return db
       .prepare('UPDATE opportunities SET label = ? WHERE id = ?')
@@ -3072,8 +3074,8 @@ function updateOpportunityLabel(id, label, reason) {
   }
 
   return db
-    .prepare('UPDATE opportunities SET label = ?, rejection_reason = ? WHERE id = ?')
-    .run(label, String(reason || ''), id);
+    .prepare('UPDATE opportunities SET label = ?, rejection_reason = ?, rejection_tag = ?, rejected_at = ? WHERE id = ?')
+    .run(label, String(reason || ''), tag, Date.now(), id);
 }
 
 function nullableNumber(value, integerOnly = false) {
@@ -3285,23 +3287,26 @@ function deleteHardRejectRule(id) {
 function getRejectedSummary() {
   const rows = db
     .prepare(`
-      SELECT title, solution AS summary, risk_points, rejection_reason, label
+      SELECT title, solution AS summary, rejection_reason AS reason,
+        COALESCE(rejection_tag, label) AS tag, COALESCE(rejected_at, created_at) AS rejected, id
       FROM opportunities
       WHERE label IN ('rejected', 'ai_rejected')
-      ORDER BY created_at DESC
-      LIMIT 50
+      UNION ALL
+      SELECT json_extract(direction_json, '$.title'), json_extract(direction_json, '$.solution'),
+        matched_keywords, 'hard_rejected', created_at, id
+      FROM post_ai_opportunity_results WHERE result_status = 'hard_rejected'
+      ORDER BY rejected DESC, id DESC LIMIT 12
     `)
     .all();
 
   return rows
     .map((row) => [
-      row.label === 'ai_rejected' ? 'AI筛除' : '人工拒绝',
+      String(row.tag || '').slice(0, 50),
       String(row.title || '').slice(0, 100),
       String(row.summary || '').slice(0, 200),
-      String(row.risk_points || '').slice(0, 160),
-      String(row.rejection_reason || '').slice(0, 300),
-    ].filter(Boolean).join(' | '))
-    .join('\\n');
+      String(row.reason || '').slice(0, 150),
+    ].filter(Boolean).join(' | ').replace(/\s+/g, ' '))
+    .join('\n').slice(0, 1800);
 }
 
 function getStats() {

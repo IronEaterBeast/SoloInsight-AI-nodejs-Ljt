@@ -2009,6 +2009,11 @@
       <h3 id="opportunityRejectTitle">保存不合适理由</h3>
       <p id="opportunityRejectSummary" class="meta"></p>
       <textarea id="opportunityRejectReason" placeholder="请输入理由，支持多段文字"></textarea>
+      <label id="opportunityRejectTagLabel">原因标签 <select id="opportunityRejectTag">
+        <option value="other">其他</option><option value="payment">付费证据不足</option>
+        <option value="reach">获客困难</option><option value="delivery">交付成本高</option>
+        <option value="upstream">上游风险</option>
+      </select></label>
       <div class="actions" style="margin-top: 14px; justify-content: flex-end;">
         <button id="confirmOpportunityRejectBtn" class="danger">保存</button>
         <button id="cancelOpportunityRejectBtn" class="secondary">取消</button>
@@ -5224,10 +5229,10 @@ uniqueLinks`;
       $('#nextOpportunityPostsBtn').disabled = data.page >= data.totalPages;
     }
 
-    async function setOpportunityLabel(id, label, reason = '') {
+    async function setOpportunityLabel(id, label, reason = '', reasonTag = 'other') {
       await api(`/api/opportunities/${id}/label`, {
         method: 'POST',
-        body: JSON.stringify({ label, reason }),
+        body: JSON.stringify({ label, reason, reasonTag }),
       });
       await loadOpportunities(state.opportunityPage);
       await loadDailyWorkflowSummary();
@@ -5246,6 +5251,8 @@ uniqueLinks`;
       $('#opportunityRejectSummary').textContent = `机会 #${id}：请填写${opportunityLabelText[label] || '不合适'}理由（支持多段文字）。`;
       $('#opportunityRejectReason').value = '';
       $('#opportunityRejectReason').readOnly = false;
+      $('#opportunityRejectTagLabel').hidden = false;
+      $('#opportunityRejectTag').value = 'other';
       $('#confirmOpportunityRejectBtn').textContent = '保存';
       $('#confirmOpportunityRejectBtn').disabled = false;
       $('#confirmOpportunityRejectBtn').style.display = '';
@@ -5261,6 +5268,7 @@ uniqueLinks`;
       $('#opportunityRejectSummary').textContent = `机会 #${id}：正在加载不合适理由...`;
       $('#opportunityRejectReason').value = '';
       $('#opportunityRejectReason').readOnly = true;
+      $('#opportunityRejectTagLabel').hidden = true;
       $('#confirmOpportunityRejectBtn').style.display = 'none';
       $('#cancelOpportunityRejectBtn').textContent = '关闭';
       $('#opportunityRejectModal').classList.add('active');
@@ -5293,7 +5301,7 @@ uniqueLinks`;
       button.disabled = true;
       button.textContent = '保存中...';
       try {
-        await setOpportunityLabel(state.rejectOpportunityTarget.id, state.rejectOpportunityTarget.label, reason);
+        await setOpportunityLabel(state.rejectOpportunityTarget.id, state.rejectOpportunityTarget.label, reason, $('#opportunityRejectTag').value);
         closeRejectOpportunityModal();
       } catch (err) {
         showOpportunityNotice(`保存失败：${err.message}`, 'error');
