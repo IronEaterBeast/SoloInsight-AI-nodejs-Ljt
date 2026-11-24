@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>买方需求样例</title>
+<h1>买方需求样例</h1>
+<nav><a href="?case=budget">明确预算</a> | <a href="?case=outsource">付费外包</a> | <a href="?case=free">免费求助</a></nav>
+<article><h2>订单对账</h2><p id="request"></p></article>
+<script>
+  const examples = new Map([
+    ['budget', '我们每周导出两份订单表，需要比对退款差异。本月预算 500 元，希望找人交付一个可重复运行的对账工具。'],
+    ['outsource', '我们想找人付费外包每周订单对账，费用可谈。希望先看一次示例结果。'],
+    ['free', '每周对账很麻烦，只想找免费的模板，有人愿意分享吗？目前不打算付钱。'],
+  ]);
+  document.getElementById('request').textContent = examples.get(new URLSearchParams(location.search).get('case')) || examples.get('budget');
+</script>
+</html>

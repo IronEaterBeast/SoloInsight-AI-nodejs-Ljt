@@ -176,7 +176,7 @@ function asyncHandler(fn) {
   };
 }
 
-const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'trend', 'unknown']);
+const SOURCE_TYPES = new Set(['auto', 'forum', 'job', 'product', 'reddit', 'trend', 'demand', 'unknown']);
 const OPPORTUNITY_ORIGIN_TYPES = new Set(['system', 'manual']);
 const OPPORTUNITY_LABELS = new Set(['pending', 'focus', 'consider', 'later', 'ai_rejected', 'rejected']);
 const RADAR_OBJECT_TYPES = new Set(['game', 'product', 'book', 'keyword', 'item']);

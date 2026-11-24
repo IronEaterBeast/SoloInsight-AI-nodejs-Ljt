@@ -526,7 +526,7 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
         {
           role: 'user',
           content: `来源类型：${sourceType || 'unknown'}
-标题：${title || ''}
+${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方预算、付费意愿、实际付款或付费外包需求，并与该方向直接相关时才返回方向。免费求助、卖方报价、模糊抱怨不能算证据。\n' : ''}标题：${title || ''}
 内容：${content || ''}
 
 请判断是否包含适合该用户的创业机会。
