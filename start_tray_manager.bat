@@ -37,12 +37,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  }" ^
   "}" ^
   "exit 0"
-start "" pythonw tray_manager\tray_manager.py
+python tray_manager\tray_manager.py
 if errorlevel 1 (
     echo [ERROR] Failed to start tray manager.
     pause
     exit /b 1
 )
 
-echo [INFO] Tray manager started. Check the Windows notification area.
+echo [INFO] Tray manager process ended. If an error occurred, it should be visible above.
 exit /b 0
