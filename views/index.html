@@ -1222,18 +1222,17 @@
     .home-metrics strong { font-size:1.45rem; }
     .home-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
     #panel-opportunities .workflow-next-action { flex-wrap:wrap; }
-    .inbox-row { display:grid; grid-template-columns:minmax(140px,2fr) minmax(220px,3fr) auto; align-items:center; gap:12px; padding:12px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
+    .inbox-workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); align-items:start; gap:16px; }
+    .inbox-row { display:grid; grid-template-columns:minmax(0,1fr); align-items:center; gap:6px; padding:10px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
     .inbox-row:hover, .inbox-row:focus-within { background:rgba(127,112,79,.09); }
     .inbox-title { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+    .inbox-title[aria-current="true"] { background:var(--moss); color:white; }
     .inbox-meta { display:flex; gap:8px 16px; flex-wrap:wrap; }
     .inbox-segments button[aria-pressed="true"] { background:var(--moss); color:white; }
-    #opportunityDrawer { justify-content:flex-end; padding:0; z-index:990; }
-    #opportunityDrawer .modal { width:min(700px,100%); height:100%; max-height:none; border-radius:0; }
-    .drawer-header { position:sticky; top:0; z-index:1; background:var(--paper, #fffaf0); padding:8px 0; }
+    #opportunityDetail { position:sticky; top:12px; max-height:calc(100dvh - 24px); overflow:auto; overflow-wrap:anywhere; border-inline-start:1px solid var(--line); padding-inline-start:16px; }
+    #opportunityDetailTitle { margin:0 0 10px; font-size:16px; }
     @media (max-width:720px) {
       .home-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .inbox-row { grid-template-columns:1fr; gap:6px; }
-      #opportunityDrawer .modal { width:100%; height:100dvh; }
     }
   </style>
 </head>
@@ -1348,11 +1347,20 @@
           <button type="button" class="secondary" id="resetOpportunityFiltersBtn">重置</button>
         </form>
       </details>
-      <div id="opportunityList" aria-live="polite"><div class="empty">正在加载机会…</div></div>
-      <div class="pagination">
-        <button id="prevOpportunityBtn" class="secondary">上一页</button>
-        <span class="meta" id="opportunityPageInfo"></span>
-        <button id="nextOpportunityBtn" class="secondary">下一页</button>
+      <div class="inbox-workspace">
+        <div>
+          <div id="opportunityList" aria-live="polite"><div class="empty">正在加载机会…</div></div>
+          <div class="pagination">
+            <button id="prevOpportunityBtn" class="secondary">上一页</button>
+            <span class="meta" id="opportunityPageInfo"></span>
+            <button id="nextOpportunityBtn" class="secondary">下一页</button>
+          </div>
+        </div>
+        <section id="opportunityDetail" aria-labelledby="opportunityDetailTitle">
+          <h3 id="opportunityDetailTitle">机会详情</h3>
+          <div id="opportunityDetailNotice" class="notice"></div>
+          <div id="opportunityDetailBody" aria-live="polite"><div class="empty">尚未选择机会</div></div>
+        </section>
       </div>
       </div>
       <div id="opportunityValidationMode" class="validation-mode-quote">
@@ -1361,13 +1369,6 @@
       </div>
     </section>
 
-    <div id="opportunityDrawer" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityDrawerTitle">
-      <div class="modal">
-        <div class="home-toolbar drawer-header"><strong id="opportunityDrawerTitle">机会详情</strong><button type="button" id="closeOpportunityDrawerBtn" class="secondary">关闭</button></div>
-        <div id="opportunityDrawerNotice" class="notice"></div>
-        <div id="opportunityDrawerBody"></div>
-      </div>
-    </div>
     <div id="homeQueueModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="homeQueueTitle">
       <div class="modal">
         <div class="home-toolbar"><h2 id="homeQueueTitle">观察池</h2><button type="button" id="closeHomeQueueBtn" class="secondary">关闭</button></div>
@@ -2321,8 +2322,7 @@
     }
 
     function getTopModal() {
-      return document.querySelector('.modal-backdrop.active:not(#opportunityDrawer)')
-        || document.querySelector('#opportunityDrawer.active');
+      return document.querySelector('.modal-backdrop.active');
     }
 
     function syncModalState() {
@@ -2809,7 +2809,10 @@
     }
 
     function showOpportunityNotice(message, type = 'success') {
-      showNotice($('#opportunityDrawer').classList.contains('active') ? '#opportunityDrawerNotice' : '#opportunityNotice', message, type);
+      showNotice('#opportunityNotice', message, type);
+      if (selectedOpportunityId != null && !state.opportunityValidationMode) {
+        showNotice('#opportunityDetailNotice', message, type);
+      }
     }
 
     function showActiveError(message) {
@@ -5135,8 +5138,8 @@ uniqueLinks`;
 
     let inboxSegment = 'pending';
     let inboxRequest = 0;
-    let drawerOpportunityId = null;
-    let drawerRequest = 0;
+    let selectedOpportunityId = null;
+    let detailRequest = 0;
 
     function opportunityFilterQuery(page) {
       const form = $('#opportunityFilterForm');
@@ -5212,7 +5215,7 @@ uniqueLinks`;
       const score = opportunity.overall_score == null ? '—' : `${opportunity.overall_score}${opportunity.score_version === 2 ? '' : '（旧版）'}`;
       const payment = opportunity.payment_evidence_level == null ? '—' : `${opportunity.payment_evidence_level} 级`;
       return `<article class="inbox-row" data-opportunity-id="${id}">
-        <button type="button" class="secondary inbox-title" onclick="openOpportunityDrawer(${id})">${escapeHtml(opportunity.title || '未命名机会')}</button>
+        <button type="button" class="secondary inbox-title" aria-controls="opportunityDetail" aria-current="${id === selectedOpportunityId}">${escapeHtml(opportunity.title || '未命名机会')}</button>
         <div class="meta inbox-meta"><span>评分 ${escapeHtml(score)}</span><span>付费证据 ${escapeHtml(payment)}</span><span>${escapeHtml(source)}</span><time>${escapeHtml(formatDbTime(opportunity.created_at))}</time></div>
         <div class="actions">
           ${opportunity.experiment_status ? '' : `<button type="button" class="secondary" onclick="beginExperiment(${id})">转实验</button>`}
@@ -5222,30 +5225,24 @@ uniqueLinks`;
       </article>`;
     }
 
-    function closeOpportunityDrawer() {
-      drawerOpportunityId = null;
-      drawerRequest++;
-      $('#opportunityDrawer').classList.remove('active');
-      $('#opportunityDrawerBody').replaceChildren();
-      syncModalState();
-    }
-
-    async function openOpportunityDrawer(id, refresh = false) {
-      const request = ++drawerRequest;
-      drawerOpportunityId = id;
-      const body = $('#opportunityDrawerBody');
+    async function loadOpportunityDetail(id, refresh = false) {
+      const request = ++detailRequest;
+      selectedOpportunityId = id;
+      const detail = $('#opportunityDetail');
+      const body = $('#opportunityDetailBody');
       if (!refresh) {
+        $('#opportunityList').querySelectorAll('.inbox-title').forEach((button) => {
+          button.setAttribute('aria-current', String(Number(button.closest('.inbox-row').dataset.opportunityId) === id));
+        });
         body.innerHTML = '<div class="empty">正在加载详情…</div>';
-        $('#opportunityDrawerNotice').style.display = 'none';
-        $('#opportunityDrawer').classList.add('active');
-        syncModalState();
-        $('#closeOpportunityDrawerBtn').focus();
+        $('#opportunityDetailNotice').style.display = 'none';
+        detail.scrollTop = 0;
       }
       try {
         const [opportunity, posts, experiments] = await Promise.all([
           api(`/api/opportunities/${id}`), api(`/api/opportunities/${id}/posts?pageSize=3`), api('/api/experiments'),
         ]);
-        if (request !== drawerRequest) return;
+        if (request !== detailRequest) return;
         const experiment = experiments.items.find((item) => item.opportunity_id === id);
         body.innerHTML = renderOpportunityCard({ ...opportunity, posts: posts.items, post_count: posts.total,
           experiment_status: experiment?.status, has_rejection_reason: Boolean(opportunity.rejection_reason) });
@@ -5253,7 +5250,7 @@ uniqueLinks`;
           body.insertAdjacentHTML('beforeend', `<div class="actions"><button onclick="finishExperiment(${id}, 'passed')">通过</button><button class="secondary" onclick="finishExperiment(${id}, 'stopped')">终止</button></div>`);
         }
       } catch (err) {
-        if (request === drawerRequest) body.innerHTML = `<div class="empty">详情加载失败：${escapeHtml(err.message)}</div>`;
+        if (request === detailRequest) body.innerHTML = renderRetryState(`详情加载失败：${err.message}`, `loadOpportunityDetail(${id}, true)`);
       }
     }
 
@@ -5351,12 +5348,12 @@ uniqueLinks`;
 
     async function loadOpportunities(page = state.opportunityPage) {
       loadActiveExperiments();
-      if (drawerOpportunityId != null) openOpportunityDrawer(drawerOpportunityId, true);
       const request = ++inboxRequest;
       if (state.opportunityValidationMode) {
         renderOpportunityMode();
         return;
       }
+      if (selectedOpportunityId != null) loadOpportunityDetail(selectedOpportunityId, true);
       const list = $('#opportunityList');
       list.setAttribute('aria-busy', 'true');
       list.innerHTML = '<div class="empty">正在加载机会情报...</div>';
@@ -6851,16 +6848,11 @@ uniqueLinks`;
     });
     $('#opportunityList').addEventListener('click', (event) => {
       const row = event.target.closest('.inbox-row');
-      if (row && !event.target.closest('button, a')) {
-        state.modalReturnFocus = row.querySelector('.inbox-title');
-        openOpportunityDrawer(Number(row.dataset.opportunityId));
+      if (row && (!event.target.closest('button, a') || event.target.closest('.inbox-title'))) {
+        loadOpportunityDetail(Number(row.dataset.opportunityId));
       }
     });
-    $('#closeOpportunityDrawerBtn').addEventListener('click', closeOpportunityDrawer);
     $('#closeHomeQueueBtn').addEventListener('click', closeHomeQueue);
-    $('#opportunityDrawer').addEventListener('click', (event) => {
-      if (event.target === event.currentTarget) closeOpportunityDrawer();
-    });
     $('#homeQueueModal').addEventListener('click', (event) => {
       if (event.target === event.currentTarget) closeHomeQueue();
     });
