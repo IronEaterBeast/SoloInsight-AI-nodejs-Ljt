@@ -4806,6 +4806,44 @@ uniqueLinks`;
       </div>`;
     }
 
+    async function copyOpportunityValidationPlan(id) {
+      try {
+        const opportunity = await api('/api/opportunities/' + id);
+        const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
+        const plan = [
+          '机会验证任务：' + (opportunity.title || '未命名机会'),
+          '',
+          '目标用户：' + (opportunity.target_user || '-'),
+          '痛点：' + (opportunity.pain_point || '-'),
+          '方案：' + (opportunity.solution || '-'),
+          '证据：' + (opportunity.evidence || '-'),
+          '商业模式：' + (opportunity.business_model || '-'),
+          '风险：' + (opportunity.risk_points || '-'),
+          '',
+          '建议验证动作：',
+          ...(steps.length ? steps.map((step, index) => (index + 1) + '. ' + step) : ['尚未给出具体验证动作']),
+          '',
+          '原则：先验证最关键假设；设置低成本投入上限；验证失败及时止损。'
+        ].join('\n');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(plan);
+        } else {
+          const textarea = document.createElement('textarea');
+          textarea.value = plan;
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          const copied = document.execCommand('copy');
+          textarea.remove();
+          if (!copied) throw new Error('复制失败，请手动复制');
+        }
+        showSettingsNotice('验证任务已复制，可粘贴到任务清单或 AI 对话中。');
+      } catch (err) {
+        showSettingsNotice('复制验证任务失败：' + err.message, 'error');
+      }
+    }
+
     function renderOpportunityCard(opportunity) {
       const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
       const label = opportunity.label || 'pending';
@@ -4848,6 +4886,7 @@ uniqueLinks`;
         <div class="summary"><strong>验证动作：</strong>${steps.length ? steps.map(escapeHtml).join('；') : '-'}</div>
         ${renderOpportunityPosts(opportunity)}
         <div class="actions">
+          <button class="secondary" onclick="copyOpportunityValidationPlan(${opportunity.id})">复制验证任务</button>
           ${labelButtons.map(([itemLabel, text, className]) => (
             itemLabel === 'rejected' || itemLabel === 'ai_rejected'
               ? `<button class="${className}" onclick="openRejectOpportunityModal(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
