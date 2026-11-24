@@ -157,7 +157,7 @@ def run_bat_in_thread(bat_path: Path) -> None:
     threading.Thread(target=_run, daemon=True).start()
 
 
-def start_npm_service(icon=None, item=None) -> None:
+def start_npm_service(icon=None, item=None, auto_rebuild=True) -> None:
     del icon, item
 
     global npm_process
@@ -205,6 +205,35 @@ def start_npm_service(icon=None, item=None) -> None:
             exit_code = npm_process.returncode
             log_message(f"npm start exited early with code {exit_code}.")
             npm_process = None
+
+            # Repair stale better-sqlite3 native binaries when the Node ABI changed.
+            try:
+                log_text = SERVICE_LOG_PATH.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                log_text = ""
+            abi_mismatch = (
+                "compiled against a different Node.js version" in log_text
+                or "NODE_MODULE_VERSION" in log_text
+            )
+            if auto_rebuild and abi_mismatch:
+                show_notification("Repairing SQLite", "Detected Node ABI mismatch. Rebuilding better-sqlite3...")
+                log_message("Detected Node ABI mismatch; running npm rebuild better-sqlite3.")
+                try:
+                    with SERVICE_LOG_PATH.open("a", encoding="utf-8") as repair_log:
+                        repair = subprocess.run(
+                            ["cmd.exe", "/c", "npm.cmd", "rebuild", "better-sqlite3"],
+                            cwd=str(PROJECT_DIR),
+                            stdout=repair_log,
+                            stderr=subprocess.STDOUT,
+                            timeout=180,
+                            check=False,
+                        )
+                    log_message(f"SQLite rebuild finished with code {repair.returncode}.")
+                    if repair.returncode == 0:
+                        start_npm_service(auto_rebuild=False)
+                        return
+                except Exception as repair_exc:
+                    log_message(f"SQLite rebuild failed: {repair_exc}")
             show_notification("Start failed", f"Service exited (code {exit_code}). Check {SERVICE_LOG_PATH.name}")
             refresh_menu()
             return
