@@ -3366,6 +3366,36 @@ function getRejectedSummary() {
     .join('\n').slice(0, 1800);
 }
 
+function getExperimentStats() {
+  expireExperiments();
+  const groups = db.prepare(`
+    WITH attribution AS (
+      SELECT 'source' AS dimension, CAST(s.id AS TEXT) AS key, s.name AS name, po.opportunity_id
+      FROM post_opportunities po JOIN posts p ON p.id = po.post_id JOIN sources s ON s.id = p.source_id
+      UNION
+      SELECT 'source_type', o.source_type, o.source_type, o.id FROM opportunities o
+      WHERE NULLIF(o.source_type, '') IS NOT NULL
+      UNION
+      SELECT 'source_type', json_extract(r.direction_json, '$.source_type'), json_extract(r.direction_json, '$.source_type'), r.opportunity_id
+      FROM post_ai_opportunity_results r WHERE r.result_status = 'accepted' AND r.opportunity_id IS NOT NULL
+      UNION
+      SELECT 'model', o.ai_model, o.ai_model, o.id FROM opportunities o WHERE NULLIF(o.ai_model, '') IS NOT NULL
+      UNION
+      SELECT 'model', a.ai_model, a.ai_model, r.opportunity_id FROM post_ai_opportunity_results r
+      JOIN post_ai_analyses a ON a.id = r.analysis_id WHERE r.result_status = 'accepted' AND r.opportunity_id IS NOT NULL
+    )
+    SELECT dimension, key, name, COUNT(*) AS opportunities, COUNT(e.opportunity_id) AS started,
+      COUNT(CASE WHEN e.status = 'passed' THEN 1 END) AS passed,
+      COUNT(CASE WHEN e.status = 'stopped' THEN 1 END) AS stopped
+    FROM attribution a LEFT JOIN opportunity_experiments e ON e.opportunity_id = a.opportunity_id
+    WHERE NULLIF(a.key, '') IS NOT NULL GROUP BY dimension, key, name ORDER BY dimension, opportunities DESC, name
+  `).all();
+  const metric = (count, total) => ({ count, total, rate: total >= 5 ? count / total : null });
+  return groups.map(({ started, passed, stopped, opportunities, ...group }) => ({
+    ...group, conversion: metric(started, opportunities), pass: metric(passed, passed + stopped), stop: metric(stopped, passed + stopped),
+  }));
+}
+
 function getStats() {
   const totalPosts = db.prepare('SELECT COUNT(*) AS count FROM posts').get().count;
   const totalOpportunities = db.prepare('SELECT COUNT(*) AS count FROM opportunities').get().count;
@@ -5399,6 +5429,7 @@ module.exports = {
   addOpportunityValidationLog,
   getOpportunityValidationLogs,
   getExperiments,
+  getExperimentStats,
   expireExperiments,
   startExperiment,
   concludeExperiment,

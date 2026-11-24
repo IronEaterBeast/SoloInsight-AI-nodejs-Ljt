@@ -4393,6 +4393,7 @@ app.post('/api/opportunities', asyncHandler(async (req, res) => {
 }));
 
 app.get('/api/experiments', (req, res) => res.json({ items: db.getExperiments(req.query.active === '1'), limit: experimentLimit }));
+app.get('/api/experiment-stats', (req, res) => res.json(db.getExperimentStats()));
 
 app.post('/api/opportunities/:id/experiment', (req, res) => {
   const id = Number(req.params.id);

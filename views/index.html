@@ -1793,6 +1793,10 @@
         <h2>采集源命中率</h2>
         <div id="sourceStats"></div>
       </div>
+      <div class="section">
+        <h2>实验命中率</h2>
+        <div id="experimentStats"></div>
+      </div>
     </section>
   </main>
 
@@ -6456,7 +6460,22 @@ uniqueLinks`;
       analyzeProfile(id, button);
     }
 
+    async function loadExperimentStats() {
+      const container = $('#experimentStats');
+      container.textContent = '正在加载实验统计…';
+      try {
+        const rows = await api('/api/experiment-stats');
+        const cell = ({ count, total, rate }) => total === 0 ? '无数据' : rate === null ? `样本不足（${count}/${total}）` : `${(rate * 100).toFixed(1)}%（${count}/${total}）`;
+        const titles = { source: '采集源', source_type: '来源类型', model: '模型' };
+        container.innerHTML = Object.entries(titles).map(([dimension, title]) => {
+          const group = rows.filter((row) => row.dimension === dimension);
+          return `<h3>${title}</h3>${group.length ? `<table><thead><tr><th>名称</th><th>转实验</th><th>通过</th><th>终止</th></tr></thead><tbody>${group.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td>${cell(row.conversion)}</td><td>${cell(row.pass)}</td><td>${cell(row.stop)}</td></tr>`).join('')}</tbody></table>` : '<div class="meta">无数据</div>'}`;
+        }).join('');
+      } catch (err) { container.textContent = `实验统计加载失败：${err.message}`; }
+    }
+
     async function loadStats() {
+      loadExperimentStats();
       $('#statsCards').innerHTML = '<div class="empty">正在加载总体统计...</div>';
       $('#sourceStats').innerHTML = '<div class="empty">正在加载采集源统计...</div>';
       try {
