@@ -1578,6 +1578,7 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
         ...getHardRejectKeywords(direction, hardRejectRules),
         ...(direction.payment_evidence_level === 0 ? ['no_payment_evidence'] : []),
         ...(!direction.experiment_plan ? ['invalid_experiment_plan'] : []),
+        ...(direction.prohibited_single_upstream ? ['prohibited_single_upstream'] : []),
       ],
     }));
     const rejectedDirections = evaluated.filter((item) => item.keywords.length > 0);

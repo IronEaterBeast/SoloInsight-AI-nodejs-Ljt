@@ -126,6 +126,7 @@ function normalizeDirection(direction) {
     ...normalizeScoreFields(direction),
     ...normalizePaymentEvidence(direction),
     experiment_plan: normalizeExperiment(direction.experiment_plan),
+    prohibited_single_upstream: direction.prohibited_single_upstream === true,
     title: String(direction.title || '').slice(0, 20),
     opportunity_type: String(direction.opportunity_type || ''),
     target_user: String(direction.target_user || '').slice(0, 80),
@@ -435,10 +436,9 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
           role: 'system',
           content: `你是一个创业机会情报分析师，不是普通分类器。
 
-用户画像：
-1979年中国男性，技术背景，电商创业经验，以前曾经在rmt和黑帽seo领域获得成功，曾任CEO。
-不擅长销售、陌生社交、线下拓展。
-偏好伏案工作、轻资产、可独立运营、可自动化、可扩展、可长期积累资产的方向。
+能力与约束：具备软件开发、自动化和线上运营能力，以单人远程经营为前提。
+偏好轻资产、可独立交付、可自动化、可扩展、可长期积累资产的方向。
+避免依赖陌生销售、线下拓展、专有关系或重交付。
 不预设优先赛道，不因为某个方向属于特定行业或模式就额外加分。
 
 你的任务不是简单判断原文是否直接给出创业项目，而是从内容中提炼：
@@ -459,9 +459,7 @@ async function analyzePost(title, content, rejectedSummary, sourceType = 'unknow
 不要把“小工具”误判为“可赚钱的创业项目”。
 不要把“少数客户可能高价购买”误判为适合用户的创业机会。
 
-不要因为行业看起来灰色、擦边、依赖平台红利、依赖政策窗口、服务黑帽营销人群或服务账号交易人群，就自动判定为无价值，因为用户之前就做过rmt这种灰色项目，并且擅长黑帽灰帽seo。
-只要不违法、不涉及欺诈、盗号、侵犯隐私、恶意攻击、规避安全机制、帮助诈骗、帮助侵权或其他明显伤害他人的行为，就应按照赚钱能力、客户规模、获客路径、风险可控性和个人适配度来判断。
-合法但存在平台规则变化、账号封禁、支付风控、政策变化、合规不确定性或平台依赖的方向，不应直接判定为无价值，而是能赚钱就是有价值，应在 risk_points 中明确写出风险。
+排除违法、欺诈、侵犯隐私、规避安全机制或侵权的方向。若交付依赖单一且禁止对应转售或抓取的上游，直接判该方向无价值，例如未经授权反代网页端、依赖被禁止的共享号池。合法合规但有普通平台依赖的方向，不一概排除，在 risk_points 中说明风险。
 
 判断是否有价值时，必须优先回答：
 1. 谁会付钱，而不是谁会觉得有用。
@@ -557,10 +555,7 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
 3. 如果必须依靠高客单价、高复购、强销售、强关系或深行业资源才能成立，默认判定为无价值，因为这不适合该用户。
 4. 如果只是少数特殊客户可能需要，但没有足够大的可触达客户池，必须返回无价值。
 
-关于灰色、擦边、平台红利、政策窗口：
-1. 用户做过rmt和黑帽seo，擅长灰色和擦边行业，所以不要因为行业看起来灰色、擦边、依赖平台红利、依赖政策窗口、服务黑帽营销人群或服务账号交易人群，就自动判定为无价值。
-2. 只要不违法，就按赚钱能力、客户规模、获客路径、风险可控性和个人适配度判断。
-3. 如果存在平台封禁、规则变化、支付风控、合规不确定性、账号资产风险或政策变化风险，应在 risk_points 中明确说明，而不是直接因为“灰色”排除。
+只返回交付路径可合规成立的方向。单一上游明确禁止所依赖的转售或抓取时，不得以付费证据或短期利润抵消。不能确认合规时不要臆测已获授权。
 
 如果只是有用、好玩、提高效率、可下载、可查询、可自动化，但看不出客户为什么愿意付钱，必须返回无价值。
 如果只有模糊启发、泛泛趋势、普通产品介绍、普通岗位信息，必须返回无价值。
@@ -590,6 +585,7 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
       "competition_risk": 0,
       "business_model": "谁付钱、为什么付钱、怎么收费、是否有复购或合理客单价，控制在220字以内",
       "risk_points": "赚钱难点、获客风险、免费替代、平台/合规风险，控制在220字以内",
+      "prohibited_single_upstream": false,
       "experiment_plan": {"hypothesis": "一个可证伪假设", "action": "只做一个可执行的验证动作", "days": 3, "budget": 0, "pass_criteria": "可测量的通过标准", "stop_condition": "可执行的止损条件"}
     }
   ]
