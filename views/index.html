@@ -16,6 +16,8 @@
       --sky: #2f6f89;
       --card: rgba(255, 251, 240, 0.9);
       --shadow: 0 18px 60px rgba(80, 55, 25, 0.16);
+      --workspace-width: 1880px;
+      --workspace-gutter: clamp(18px, 3vw, 32px);
     }
 
     * { box-sizing: border-box; }
@@ -68,7 +70,9 @@
     }
 
     header {
-      padding: 34px clamp(18px, 4vw, 52px) 18px;
+      max-width: var(--workspace-width);
+      margin: 0 auto;
+      padding: 34px var(--workspace-gutter) 18px;
     }
 
     .hero {
@@ -76,7 +80,6 @@
       grid-template-columns: 1fr auto;
       gap: 20px;
       align-items: end;
-      max-width: 1220px;
       margin: 0 auto;
     }
 
@@ -108,9 +111,9 @@
     }
 
     main {
-      max-width: 1220px;
+      max-width: var(--workspace-width);
       margin: 0 auto;
-      padding: 0 clamp(18px, 4vw, 52px) 42px;
+      padding: 0 var(--workspace-gutter) 42px;
     }
 
     .tabs,
@@ -1250,6 +1253,7 @@
   <main>
     <nav class="tabs" role="tablist" aria-label="主要功能">
       <button class="tab active" data-tab="opportunities" role="tab" aria-selected="true">首页</button>
+      <button class="tab" id="opportunityInboxTab" data-tab="opportunity-inbox" role="tab" aria-selected="false" aria-controls="panel-opportunity-inbox">机会收件箱</button>
       <button class="tab" data-tab="signal-clusters" role="tab" aria-selected="false">本周聚类</button>
       <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
@@ -1288,8 +1292,15 @@
       </div>
       <div id="activeExperiments" aria-live="polite">正在加载实验…</div>
     </section>
+      <div id="homeOpportunityNotice" class="notice"></div>
+      <div id="opportunityValidationMode" class="validation-mode-quote">
+        <blockquote>14天给自己一个机会。不要把“优化创业发现系统”伪装成“在创业”，一直认为还有更好的机会，也许是在欺骗自己逃避真实挑战。实现创业才是真正挑战。永远看机会，永远不成功。</blockquote>
+        <button type="button" id="exitValidationModeBtn" class="quiet-action">恢复查看机会模式</button>
+      </div>
+    </section>
+
+    <section id="panel-opportunity-inbox" class="panel" role="tabpanel" aria-labelledby="opportunityInboxTab">
       <div id="opportunityNotice" class="notice"></div>
-      <div id="opportunityBrowseMode">
       <div class="home-toolbar">
         <h2>机会收件箱</h2>
         <button type="button" id="openManualOpportunityBtn">新增手动机会</button>
@@ -1361,11 +1372,6 @@
           <div id="opportunityDetailNotice" class="notice"></div>
           <div id="opportunityDetailBody" aria-live="polite"><div class="empty">尚未选择机会</div></div>
         </section>
-      </div>
-      </div>
-      <div id="opportunityValidationMode" class="validation-mode-quote">
-        <blockquote>14天给自己一个机会。不要把“优化创业发现系统”伪装成“在创业”，一直认为还有更好的机会，也许是在欺骗自己逃避真实挑战。实现创业才是真正挑战。永远看机会，永远不成功。</blockquote>
-        <button type="button" id="exitValidationModeBtn" class="quiet-action">恢复查看机会模式</button>
       </div>
     </section>
 
@@ -2371,7 +2377,13 @@
       }
     }
 
-    function setActiveTab(tab) {
+    function setActiveTab(tab, { segment } = {}) {
+      if (tab === 'opportunity-inbox' && state.opportunityValidationMode) {
+        if (!confirm('打开收件箱并退出验证一个方向模式？')) return false;
+        state.opportunityValidationMode = false;
+        localStorage.removeItem('opportunityValidationMode');
+        renderOpportunityMode();
+      }
       state.activeTab = tab;
       sessionStorage.setItem('activeTab', tab);
       if (window.location.hash !== `#${tab}`) {
@@ -2387,7 +2399,14 @@
       if (tab === 'opportunities') {
         loadDailyWorkflowSummary();
         renderOpportunityMode();
-        loadOpportunities(1);
+        loadActiveExperiments();
+      }
+      if (tab === 'opportunity-inbox') {
+        if (segment) {
+          $('#opportunityFilterForm').reset();
+          selectInboxSegment(segment);
+        }
+        loadOpportunities(segment ? 1 : state.opportunityPage);
       }
       if (tab === 'manage') {
         loadSignalExtractionSummary();
@@ -2416,12 +2435,11 @@
         loadAiEndpointStats();
       }
       if (tab === 'stats') loadStats().catch((err) => console.error(err));
+      return true;
     }
 
     function renderOpportunityMode() {
-      const browse = $('#opportunityBrowseMode');
       const validation = $('#opportunityValidationMode');
-      browse.style.display = state.opportunityValidationMode ? 'none' : '';
       $('#startValidationModeBtn').hidden = state.opportunityValidationMode;
       validation.classList.toggle('active', state.opportunityValidationMode);
     }
@@ -2437,7 +2455,6 @@
       state.opportunityValidationMode = false;
       localStorage.removeItem('opportunityValidationMode');
       renderOpportunityMode();
-      loadOpportunities(state.opportunityPage).catch((err) => console.error(err));
     }
 
     function appendLog(message) {
@@ -2809,6 +2826,10 @@
     }
 
     function showOpportunityNotice(message, type = 'success') {
+      if (state.activeTab === 'opportunities') {
+        showNotice('#homeOpportunityNotice', message, type);
+        return;
+      }
       showNotice('#opportunityNotice', message, type);
       if (selectedOpportunityId != null && !state.opportunityValidationMode) {
         showNotice('#opportunityDetailNotice', message, type);
@@ -2821,7 +2842,7 @@
         showRadarNotice(text, 'error');
       } else if (state.activeTab === 'settings') {
         showSettingsNotice(text, 'error');
-      } else if (state.activeTab === 'opportunities') {
+      } else if (state.activeTab === 'opportunities' || state.activeTab === 'opportunity-inbox') {
         showOpportunityNotice(text, 'error');
       } else if (state.activeTab === 'stats') {
         showNotice('#statsNotice', text, 'error');
@@ -5156,17 +5177,11 @@ uniqueLinks`;
       return params;
     }
 
-    function jumpToInbox(segment, reset = true) {
-      if (state.opportunityValidationMode) {
-        if (!confirm('打开收件箱并退出验证一个方向模式？')) return;
-        state.opportunityValidationMode = false;
-        localStorage.removeItem('opportunityValidationMode');
-        renderOpportunityMode();
+    function jumpToInbox(segment) {
+      if (setActiveTab('opportunity-inbox', { segment })) {
+        $('#opportunityInboxTab').focus({ preventScroll: true });
+        window.scrollTo(0, 0);
       }
-      if (reset) $('#opportunityFilterForm').reset();
-      selectInboxSegment(segment);
-      loadOpportunities(1);
-      $('#opportunityBrowseMode').scrollIntoView({ block: 'start' });
     }
 
     function selectInboxSegment(segment) {
@@ -6820,8 +6835,7 @@ uniqueLinks`;
         const currentIndex = tabs.indexOf(event.currentTarget);
         const direction = event.key === 'ArrowRight' ? 1 : -1;
         const next = tabs[(currentIndex + direction + tabs.length) % tabs.length];
-        next.focus();
-        setActiveTab(next.dataset.tab);
+        if (setActiveTab(next.dataset.tab)) next.focus();
       });
     });
 
@@ -6844,7 +6858,8 @@ uniqueLinks`;
       if (!button) return;
       const label = $('#opportunityFilterForm select[name="label"]');
       if (!inboxAcceptsLabel(button.dataset.inbox, label.value)) label.value = '';
-      jumpToInbox(button.dataset.inbox, false);
+      selectInboxSegment(button.dataset.inbox);
+      loadOpportunities(1);
     });
     $('#opportunityList').addEventListener('click', (event) => {
       const row = event.target.closest('.inbox-row');
@@ -7453,7 +7468,7 @@ uniqueLinks`;
     renderOpportunityMode();
     const availableTabs = new Set([...document.querySelectorAll('.tab')].map((tab) => tab.dataset.tab));
     const requestedTab = String(window.location.hash || '').replace(/^#/, '') || sessionStorage.getItem('activeTab') || 'opportunities';
-    setActiveTab(availableTabs.has(requestedTab) ? requestedTab : 'opportunities');
+    if (!setActiveTab(availableTabs.has(requestedTab) ? requestedTab : 'opportunities')) setActiveTab('opportunities');
   </script>
 </body>
 </html>
