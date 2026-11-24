@@ -4379,6 +4379,9 @@ app.post('/api/opportunities', asyncHandler(async (req, res) => {
   });
 }));
 
+app.get('/api/opportunities/:id/validation-logs', (req, res) => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id'); if (!db.getOpportunityById(id)) return res.status(404).json({ error: 'opportunity_not_found' }); res.json(db.getOpportunityValidationLogs(id)); });
+app.post('/api/opportunities/:id/validation-logs', (req, res) => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id'); if (!db.getOpportunityById(id)) return res.status(404).json({ error: 'opportunity_not_found' }); const note = String(req.body.note || '').trim(); if (!note) return badRequest(res, 'note_required'); res.status(201).json(db.addOpportunityValidationLog(id, note, req.body.outcome || '')); });
+
 app.get('/api/opportunities/:id/posts', (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
