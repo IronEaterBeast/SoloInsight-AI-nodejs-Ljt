@@ -27,6 +27,8 @@ const {
   hardRejectOpportunity,
 } = require('./opportunityRules');
 const crawler = require('./crawler');
+const { extractSignals, signalEndpoint } = require('./signalExtractor');
+const { weekKey, clusterSignals, selectEvidence } = require('./signalClusters');
 
 const app = express();
 
@@ -34,6 +36,7 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 db.initDb();
+db.markInterruptedSignalClusters();
 db.expireExperiments();
 setInterval(() => db.expireExperiments(), 60_000).unref();
 const experimentLimit = Math.max(1, Math.floor(Number(process.env.EXPERIMENT_LIMIT) || 2));
@@ -1634,9 +1637,12 @@ async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, cont
 }
 
 async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride = null, options = {}) {
-  if (getSelectedAiEndpoints().length === 0) {
+  const legacy = config.LEGACY_POST_OPPORTUNITIES;
+  if (legacy && getSelectedAiEndpoints().length === 0) {
     throw new Error('请先在设置页至少勾选一个参与正式分析的 AI 接口');
   }
+  const endpoint = legacy ? null : signalEndpoint();
+  if (!legacy && !endpoint) throw new Error('信号提取端点不可用，请检查 SIGNAL_AI_ENDPOINT_ID');
   task?.throwIfCanceled();
   const sourceType = resolveSourceType(source, crawlPage?.url || source.url);
   const hardRejectRules = db.getActiveHardRejectRules();
@@ -1689,7 +1695,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     return stats;
   }
 
-  const rejectedSummary = db.getRejectedSummary();
+  const rejectedSummary = legacy ? db.getRejectedSummary() : '';
 
   for (let i = 0; i < newUrls.length; i += 1) {
     task?.throwIfCanceled();
@@ -1698,8 +1704,9 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     db.markObservedUrlAnalyzeAttempt(url);
 
     const existingPost = db.getPostByUrl(url);
-    if (existingPost && ['completed', 'legacy'].includes(existingPost.analysis_status)) {
+    if (existingPost && (['completed', 'legacy'].includes(existingPost.analysis_status) || (!legacy && db.hasSignalExtraction(existingPost.id)))) {
       db.markUrlsSeen([url], source.id, crawlPage?.id || null);
+      db.markSeenUrlPost(url, existingPost.id);
       db.markObservedUrlDone(url);
       stats.skipped += 1;
       sendLog(res, '已入库，跳过');
@@ -1751,6 +1758,26 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     });
     {
       const postRecord = existingPost || db.addPost(source.id, url, post.title, 0, 'pending', false);
+      if (!legacy) {
+        try {
+          const extracted = await extractSignals({ title: postRecord.title, content, endpoint, signal: task?.abortController?.signal });
+          task?.throwIfCanceled();
+          db.savePostSignals(postRecord.id, extracted);
+          db.updatePostAnalysisStatus(postRecord.id, 'signals_extracted');
+          db.markUrlsSeen([url], source.id, crawlPage?.id || null);
+          db.markSeenUrlPost(url, postRecord.id);
+          db.markObservedUrlDone(url);
+          stats.processed += 1;
+          sendLog(res, `保留 ${extracted.signals.length} 条信号，丢弃 ${extracted.discarded} 条，不直接判断机会。`);
+        } catch (err) {
+          task?.throwIfCanceled();
+          db.updatePostAnalysisStatus(postRecord.id, 'failed_retryable');
+          db.markObservedUrlRetry(url, '信号提取失败');
+          stats.skipped += 1;
+          sendLog(res, `信号提取失败：${err.status || err.name}，保留观察池等待重试。`);
+        }
+        continue;
+      }
       await analyzePostAcrossEndpoints({
         source,
         sourceType,
@@ -1991,7 +2018,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     stats.valuable += 1;
   }
 
-  if (stats.processed > 0) {
+  if (legacy && stats.processed > 0) {
     const hitRate = stats.valuable / stats.processed;
     db.updateSourceAnalyzeStats(source.id, hitRate);
   }
@@ -4393,6 +4420,93 @@ app.post('/api/opportunities', asyncHandler(async (req, res) => {
 }));
 
 app.get('/api/experiments', (req, res) => res.json({ items: db.getExperiments(req.query.active === '1'), limit: experimentLimit }));
+let clusterBusy = false;
+function weeklySignalClusters() {
+  const week = weekKey();
+  return { week, items: db.getSignalClusters(week).map(({ signal_ids, ...item }) => ({
+    ...item, evidence: selectEvidence(db.getSignalsByIds(signal_ids), 5),
+  })), sources: db.getSignalSourceReviews() };
+}
+
+app.get('/api/signal-clusters', (req, res) => res.json(weeklySignalClusters()));
+app.post('/api/signal-clusters/rebuild', async (req, res, next) => {
+  if (clusterBusy) return res.status(409).json({ error: 'cluster_job_running' });
+  clusterBusy = true;
+  try {
+    const now = Date.now(), week = weekKey(now);
+    const signals = db.getSignalCorpus(week - 21 * 86400000);
+    for (const row of signals) {
+      if (row.vector) continue;
+      row.vector = await encode(`${row.role}\n${row.task}`);
+      db.saveSignalVector(row.id, row.vector);
+    }
+    const clusters = clusterSignals(signals, {
+      similarity: Math.max(0, Math.min(1, config.SIGNAL_CLUSTER_SIMILARITY)),
+      minPosts: Math.max(1, Math.floor(config.SIGNAL_CLUSTER_MIN_POSTS)),
+      minSources: Math.max(1, Math.floor(config.SIGNAL_CLUSTER_MIN_SOURCES)), now,
+    }).filter((item) => item.recent > 0);
+    db.saveSignalClusters(week, clusters);
+    return res.json(weeklySignalClusters());
+  } catch (err) { return next(err); }
+  finally { clusterBusy = false; }
+});
+
+app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
+  if (clusterBusy) return res.status(409).json({ error: 'cluster_job_running' });
+  const week = weekKey();
+  const topN = Math.max(0, Math.floor(config.SIGNAL_CLUSTER_TOP_N));
+  const items = db.getSignalClusters(week);
+  const targets = items.filter((item) => item.eligible && item.review !== 'rejected' && !item.result)
+    .slice(0, Math.max(0, topN - items.filter((item) => item.result).length));
+  if (!targets.length) return res.json(weeklySignalClusters());
+  const endpoint = signalEndpoint(config.SIGNAL_SYNTHESIS_ENDPOINT_ID);
+  if (!endpoint) return badRequest(res, 'synthesis_endpoint_unavailable');
+  clusterBusy = true;
+  try {
+    const rules = db.getActiveHardRejectRules(), rejected = db.getRejectedSummary();
+    for (const item of targets) {
+      const members = db.getSignalsByIds(item.signal_ids);
+      if (members.length !== item.signal_ids.length || !db.claimSignalCluster(week, item.anchor)) continue;
+      try {
+        const evidence = selectEvidence(members);
+        const content = evidence.map((row) => `[${row.post_id}/${row.id}] ${row.quote}`).join('\n\n');
+        const response = await analyzePost(`${item.role}：${item.task}`, content, rejected, 'unknown', undefined, undefined, endpoint.id, { cluster: true });
+        if (!response.analysis) { db.finishSignalCluster(week, item.anchor, 'failed'); continue; }
+        const direction = response.analysis.directions?.[0];
+        if (!direction) { db.finishSignalCluster(week, item.anchor, 'no_opportunity'); continue; }
+        const payment = evidence.map((row) => assessPaymentEvidence(direction, row.quote)).find((row) => row.payment_evidence_level > 0);
+        const keywords = getHardRejectKeywords(direction, rules);
+        if (!payment || !direction.experiment_plan || direction.prohibited_single_upstream || keywords.length) {
+          db.finishSignalCluster(week, item.anchor, 'filtered'); continue;
+        }
+        const opportunity = { ...direction, ...payment, origin_type: 'system', source_type: 'unknown', score_version: 2,
+          ai_endpoint_index: endpoint.index, ai_provider: endpoint.provider, ai_model: endpoint.model,
+          ai_base_url_host: endpoint.baseURLHost, ai_thinking_type: endpoint.thinkingType };
+        opportunity.overall_score = calculateOpportunityScore(opportunity);
+        const { opportunityId } = await saveOpportunityWithVector(opportunity);
+        db.finishSignalCluster(week, item.anchor, 'accepted', opportunityId, evidence);
+      } catch (err) {
+        db.finishSignalCluster(week, item.anchor, 'failed');
+        console.error('[聚类综合]', err.name);
+      }
+    }
+    return res.json(weeklySignalClusters());
+  } catch (err) { return next(err); }
+  finally { clusterBusy = false; }
+});
+
+app.post('/api/signal-clusters/:week/:anchor/review', (req, res) => {
+  const week = Number(req.params.week), anchor = Number(req.params.anchor), review = req.body?.review;
+  if (!Number.isSafeInteger(week) || !Number.isSafeInteger(anchor) || !['confirmed', 'rejected', 'later'].includes(review)) return badRequest(res, 'invalid_cluster_review');
+  if (!db.reviewSignalCluster(week, anchor, review)) return res.status(404).json({ error: 'cluster_not_found' });
+  return res.json(weeklySignalClusters());
+});
+
+app.get('/api/opportunities/:id/signals', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id');
+  return res.json(db.getOpportunitySignals(id));
+});
 app.get('/api/experiment-stats', (req, res) => res.json(db.getExperimentStats()));
 
 app.post('/api/opportunities/:id/experiment', (req, res) => {
@@ -4478,6 +4592,8 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: err.message });
 });
 
-app.listen(config.PORT, () => {
-  console.log(`Opportunity Radar running at http://localhost:${config.PORT}`);
-});
+if (require.main === module) {
+  app.listen(config.PORT, () => console.log(`Opportunity Radar running at http://localhost:${config.PORT}`));
+}
+
+module.exports = app;

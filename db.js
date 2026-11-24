@@ -1238,6 +1238,25 @@ function initDb() {
   `);
 
   migrateExperimentStatuses();
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS post_signal_extractions (
+      post_id INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE, model TEXT NOT NULL, discarded INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS post_signals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL REFERENCES post_signal_extractions(post_id) ON DELETE CASCADE,
+      type TEXT NOT NULL, role TEXT NOT NULL, task TEXT NOT NULL, quote TEXT NOT NULL, alternative TEXT NOT NULL, vector TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_post_signals_post ON post_signals(post_id);
+    CREATE TABLE IF NOT EXISTS signal_clusters (
+      week INTEGER NOT NULL, anchor INTEGER NOT NULL REFERENCES post_signals(id) ON DELETE CASCADE,
+      snapshot TEXT NOT NULL, review TEXT, reviewed_at INTEGER, result TEXT,
+      opportunity_id INTEGER REFERENCES opportunities(id) ON DELETE SET NULL, PRIMARY KEY(week, anchor)
+    );
+    CREATE TABLE IF NOT EXISTS opportunity_signals (
+      opportunity_id INTEGER NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+      signal_id INTEGER NOT NULL REFERENCES post_signals(id) ON DELETE CASCADE, PRIMARY KEY(opportunity_id, signal_id)
+    );
+  `);
   db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
@@ -2408,6 +2427,7 @@ function resetDatabase() {
       'opportunity_validation_logs',
       'opportunity_experiments',
       'opportunity_vectors',
+      'signal_clusters',
       'ai_request_logs',
       'post_ai_opportunity_results',
       'post_ai_analyses',
@@ -4308,6 +4328,92 @@ function updatePostAnalysisStatus(postId, analysisStatus, isValuable = undefined
     .run(String(analysisStatus), isValuable ? 1 : 0, postId);
 }
 
+function hasSignalExtraction(postId) {
+  return Boolean(db.prepare('SELECT 1 FROM post_signal_extractions WHERE post_id = ?').get(postId));
+}
+
+function savePostSignals(postId, { model, discarded, signals }) {
+  return db.transaction(() => {
+    if (!db.prepare('INSERT OR IGNORE INTO post_signal_extractions VALUES (?, ?, ?)').run(postId, model, discarded).changes) return false;
+    const insert = db.prepare('INSERT INTO post_signals (post_id, type, role, task, quote, alternative) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const row of signals) insert.run(postId, row.type, row.role, row.task, row.quote, row.alternative);
+    return true;
+  }).immediate();
+}
+
+function getSignalCorpus(since) {
+  return db.prepare(`SELECT s.*, p.crawled_at, p.source_id, p.url, p.title, src.name AS source_name
+    FROM post_signals s JOIN posts p ON p.id = s.post_id LEFT JOIN sources src ON src.id = p.source_id
+    WHERE p.crawled_at >= ? ORDER BY s.id`).all(since).map((row) => ({ ...row, vector: row.vector ? JSON.parse(row.vector) : null }));
+}
+
+function getSignalsByIds(ids) {
+  return db.prepare(`SELECT s.id, s.post_id, s.type, s.quote, p.title, p.url, p.source_id, src.name AS source_name
+    FROM post_signals s JOIN posts p ON p.id = s.post_id LEFT JOIN sources src ON src.id = p.source_id
+    WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY s.id`).all(JSON.stringify(ids));
+}
+
+function saveSignalVector(id, vector) {
+  db.prepare('UPDATE post_signals SET vector = ? WHERE id = ?').run(JSON.stringify(vector), id);
+}
+
+function saveSignalClusters(week, clusters) {
+  const upsert = db.prepare(`INSERT INTO signal_clusters (week, anchor, snapshot) VALUES (?, ?, ?)
+    ON CONFLICT(week, anchor) DO UPDATE SET snapshot = excluded.snapshot WHERE signal_clusters.review IS NULL AND signal_clusters.result IS NULL`);
+  db.transaction(() => {
+    for (const cluster of clusters) upsert.run(week, cluster.anchor, JSON.stringify(cluster));
+    const anchors = new Set(clusters.map((cluster) => cluster.anchor));
+    const remove = db.prepare('DELETE FROM signal_clusters WHERE week = ? AND anchor = ?');
+    for (const row of db.prepare('SELECT anchor FROM signal_clusters WHERE week = ? AND review IS NULL AND result IS NULL').all(week)) {
+      if (!anchors.has(row.anchor)) remove.run(week, row.anchor);
+    }
+  }).immediate();
+}
+
+function getSignalClusters(week) {
+  return db.prepare('SELECT * FROM signal_clusters WHERE week = ?').all(week)
+    .map(({ snapshot, ...row }) => ({ ...JSON.parse(snapshot), ...row }))
+    .sort((a, b) => b.score - a.score || a.anchor - b.anchor);
+}
+
+function markInterruptedSignalClusters() {
+  db.prepare("UPDATE signal_clusters SET result = 'failed' WHERE result = 'running'").run();
+}
+
+function reviewSignalCluster(week, anchor, review) {
+  return Boolean(db.prepare('UPDATE signal_clusters SET review = ?, reviewed_at = ? WHERE week = ? AND anchor = ?').run(review, Date.now(), week, anchor).changes);
+}
+
+function getSignalSourceReviews() {
+  return db.prepare(`SELECT json_extract(src.value, '$.source_id') AS source_id, s.name,
+    COUNT(*) AS reviewed, COUNT(CASE WHEN c.review = 'confirmed' THEN 1 END) AS confirmed
+    FROM signal_clusters c, json_each(c.snapshot, '$.sources') src
+    JOIN sources s ON s.id = json_extract(src.value, '$.source_id')
+    WHERE c.review IN ('confirmed', 'rejected') GROUP BY source_id, s.name ORDER BY reviewed DESC, source_id`).all();
+}
+
+function claimSignalCluster(week, anchor) {
+  return Boolean(db.prepare("UPDATE signal_clusters SET result = 'running' WHERE week = ? AND anchor = ? AND result IS NULL AND COALESCE(review, '') <> 'rejected'").run(week, anchor).changes);
+}
+
+function finishSignalCluster(week, anchor, result, opportunityId = null, signals = []) {
+  db.transaction(() => {
+    db.prepare('UPDATE signal_clusters SET result = ?, opportunity_id = ? WHERE week = ? AND anchor = ?').run(result, opportunityId, week, anchor);
+    if (!opportunityId) return;
+    const insert = db.prepare('INSERT OR IGNORE INTO opportunity_signals VALUES (?, ?)');
+    for (const row of signals) {
+      insert.run(opportunityId, row.id);
+      addPostOpportunity(row.post_id, opportunityId);
+    }
+  }).immediate();
+}
+
+function getOpportunitySignals(id) {
+  return db.prepare(`SELECT s.id, s.type, s.role, s.task, s.quote, p.id AS post_id, p.url, p.title
+    FROM opportunity_signals os JOIN post_signals s ON s.id = os.signal_id JOIN posts p ON p.id = s.post_id
+    WHERE os.opportunity_id = ? ORDER BY s.id`).all(id);
+}
+
 function getPostAiAnalysis(postId, endpointId) {
   return db.prepare('SELECT * FROM post_ai_analyses WHERE post_id = ? AND endpoint_id = ?')
     .get(postId, String(endpointId));
@@ -5398,6 +5504,8 @@ function getRadarProjectSummary(projectId) {
 }
 
 module.exports = {
+  hasSignalExtraction, savePostSignals, getSignalCorpus, getSignalsByIds, saveSignalVector, saveSignalClusters, getSignalClusters,
+  reviewSignalCluster, getSignalSourceReviews, claimSignalCluster, finishSignalCluster, getOpportunitySignals, markInterruptedSignalClusters,
   initDb,
   getAppSetting,
   setAppSetting,

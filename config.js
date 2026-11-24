@@ -81,6 +81,12 @@ module.exports = {
   // SQLite 数据库路径。
   DB_PATH: process.env.DB_PATH || './data/opportunity.db',
   SIGNAL_AI_ENDPOINT_ID: process.env.SIGNAL_AI_ENDPOINT_ID || '',
+  SIGNAL_SYNTHESIS_ENDPOINT_ID: process.env.SIGNAL_SYNTHESIS_ENDPOINT_ID || '',
+  LEGACY_POST_OPPORTUNITIES: boolFromEnv('LEGACY_POST_OPPORTUNITIES', false),
+  SIGNAL_CLUSTER_SIMILARITY: numberFromEnv('SIGNAL_CLUSTER_SIMILARITY', 0.82),
+  SIGNAL_CLUSTER_MIN_POSTS: numberFromEnv('SIGNAL_CLUSTER_MIN_POSTS', 3),
+  SIGNAL_CLUSTER_MIN_SOURCES: numberFromEnv('SIGNAL_CLUSTER_MIN_SOURCES', 2),
+  SIGNAL_CLUSTER_TOP_N: numberFromEnv('SIGNAL_CLUSTER_TOP_N', 5),
   // 本机 Chrome 远程调试地址（CDP）。
   CHROME_DEBUG_URL: process.env.CHROME_DEBUG_URL || 'http://localhost:9222',
   // Playwright 是否无头运行（当前项目默认 false）。

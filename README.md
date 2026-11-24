@@ -37,6 +37,12 @@
 
 ## 历史帖子信号质检
 
+默认对到期新帖只提取六类原子信号，核验引文后入库；零条也算成功，不改写旧帖。`LEGACY_POST_OPPORTUNITIES=true` 可恢复单帖直接出机会，不同时跑两条路径。`SIGNAL_AI_ENDPOINT_ID` 和 `SIGNAL_SYNTHESIS_ENDPOINT_ID` 可分别指定配置池端点，未指定取第一个可用端点。
+
+“本周聚类”先点“更新聚类”（只跑本地向量，不调用 AI），再按需点“综合高分聚类”。按北京时间周一分周，用本周及前三周的信号做角色和任务相似度聚类，仅展示本周出现的聚类。默认相似度 0.82、至少 3 篇独立帖子和 2 个来源，每周最多综合 5 个符合门槛的聚类，每个至多请求一次。可用 `SIGNAL_CLUSTER_SIMILARITY`、`SIGNAL_CLUSTER_MIN_POSTS`、`SIGNAL_CLUSTER_MIN_SOURCES`、`SIGNAL_CLUSTER_TOP_N` 调整。得分综合帖子和来源数、本周占比、付费与工具不满信号，成熟替代越普遍扣分越多。
+
+综合只提交代表性引文，仍执行付费证据、硬过滤、原评分与机会去重，并保留提交给模型的来源信号。人工标记“确认需求 / 不成立 / 待复核”持久化；采集源命中率按确认数除以已确认或否决数统计，待复核不入分母。
+
 `node scripts/extract-post-signals.js --input bodies.jsonl --output report.json` 只读打开现有库、按 `post_id` 或精确 `url` 匹配已有帖子，不写库、不聚类。每行输入一个 JSON 对象，例如 `{"post_id":42,"content":"每周都要手工核对订单。","response":{"signals":[{"type":"pain","role":"店主","task":"核对订单","quote":"每周都要手工核对订单。"}]}}`。正文需来自已留存的清洗内容，`posts` 本身没有正文。未匹配、缺正文和缺模拟响应会单独标记；报告包含有效信号、丢弃数和失败状态。
 
 默认只验证模拟响应，不联网。明确加 `--live` 才会把提供的正文送往模型；可用 `--endpoint ID` 或 `SIGNAL_AI_ENDPOINT_ID` 指定配置池端点。`--db` 可指定副本，`--limit` 默认 100；输出文件须不存在。

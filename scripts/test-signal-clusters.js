@@ -1,0 +1,72 @@
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+process.env.DB_PATH = ':memory:';
+process.env.SIGNAL_CLUSTER_TOP_N = '1';
+process.env.LEGACY_POST_OPPORTUNITIES = 'false';
+const ai = require('../ai');
+const vectorizer = require('../vectorizer');
+const { validateSignals } = require('../signalExtractor');
+const { weekKey } = require('../signalClusters');
+const db = require('../db');
+assert.equal(require('../config').LEGACY_POST_OPPORTUNITIES, false);
+
+assert.equal(weekKey(Date.parse('2026-11-22T16:00:00Z')), Date.parse('2026-11-22T16:00:00Z'));
+const signal = { type: 'spend', role: 'merchant', task: 'reconcile', quote: 'We paid $500' };
+assert.equal(validateSignals({ signals: [signal, { ...signal, quote: 'invented' }] }, '<p>We paid $500</p>').discarded, 1);
+vectorizer.encode = async (text) => text.includes('unrelated') ? [0, 1] : text.includes('packing') ? [0, 0, 1] : [1, 0];
+require('../signalExtractor').signalEndpoint = () => ({ id: 'fixture', model: 'mock', index: 0 });
+let calls = 0;
+ai.analyzePost = async (title, content, rejected, sourceType, abort, callback, endpoint, flags) => {
+  calls++;
+  try {
+    assert.match(title, /reconcile/);
+    assert.match(content, /We paid \$500/);
+    assert.equal(endpoint, 'fixture');
+    assert.equal(flags.cluster, true);
+  } catch (err) { console.error(err); throw err; }
+  return { analysis: { directions: [{ title: 'Reconciliation', payment_evidence_level: 2, payment_evidence_quote: 'We paid $500',
+    experiment_plan: { hypothesis: 'Buyer pays', action: 'Offer one pilot', pass_criteria: 'One order', stop_condition: 'No orders', days: 1, budget: 0 } }] } };
+};
+
+async function main() {
+  const app = require('../server');
+  const sources = [db.addSource('A', 'https://fixture.test/a'), db.addSource('B', 'https://fixture.test/b')];
+  for (const [index, task] of ['reconcile', 'reconcile', 'reconcile', 'unrelated', 'packing', 'packing', 'packing'].entries()) {
+    const post = db.addPost(sources[index % 2].id, `https://fixture.test/posts/${index}`, task, 0, 'signals_extracted', false);
+    const signals = [{ ...signal, task, type: task === 'packing' ? 'pain' : 'spend', alternative: 'unknown' }];
+    if (!index) signals.push({ ...signals[0], type: 'tool_dissatisfaction' });
+    assert.ok(db.savePostSignals(post.id, { model: 'mock', discarded: 0, signals }));
+    assert.equal(db.savePostSignals(post.id, { model: 'mock', discarded: 0, signals }), false);
+  }
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${server.address().port}/api`;
+    async function json(path, body) {
+      const res = await fetch(base + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal(res.status, 200);
+      return res.json();
+    }
+    const { week, items: [top, second, other] } = await json('/signal-clusters/rebuild', {});
+    assert.equal(top.post_count, 3);
+    assert.equal(top.evidence_count, 4);
+    assert.equal(top.spend, 3);
+    assert.equal(top.dissatisfaction, 1);
+    assert.equal(top.sources.length, 2);
+    assert.equal(top.eligible, true);
+    assert.equal(second.eligible, true);
+    assert.equal(other.eligible, false);
+    assert.equal(calls, 0);
+    const { items: [accepted] } = await json('/signal-clusters/synthesize', {});
+    assert.equal(accepted.result, 'accepted');
+    await json('/signal-clusters/synthesize', {});
+    assert.equal(calls, 1);
+    assert.equal((await json(`/opportunities/${accepted.opportunity_id}/signals`)).length, 4);
+    const reviewed = await json(`/signal-clusters/${week}/${top.anchor}/review`, { review: 'confirmed' });
+    assert.deepEqual(reviewed.sources.map(({ reviewed, confirmed }) => [reviewed, confirmed]), [[1, 1], [1, 1]]);
+    assert.equal((await json('/signal-clusters/rebuild', {})).items[0].review, 'confirmed');
+  } finally { server.close(); }
+  console.log('Signal extraction, clustering and synthesis assertions passed.');
+}
+
+main().catch((err) => { console.error(err); process.exitCode = 1; });

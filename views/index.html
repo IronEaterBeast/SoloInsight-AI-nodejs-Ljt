@@ -1241,6 +1241,7 @@
       <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
       <button class="tab" data-tab="radar" role="tab" aria-selected="false">垂直市场雷达</button>
       <button class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
+      <button class="tab" data-tab="signal-clusters" role="tab" aria-selected="false">本周聚类</button>
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
     </nav>
 
@@ -1783,6 +1784,12 @@
       </div>
     </section>
 
+    <section id="panel-signal-clusters" class="panel">
+      <div class="toolbar"><h2>本周聚类</h2><button type="button" onclick="loadSignalClusters('/rebuild')">更新聚类</button><button type="button" onclick="loadSignalClusters('/synthesize')">综合高分聚类</button></div>
+      <p id="signalClusterStatus" role="status"></p>
+      <div id="signalClusterList"></div>
+      <div class="section"><h3>来源评审命中率</h3><div id="signalSourceReviews"></div></div>
+    </section>
     <section id="panel-stats" class="panel">
       <div id="statsNotice" class="notice"></div>
       <div class="section">
@@ -2364,6 +2371,7 @@
           })
           .catch((err) => console.error(err));
       }
+      if (tab === 'signal-clusters') loadSignalClusters();
       if (tab === 'radar') {
         loadRadarProjects().catch((err) => showRadarNotice(`加载雷达项目失败：${err.message}`, 'error'));
       }
@@ -6459,6 +6467,26 @@ uniqueLinks`;
 
     function analyzeSource(id, button) {
       analyzeProfile(id, button);
+    }
+
+    async function loadSignalClusters(action = '', body) {
+      const status = $('#signalClusterStatus');
+      status.textContent = '正在处理…';
+      try {
+        const data = await api(`/api/signal-clusters${action}`, action ? { method: 'POST', body: JSON.stringify(body || {}) } : {});
+        status.textContent = `本周开始：${formatDbTime(data.week)}`;
+        const reviewLabels = { confirmed: '确认需求', rejected: '不成立', later: '待复核' };
+        const resultLabels = { running: '处理中', failed: '综合失败', filtered: '已过滤', accepted: '已关联机会', no_opportunity: '未产出机会' };
+        $('#signalClusterList').innerHTML = data.items.map((item) => `<article class="help-box">
+          <strong>${escapeHtml(item.role)} · ${escapeHtml(item.task)}</strong>
+          <div class="meta">${item.score} 分 · ${item.evidence_count} 条证据 · ${item.post_count} 篇帖子 · ${item.sources.length} 个来源 · ${item.eligible ? '达到门槛' : '未达到门槛'}</div>
+          <div class="meta">${item.sources.map((source) => `${escapeHtml(source.name || source.source_id)}：${source.post_count} 篇`).join('；')}</div>
+          <ul>${item.evidence.map((row) => `<li>${escapeHtml(row.quote)} <span class="meta">${escapeHtml(row.source_name || '')} · ${escapeHtml(row.title || '')} (#${row.post_id})</span></li>`).join('')}</ul>
+          <div class="meta">${reviewLabels[item.review] || '未评审'}${item.result ? ` · ${resultLabels[item.result] || ''}` : ''}${item.opportunity_id ? ` · 机会 #${item.opportunity_id}` : ''}</div>
+          <div class="actions">${Object.entries(reviewLabels).map(([value, text]) => `<button type="button" class="secondary" ${item.review === value ? 'disabled' : ''} onclick="loadSignalClusters('/${item.week}/${item.anchor}/review', {review:'${value}'})">${text}</button>`).join('')}</div>
+        </article>`).join('') || '<div class="empty">本周暂无聚类</div>';
+        $('#signalSourceReviews').innerHTML = data.sources.length ? `<table><thead><tr><th>来源</th><th>确认 / 已评审</th><th>命中率</th></tr></thead><tbody>${data.sources.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td>${row.confirmed} / ${row.reviewed}</td><td>${row.reviewed < 5 ? '样本不足' : `${(100 * row.confirmed / row.reviewed).toFixed(1)}%`}</td></tr>`).join('')}</tbody></table>` : '<div class="meta">无数据</div>';
+      } catch (err) { status.textContent = `操作失败：${err.message}`; }
     }
 
     async function loadExperimentStats() {
