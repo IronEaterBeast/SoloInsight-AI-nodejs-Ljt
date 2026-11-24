@@ -47,13 +47,29 @@ async function main() {
       assert.equal(res.status, 200);
       return res.json();
     }
+    assert.equal(await json('/signal-extractions/latest'), null);
+    const older = db.startSignalExtractionRun();
+    db.finishSignalExtractionRun(older, 7);
+    const latest = db.startSignalExtractionRun();
+    for (const index of [10, 11]) {
+      const post = db.addPost(sources[index % 2].id, `https://fixture.test/posts/${index}`, 'summary', 0, 'signals_extracted', false);
+      const signals = index === 10 ? [{ ...signal, alternative: 'unknown' }] : [];
+      assert.ok(db.savePostSignals(post.id, { model: 'mock', discarded: index - 8, signals }, latest));
+      assert.equal(db.savePostSignals(post.id, { model: 'mock', discarded: 99, signals }, latest), false);
+    }
+    assert.equal((await json('/signal-extractions/latest')).failed, 7);
+    db.finishSignalExtractionRun(latest, 1);
+    db.startSignalExtractionRun();
+    const { finished_at, ...summary } = await json('/signal-extractions/latest');
+    assert.ok(finished_at > 0);
+    assert.deepEqual(summary, { failed: 1, processed: 2, discarded: 5, retained: 1 });
     const { week, items } = await json('/signal-clusters/rebuild', {});
     const [top] = items;
     const second = items.find((row) => row.task === 'packing');
     const other = items.find((row) => row.task === 'unrelated');
-    assert.equal(top.post_count, 3);
-    assert.equal(top.evidence_count, 4);
-    assert.equal(top.spend, 3);
+    assert.equal(top.post_count, 4);
+    assert.equal(top.evidence_count, 5);
+    assert.equal(top.spend, 4);
     assert.equal(top.dissatisfaction, 1);
     assert.equal(top.sources.length, 2);
     assert.equal(top.eligible, true);
@@ -67,7 +83,7 @@ async function main() {
     assert.equal(calls, 2);
     assert.equal(synthesized.find((row) => row.task === 'packing').result, null);
     assert.equal(synthesized.find((row) => row.task === 'shipping').result, 'filtered');
-    assert.equal((await json(`/opportunities/${accepted.opportunity_id}/signals`)).length, 4);
+    assert.equal((await json(`/opportunities/${accepted.opportunity_id}/signals`)).length, 5);
     const reviewed = await json(`/signal-clusters/${week}/${top.anchor}/review`, { review: 'confirmed' });
     assert.deepEqual(reviewed.sources.map(({ reviewed, confirmed }) => [reviewed, confirmed]), [[1, 1], [1, 1]]);
     assert.equal((await json('/signal-clusters/rebuild', {})).items[0].review, 'confirmed');

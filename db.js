@@ -1239,6 +1239,9 @@ function initDb() {
 
   migrateExperimentStatuses();
   db.exec(`
+    CREATE TABLE IF NOT EXISTS signal_extraction_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, finished_at INTEGER, failed INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS post_signal_extractions (
       post_id INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE, model TEXT NOT NULL, discarded INTEGER NOT NULL
     );
@@ -1257,6 +1260,10 @@ function initDb() {
       signal_id INTEGER NOT NULL REFERENCES post_signals(id) ON DELETE CASCADE, PRIMARY KEY(opportunity_id, signal_id)
     );
   `);
+  if (!db.pragma('table_info(post_signal_extractions)').some(({ name }) => name === 'run_id')) {
+    db.exec('ALTER TABLE post_signal_extractions ADD COLUMN run_id INTEGER REFERENCES signal_extraction_runs(id) ON DELETE SET NULL');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_post_signal_extractions_run ON post_signal_extractions(run_id)');
   db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
@@ -2428,6 +2435,7 @@ function resetDatabase() {
       'opportunity_experiments',
       'opportunity_vectors',
       'signal_clusters',
+      'signal_extraction_runs',
       'ai_request_logs',
       'post_ai_opportunity_results',
       'post_ai_analyses',
@@ -4332,9 +4340,26 @@ function hasSignalExtraction(postId) {
   return Boolean(db.prepare('SELECT 1 FROM post_signal_extractions WHERE post_id = ?').get(postId));
 }
 
-function savePostSignals(postId, { model, discarded, signals }) {
+function startSignalExtractionRun() {
+  return Number(db.prepare('INSERT INTO signal_extraction_runs DEFAULT VALUES').run().lastInsertRowid);
+}
+
+function finishSignalExtractionRun(id, failed) {
+  db.prepare('UPDATE signal_extraction_runs SET finished_at = ?, failed = ? WHERE id = ? AND finished_at IS NULL').run(Date.now(), failed, id);
+}
+
+function getLatestSignalExtractionRun() {
+  const run = db.prepare('SELECT * FROM signal_extraction_runs WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1').get();
+  if (!run) return null;
+  const counts = db.prepare(`SELECT COUNT(*) AS processed, COALESCE(SUM(e.discarded), 0) AS discarded,
+    COALESCE(SUM((SELECT COUNT(*) FROM post_signals s WHERE s.post_id = e.post_id)), 0) AS retained
+    FROM post_signal_extractions e WHERE e.run_id = ?`).get(run.id);
+  return { finished_at: run.finished_at, failed: run.failed, ...counts };
+}
+
+function savePostSignals(postId, { model, discarded, signals }, runId = null) {
   return db.transaction(() => {
-    if (!db.prepare('INSERT OR IGNORE INTO post_signal_extractions VALUES (?, ?, ?)').run(postId, model, discarded).changes) return false;
+    if (!db.prepare('INSERT OR IGNORE INTO post_signal_extractions (post_id, model, discarded, run_id) VALUES (?, ?, ?, ?)').run(postId, model, discarded, runId).changes) return false;
     const insert = db.prepare('INSERT INTO post_signals (post_id, type, role, task, quote, alternative) VALUES (?, ?, ?, ?, ?, ?)');
     for (const row of signals) insert.run(postId, row.type, row.role, row.task, row.quote, row.alternative);
     return true;
@@ -5539,6 +5564,7 @@ function getRadarProjectSummary(projectId) {
 }
 
 module.exports = {
+  startSignalExtractionRun, finishSignalExtractionRun, getLatestSignalExtractionRun,
   hasSignalExtraction, savePostSignals, getSignalCorpus, getSignalsByIds, saveSignalVector, saveSignalClusters, getSignalClusters,
   reviewSignalCluster, getSignalSourceReviews, claimSignalCluster, finishSignalCluster, getOpportunitySignals, markInterruptedSignalClusters,
   countSignalClusterAttempts,

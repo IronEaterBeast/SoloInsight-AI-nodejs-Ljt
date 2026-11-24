@@ -1386,6 +1386,7 @@
         <button id="stopCrawlBtn" class="danger" disabled>停止任务</button>
         <button id="clearCrawlLogBtn" class="secondary">清空信息框</button>
         <span id="crawlTaskStatus" class="status-chip">当前空闲</span>
+        <div id="signalExtractionSummary" class="help-box" role="status" style="margin-top: 14px;">正在读取最近一次信号提取汇总…</div>
         <div id="preflightPanel" class="notice" style="display: none; margin-top: 14px;"></div>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
@@ -2360,6 +2361,7 @@
         }
       }
       if (tab === 'manage') {
+        loadSignalExtractionSummary();
         loadSources().catch((err) => showSourceNotice(`加载采集源失败：${err.message}`, 'error'));
         loadHardRejectRules().catch((err) => showSourceNotice(`加载硬过滤关键词失败：${err.message}`, 'error'));
       }
@@ -5384,6 +5386,18 @@ uniqueLinks`;
       }
     }
 
+    async function loadSignalExtractionSummary() {
+      const summary = $('#signalExtractionSummary');
+      try {
+        const run = await api('/api/signal-extractions/latest');
+        summary.textContent = run
+          ? `最近一次信号提取（${formatDbTime(run.finished_at)}） · 处理帖子 ${run.processed} 篇 · 保留信号 ${run.retained} 条 · 丢弃信号 ${run.discarded} 条 · 提取失败 ${run.failed} 次`
+          : '暂无已结束的信号提取批次';
+      } catch (err) {
+        summary.textContent = `信号提取汇总加载失败：${err.message}`;
+      }
+    }
+
     async function loadSources() {
       $('#sourceList').innerHTML = '<div class="empty">正在加载采集源...</div>';
       try {
@@ -6386,6 +6400,7 @@ uniqueLinks`;
         setTimeout(() => {
           if (!state.crawling) setCrawlTaskStatus('当前空闲');
         }, 1800);
+        await loadSignalExtractionSummary();
         await loadSources();
         await loadOpportunities(1);
         await loadDailyWorkflowSummary();

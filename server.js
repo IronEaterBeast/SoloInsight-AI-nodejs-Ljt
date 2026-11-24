@@ -1759,23 +1759,26 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     {
       const postRecord = existingPost || db.addPost(source.id, url, post.title, 0, 'pending', false);
       if (!legacy) {
+        let extracted;
         try {
-          const extracted = await extractSignals({ title: postRecord.title, content, endpoint, signal: task?.abortController?.signal });
-          task?.throwIfCanceled();
-          db.savePostSignals(postRecord.id, extracted);
-          db.updatePostAnalysisStatus(postRecord.id, 'signals_extracted');
-          db.markUrlsSeen([url], source.id, crawlPage?.id || null);
-          db.markSeenUrlPost(url, postRecord.id);
-          db.markObservedUrlDone(url);
-          stats.processed += 1;
-          sendLog(res, `保留 ${extracted.signals.length} 条信号，丢弃 ${extracted.discarded} 条，不直接判断机会。`);
+          extracted = await extractSignals({ title: postRecord.title, content, endpoint, signal: task?.abortController?.signal });
         } catch (err) {
           task?.throwIfCanceled();
+          if (task?.signalExtractionRun) task.signalExtractionRun.failed += 1;
           db.updatePostAnalysisStatus(postRecord.id, 'failed_retryable');
           db.markObservedUrlRetry(url, '信号提取失败');
           stats.skipped += 1;
           sendLog(res, `信号提取失败：${err.status || err.name}，保留观察池等待重试。`);
+          continue;
         }
+        task?.throwIfCanceled();
+        db.savePostSignals(postRecord.id, extracted, task?.signalExtractionRun?.id);
+        db.updatePostAnalysisStatus(postRecord.id, 'signals_extracted');
+        db.markUrlsSeen([url], source.id, crawlPage?.id || null);
+        db.markSeenUrlPost(url, postRecord.id);
+        db.markObservedUrlDone(url);
+        stats.processed += 1;
+        sendLog(res, `保留 ${extracted.signals.length} 条信号，丢弃 ${extracted.discarded} 条，不直接判断机会。`);
         continue;
       }
       await analyzePostAcrossEndpoints({
@@ -2161,6 +2164,14 @@ async function runEntriesAnalyze(runEntries, sessionPage, res, task) {
   return allStats;
 }
 
+function finishSignalExtractionRun(task) {
+  if (task.signalExtractionRun) {
+    const { id, failed } = task.signalExtractionRun;
+    db.finishSignalExtractionRun(id, failed);
+    task.signalExtractionRun = null;
+  }
+}
+
 async function executeCrawlEntries(req, res, runEntries, mode) {
   const task = setupSse(req, res);
   if (!Array.isArray(runEntries) || runEntries.length === 0) {
@@ -2176,16 +2187,21 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
     await runPreflight(session, buildPreflightEntries(runEntries, mode), res, task);
+    if (mode === 'analyze' && !config.LEGACY_POST_OPPORTUNITIES) {
+      task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
+    }
     const stats = mode === 'discover'
       ? await runEntriesDiscover(runEntries, session.page, res, task)
       : await runEntriesAnalyze(runEntries, session.page, res, task);
     allStats.push(...stats);
+    finishSignalExtractionRun(task);
     await closeBrowserSession(session);
     session = null;
     appendRuntimeLog(`${mode === 'discover' ? '发现帖子' : '分析到期帖子'}完成：${JSON.stringify({ sources: allStats })}`);
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
+    finishSignalExtractionRun(task);
     if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
@@ -2220,6 +2236,7 @@ async function executeCombinedCrawlEntries(req, res, runEntries) {
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
     await runPreflight(session, buildPreflightEntries(runEntries, 'discover'), res, task);
+    if (!config.LEGACY_POST_OPPORTUNITIES) task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
     const remainingByProfileId = new Map();
     for (const entry of runEntries) {
       const profileId = Number(entry.source.id);
@@ -2236,12 +2253,14 @@ async function executeCombinedCrawlEntries(req, res, runEntries) {
       remainingByProfileId.set(profileId, Math.max(0, remaining - Number(stats.analyze?.queuedUrls || 0)));
       allStats.push(stats);
     }
+    finishSignalExtractionRun(task);
     await closeBrowserSession(session);
     session = null;
     appendRuntimeLog(`采集完成：${JSON.stringify({ sources: allStats })}`);
     sendSse(res, { type: 'done', stats: { sources: allStats } });
     res.end();
   } catch (err) {
+    finishSignalExtractionRun(task);
     if (err instanceof TaskCanceledError || task.canceled) {
       sendLog(res, err.message);
       sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
@@ -2264,6 +2283,8 @@ async function executeCombinedCrawlEntries(req, res, runEntries) {
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'index.html'));
 });
+
+app.get('/api/signal-extractions/latest', (req, res) => res.json(db.getLatestSignalExtractionRun()));
 
 app.get('/api/crawl-sites/tree', (req, res) => {
   res.json(db.getCrawlSitesTree());
