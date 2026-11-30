@@ -3,19 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>个人创业机会情报系统</title>
   <style>
     :root {
-      --paper: #f7f0df;
-      --ink: #242018;
-      --muted: #766d5e;
-      --line: #ded0b8;
-      --clay: #b85c38;
-      --clay-dark: #74351f;
-      --moss: #60724f;
-      --sky: #2f6f89;
-      --card: rgba(255, 251, 240, 0.9);
-      --shadow: 0 18px 60px rgba(80, 55, 25, 0.16);
+      --paper: #e2e2e2;
+      --ink: #000;
+      --muted: #999;
+      --line: rgba(128, 128, 128, 0.227);
+      --link: #778087;
+      --clay: #a84d45;
+      --clay-dark: #713a35;
+      --moss: #536a56;
+      --sky: #52657b;
+      --card: #fff;
+      --shadow: 0 2px 3px rgba(0, 0, 0, 0.1);
       --workspace-width: 1880px;
       --workspace-gutter: clamp(18px, 3vw, 32px);
     }
@@ -26,11 +28,9 @@
       margin: 0;
       min-height: 100vh;
       color: var(--ink);
-      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
-      background:
-        radial-gradient(circle at 12% 10%, rgba(184, 92, 56, 0.16), transparent 30%),
-        radial-gradient(circle at 88% 0%, rgba(47, 111, 137, 0.14), transparent 28%),
-        linear-gradient(135deg, #fbf3df 0%, #efe1c3 45%, #f8ecd0 100%);
+      font-family: "Helvetica Neue", "Luxi Sans", "Segoe UI", "Hiragino Sans GB", "Microsoft Yahei", sans-serif, "Apple Logo";
+      font-size: 16px;
+      background: var(--paper);
     }
 
     body.modal-open {
@@ -69,51 +69,16 @@
       to { transform: translateX(310%); }
     }
 
-    header {
-      max-width: var(--workspace-width);
-      margin: 0 auto;
-      padding: 34px var(--workspace-gutter) 18px;
-    }
-
-    .hero {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 20px;
-      align-items: end;
-      margin: 0 auto;
-    }
-
-    h1 {
-      margin: 0;
-      font-family: Georgia, "Times New Roman", serif;
-      font-size: clamp(30px, 5vw, 58px);
-      letter-spacing: 0;
-    }
-
-    .subtitle {
-      margin: 10px 0 0;
-      color: var(--muted);
-      line-height: 1.7;
-    }
-
-    .stat-pill {
-      min-width: 180px;
-      padding: 18px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: rgba(255, 250, 236, 0.72);
-      box-shadow: var(--shadow);
-    }
-
-    .stat-pill strong {
-      display: block;
-      font-size: 30px;
-    }
+    .site-header { background: var(--card); border-bottom: 1px solid var(--line); }
+    .site-header-inner { max-width: var(--workspace-width); margin: auto; padding: 9px var(--workspace-gutter); }
+    .site-header a { color: #555; font-size: 15px; font-weight: 700; text-decoration: none; }
+    .site-header a:hover { text-decoration: underline; }
 
     main {
+      font-size: 14px;
       max-width: var(--workspace-width);
       margin: 0 auto;
-      padding: 0 var(--workspace-gutter) 42px;
+      padding: 14px var(--workspace-gutter) 42px;
     }
 
     .tabs,
@@ -124,19 +89,6 @@
       gap: 10px;
       flex-wrap: wrap;
       align-items: center;
-    }
-
-    .tabs {
-      position: sticky;
-      top: 0;
-      z-index: 700;
-      overflow-x: auto;
-      margin: 0 -12px 18px;
-      padding: 10px 12px;
-      background: rgba(247, 240, 223, 0.88);
-      border-bottom: 1px solid rgba(222, 208, 184, 0.82);
-      backdrop-filter: blur(14px);
-      scrollbar-width: thin;
     }
 
     .tab,
@@ -153,7 +105,7 @@
     button {
       padding: 9px 13px;
       color: var(--ink);
-      background: #fff8e8;
+      background: var(--card);
       cursor: pointer;
       transition: transform 140ms ease, opacity 140ms ease;
     }
@@ -175,7 +127,7 @@
 
     .tab.active,
     button:not(.secondary):not(.danger) {
-      color: #fff8e8;
+      color: #fff;
       background: var(--ink);
       border-color: var(--ink);
     }
@@ -187,17 +139,17 @@
 
     .secondary {
       color: var(--ink);
-      background: #fff8e8;
+      background: var(--card);
     }
 
     .secondary.active {
-      color: #fff8e8;
+      color: #fff;
       background: var(--sky);
       border-color: var(--sky);
     }
 
     .danger {
-      color: #fff8e8;
+      color: #fff;
       background: var(--clay);
       border-color: var(--clay);
     }
@@ -207,7 +159,7 @@
     textarea {
       min-height: 42px;
       padding: 9px 12px;
-      background: rgba(255, 253, 246, 0.9);
+      background: var(--card);
       color: var(--ink);
     }
 
@@ -231,7 +183,7 @@
       margin-bottom: 18px;
       padding: 18px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: 3px;
       background: var(--card);
       box-shadow: var(--shadow);
       backdrop-filter: blur(10px);
@@ -240,7 +192,7 @@
     .section h2,
     .section h3 {
       margin: 0 0 14px;
-      font-family: Georgia, "Times New Roman", serif;
+      font-family: inherit;
       letter-spacing: 0;
     }
 
@@ -266,7 +218,7 @@
       padding: 18px;
       border: 1px solid var(--line);
       border-radius: 8px;
-      background: rgba(255, 253, 246, 0.92);
+      background: var(--card);
       box-shadow: 0 12px 32px rgba(60, 42, 20, 0.1);
     }
 
@@ -354,7 +306,7 @@
       padding: 6px 10px;
       border: 1px solid rgba(222, 208, 184, 0.9);
       border-radius: 999px;
-      background: rgba(255, 248, 232, 0.9);
+      background: var(--card);
       color: var(--muted);
       font-size: 13px;
       line-height: 1.2;
@@ -386,7 +338,7 @@
       padding: 14px 16px;
       border: 1px solid rgba(222, 208, 184, 0.9);
       border-radius: 8px;
-      background: rgba(255, 253, 246, 0.85);
+      background: var(--card);
     }
 
     .profile-row.selected {
@@ -539,7 +491,7 @@
       border: 1px solid var(--line);
       border-radius: 50%;
       color: var(--muted);
-      background: rgba(255, 248, 232, 0.92);
+      background: var(--card);
       font-size: 13px;
       font-weight: 700;
       cursor: help;
@@ -589,7 +541,7 @@
 
     .workspace-nav {
       position: sticky;
-      top: 62px;
+      top: 0;
       z-index: 620;
       display: flex;
       gap: 8px;
@@ -598,7 +550,7 @@
       padding: 10px;
       border: 1px solid var(--line);
       border-radius: 8px;
-      background: rgba(255, 251, 240, 0.92);
+      background: var(--card);
       box-shadow: 0 10px 26px rgba(60, 42, 20, 0.1);
       backdrop-filter: blur(12px);
       scrollbar-width: thin;
@@ -635,7 +587,7 @@
       overflow-x: auto;
       border: 1px solid rgba(222, 208, 184, 0.72);
       border-radius: 8px;
-      background: rgba(255, 253, 246, 0.52);
+      background: var(--card);
       scrollbar-width: thin;
     }
 
@@ -658,7 +610,7 @@
     }
 
     a {
-      color: var(--sky);
+      color: var(--link);
       overflow-wrap: anywhere;
     }
 
@@ -676,7 +628,7 @@
       border: 1px dashed var(--line);
       border-radius: 8px;
       color: var(--muted);
-      background: rgba(255, 253, 246, 0.5);
+      background: var(--card);
     }
 
     .notice {
@@ -898,7 +850,7 @@
       border-radius: 6px;
       background: rgba(247, 230, 191, 0.1);
       color: #f7e6bf;
-      font-family: "Segoe UI", system-ui, sans-serif;
+      font-family: inherit;
       line-height: 1.55;
       white-space: normal;
     }
@@ -1084,7 +1036,7 @@
       padding: 12px;
       border: 1px solid var(--line);
       border-radius: 8px;
-      background: rgba(255, 253, 246, 0.9);
+      background: var(--card);
       color: var(--ink);
       white-space: pre-wrap;
       line-height: 1.7;
@@ -1095,7 +1047,7 @@
       padding: 12px;
       border: 1px dashed var(--line);
       border-radius: 8px;
-      background: rgba(255, 248, 232, 0.64);
+      background: var(--card);
       color: var(--muted);
       line-height: 1.65;
       font-size: 13px;
@@ -1129,7 +1081,7 @@
       padding: 18px;
       border: 1px solid var(--line);
       border-radius: 8px;
-      background: #fffdf6;
+      background: #fff;
       box-shadow: var(--shadow);
     }
 
@@ -1149,24 +1101,24 @@
       padding: 18px;
       border: 1px solid var(--line);
       border-radius: 10px;
-      background: rgba(255, 251, 240, 0.94);
+      background: var(--card);
       box-shadow: var(--shadow);
     }
     .daily-workflow h2 { margin: 0 0 8px; font-size: 22px; }
     .daily-workflow p { margin: 0 0 12px; color: var(--muted); line-height: 1.6; }
     .workflow-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-    .workflow-step { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: rgba(255,253,246,.8); }
+    .workflow-step { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--card); }
     .workflow-step strong { display:block; margin-bottom: 6px; }
     .workflow-step button { width:100%; margin-top:8px; }
     .workflow-step span { color:var(--muted); font-size:13px; line-height:1.5; }
-    .workflow-status { display:grid; grid-template-columns:1fr auto; gap:14px; align-items:center; margin:14px 0; padding:12px; border:1px solid rgba(222,208,184,.85); border-radius:8px; background:rgba(247,240,223,.72); }
+    .workflow-status { display:grid; grid-template-columns:1fr auto; gap:14px; align-items:center; margin:14px 0; padding:12px; border:1px solid var(--line); border-radius:8px; background:#f5f5f5; }
     .workflow-status-metrics { display:grid; grid-template-columns:repeat(3,minmax(90px,1fr)); gap:10px; }
     .workflow-status-metrics div { display:flex; flex-direction:column; gap:3px; }
     .workflow-status-metrics span { color:var(--muted); font-size:12px; }
     .workflow-status-metrics strong { font-size:22px; }
     .workflow-next-action { display:flex; align-items:center; gap:10px; justify-content:flex-end; }
     .workflow-next-action span { color:var(--muted); font-size:13px; }
-    .daily-task-progress { margin:12px 0 14px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:rgba(255,253,246,.72); }
+    .daily-task-progress { margin:12px 0 14px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); }
     .daily-task-progress-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
     #dailyTaskStatus { font-size:13px; }
     .daily-task-log { display:grid; gap:4px; margin-top:8px; max-height:116px; overflow:auto; color:var(--muted); font-size:12px; line-height:1.45; }
@@ -1177,7 +1129,7 @@
     .decision-one-line { margin:0; line-height:1.7; }
     .decision-score { display:flex; align-items:center; gap:12px; margin-top:14px; }
     .decision-score strong { font-size:22px; color:var(--moss); }
-    .decision-section blockquote { margin:0; padding:10px 12px; border-inline-start:3px solid var(--moss); background:rgba(127,112,79,.08); line-height:1.6; white-space:pre-wrap; }
+    .decision-section blockquote { margin:0; padding:10px 12px; border-inline-start:3px solid var(--moss); background:#f5f5f5; line-height:1.6; white-space:pre-wrap; }
     .decision-section { display:grid; gap:10px; }
     .decision-section h3 { margin:0; font-size:16px; }
     .decision-metrics { display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--muted); }
@@ -1193,10 +1145,8 @@
     #opportunityPostsModal.active { z-index:1001; }
     @media (max-width:720px) { .workflow-status { grid-template-columns:1fr; } .workflow-next-action { justify-content:stretch; flex-direction:column; align-items:stretch; } .workflow-status-metrics strong { font-size:20px; } }
     @media (max-width: 720px) {
-      header { padding-top: 24px; }
-      .hero { grid-template-columns: 1fr; }
-      .tabs { margin-inline: -18px; padding-inline: 18px; }
-      .workspace-nav { top: 58px; margin-inline: -4px; }
+      :root { --workspace-gutter: 10px; }
+      .workspace-nav { margin-inline: -4px; }
       .tabs .tab { width: auto; flex: 0 0 auto; }
       input, select, textarea, form > button { width: 100%; }
       .actions button,
@@ -1225,7 +1175,7 @@
       height: 42px;
       border-radius: 999px;
       border: 1px solid var(--line);
-      background: #fffdf6;
+      background: #fff;
       color: var(--ink);
       box-shadow: var(--shadow);
       cursor: pointer;
@@ -1244,31 +1194,59 @@
     .home-metrics strong { font-size:1.45rem; }
     .home-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
     #panel-opportunities .workflow-next-action { flex-wrap:wrap; }
-    body:has(#panel-opportunity-inbox.active) { display:flex; flex-direction:column; height:100dvh; min-height:0; overflow:hidden; }
-    body:has(#panel-opportunity-inbox.active) > header { flex:none; }
-    body:has(#panel-opportunity-inbox.active) > main { display:flex; flex-direction:column; flex:1; min-height:0; width:100%; padding-bottom:16px; }
-    body:has(#panel-opportunity-inbox.active) .tabs { flex:none; }
-    #panel-opportunity-inbox.active { display:flex; flex-direction:column; flex:1; min-height:0; }
-    #panel-opportunity-inbox > :not(.inbox-workspace) { flex:none; }
-    .inbox-workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); grid-template-rows:minmax(0,1fr); flex:1; min-height:0; gap:16px; }
-    .inbox-list-column { display:flex; flex-direction:column; min-height:0; }
-    .inbox-list-column .pagination { flex:none; }
-    #opportunityList, #opportunityDetailBody { flex:1; min-height:0; overflow:auto; overscroll-behavior-y:contain; }
-    .inbox-row { display:grid; grid-template-columns:minmax(0,1fr); align-items:center; gap:6px; padding:10px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
-    .inbox-row:hover, .inbox-row:focus-within { background:rgba(127,112,79,.09); }
-    .inbox-title { text-align:left; white-space:normal; overflow-wrap:anywhere; }
-    .inbox-title[aria-current="true"] { background:var(--moss); color:white; }
-    .digest-card { border-top:1px solid var(--line); padding:16px 0; overflow-wrap:anywhere; }
-    .digest-card h3 { margin:0 0 6px; }
-    .digest-card blockquote { margin:8px 0 12px; padding-left:12px; border-left:3px solid var(--line); }
-    .inbox-meta { display:flex; gap:8px 16px; flex-wrap:wrap; }
-    .inbox-reference { border:1px solid currentColor; border-radius:4px; padding:0 5px; white-space:nowrap; }
-    .demand-references summary { cursor:pointer; }
-    .demand-references li { overflow-wrap:anywhere; }
-    .inbox-segments button[aria-pressed="true"] { background:var(--moss); color:white; }
-    #opportunityDetail { display:flex; flex-direction:column; min-height:0; overflow-wrap:anywhere; border-inline-start:1px solid var(--line); padding-inline-start:16px; }
-    #opportunityDetail > :not(#opportunityDetailBody) { flex:none; }
-    #opportunityDetailTitle { margin:0 0 10px; font-size:16px; }
+    /* V2EX light theme: values measured on the live staging homepage and topic page. */
+    .tabs, .inbox-segments { gap: 5px; padding: 10px; background: var(--card); }
+    .tabs { position: static; margin: 0 0 14px; border: 0; border-radius: 3px; box-shadow: var(--shadow); backdrop-filter: none; }
+    .tabs button.tab, .inbox-segments button {
+      flex: none; padding: 5px 8px; border: 0; border-radius: 3px;
+      background: transparent; color: #555; font-size: 14px; line-height: 14px;
+    }
+    .tabs button.tab.active, .inbox-segments button[aria-pressed="true"] { background: #334; color: #fff; }
+    .tabs .tab:hover, .inbox-segments button:hover { transform: none; text-decoration: underline; }
+    .forum-panel { max-width: 960px; margin: 0 auto; overflow-wrap: anywhere; }
+    .forum-box { background: var(--card); border-radius: 3px; box-shadow: var(--shadow); }
+    .forum-cell { padding: 10px; border-bottom: 1px solid var(--line); }
+    .forum-cell:last-child { border-bottom: 0; }
+    .forum-cell h2, .forum-cell h3 { margin: 0; }
+    .forum-cell h2 { font-size: 18px; }
+    .forum-cell h3 { font-size: 14px; }
+    .forum-cell .meta { font-size: 12.5px; }
+    .forum-cell .inbox-segments { padding: 0; }
+    .forum-cell.inbox-segments { padding: 10px; }
+    .opportunity-advanced-filters summary, .demand-references summary { cursor: pointer; color: var(--muted); }
+    .opportunity-advanced-filters form { margin-top: 10px; }
+    .topic-row { display: flex; align-items: center; gap: 10px; padding: 10px; border-bottom: 1px solid var(--line); }
+    .topic-row.inbox-row { cursor: pointer; }
+    .topic-row.inbox-row:hover, .topic-row.inbox-row:focus-within { background: #fafafa; }
+    .topic-icon { flex: 0 0 44px; height: 44px; display: grid; place-items: center; align-self: start; border-radius: 4px; background: #e9e9e9; color: #555; font-size: 18px; }
+    .topic-icon[data-grade="A"] { background: #dbe5f2; color: #405473; }
+    .topic-icon[data-grade="B"] { background: #e3ebdc; color: #4c6040; }
+    .topic-main { flex: 1; min-width: 0; }
+    .topic-title { display: block; font-size: 16px; line-height: 1.3; text-decoration: none; }
+    .topic-title:hover { text-decoration: underline; }
+    .topic-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 12px; line-height: 24px; color: var(--muted); }
+    .topic-meta .dot { color: #ccc; }
+    .topic-node { padding: 4px; border-radius: 2px; background: #f5f5f5; color: #999; line-height: 12px; }
+    .topic-count { flex: none; border-radius: 12px; padding: 2px 10px; background: #aab0c6; color: white; font-weight: 700; font-size: 14px; line-height: 12px; }
+    .text-action { padding: 0; border: 0; border-radius: 0; background: none; color: var(--link); font-size: 12px; }
+    .text-action:hover:not(:disabled) { transform: none; text-decoration: underline; }
+    .forum-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 10px; font-size: 12px; }
+    .forum-pages [aria-current] { color: #334; font-weight: bold; }
+    .forum-pages .meta { margin-inline-start: auto; }
+    .digest-preview { margin: 2px 0; line-height: 1.6; }
+    .digest-preview blockquote { margin: 2px 0; }
+    .topic-detail-title { margin: 8px 0 4px; font-size: 24px; line-height: 36px; }
+    .topic-breadcrumb { color: #999; font-size: 14px; }
+    .topic-detail-content, .topic-reply { font-size: 14px; line-height: 1.6; }
+    .topic-detail-content p, .topic-reply p { margin: 6px 0; }
+    .topic-detail-content blockquote, .topic-reply blockquote { margin: 8px 0; padding: 6px 10px; border-inline-start: 3px solid var(--line); background: #f5f5f5; white-space: pre-wrap; }
+    .topic-evidence { margin-top: 14px; }
+    .topic-reply .topic-icon { font-size: 14px; }
+    @media (max-width: 480px) {
+      .topic-row { position: relative; }
+      .topic-row:has(.topic-count) .topic-title { padding-inline-end: 74px; }
+      .topic-count { position: absolute; inset: 12px 10px auto auto; font-size: 12px; }
+    }
     @media (max-width:720px) {
       .home-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
@@ -1276,13 +1254,8 @@
 </head>
 <body>
   <div id="appBusyBar" role="progressbar" aria-label="正在加载" aria-hidden="true"></div>
-  <header>
-    <div class="hero">
-      <div>
-        <!-- <h1>个人创业机会情报系统</h1>
-        <p class="subtitle">从网页采集到 AI 情报提炼，再到机会筛选和标签沉淀。</p> -->
-      </div>
-    </div>
+  <header class="site-header">
+    <div class="site-header-inner"><a href="/#opportunities">个人创业机会情报系统</a></div>
   </header>
 
   <main>
@@ -1335,13 +1308,13 @@
       </div>
     </section>
 
-    <section id="panel-opportunity-inbox" class="panel" role="tabpanel" aria-labelledby="opportunityInboxTab">
+    <section id="panel-opportunity-inbox" class="panel forum-panel forum-box" role="tabpanel" aria-labelledby="opportunityInboxTab">
       <div id="opportunityNotice" class="notice"></div>
-      <div class="home-toolbar">
+      <div class="home-toolbar forum-cell">
         <h2>机会收件箱</h2>
         <button type="button" id="openManualOpportunityBtn">新增手动机会</button>
       </div>
-      <div class="actions inbox-segments" id="inboxSegments" role="group" aria-label="收件箱状态">
+      <div class="actions inbox-segments forum-cell" id="inboxSegments" role="group" aria-label="收件箱状态">
         <button type="button" class="secondary" data-inbox="pending" aria-pressed="true">待查看</button>
         <button type="button" class="secondary" data-inbox="later" aria-pressed="false">稍后</button>
         <button type="button" class="secondary" data-inbox="active" aria-pressed="false">实验中</button>
@@ -1349,7 +1322,7 @@
         <button type="button" class="secondary" data-inbox="all" aria-pressed="false">全部</button>
         <button type="button" class="secondary" data-inbox="history" aria-pressed="false">历史</button>
       </div>
-      <details class="opportunity-advanced-filters">
+      <details class="opportunity-advanced-filters forum-cell">
         <summary>高级筛选</summary>
         <form id="opportunityFilterForm">
             <div class="advanced-filter-fields">
@@ -1395,25 +1368,17 @@
           <button type="button" class="secondary" id="resetOpportunityFiltersBtn">重置</button>
         </form>
       </details>
-      <div class="inbox-workspace">
-        <div class="inbox-list-column">
-          <div id="opportunityList" aria-live="polite"><div class="empty">正在加载机会…</div></div>
-          <div class="pagination">
-            <button id="prevOpportunityBtn" class="secondary">上一页</button>
-            <span class="meta" id="opportunityPageInfo"></span>
-            <button id="nextOpportunityBtn" class="secondary">下一页</button>
-          </div>
-        </div>
-        <section id="opportunityDetail" aria-labelledby="opportunityDetailTitle">
-          <h3 id="opportunityDetailTitle">机会详情</h3>
-          <div id="opportunityDetailNotice" class="notice"></div>
-          <div id="opportunityDetailBody" aria-live="polite"><div class="empty">尚未选择机会</div></div>
-        </section>
-      </div>
+      <div id="opportunityList" aria-live="polite"><div class="empty">正在加载机会…</div></div>
+      <nav id="opportunityPages" class="forum-pages" aria-label="机会分页"></nav>
     </section>
 
-    <section id="panel-post-digests" class="panel" role="tabpanel" aria-labelledby="postDigestsTab">
-      <div class="section">
+    <section id="panel-opportunity-detail" class="panel forum-panel" aria-label="机会详情">
+      <div id="opportunityDetailNotice" class="notice"></div>
+      <div id="opportunityDetailBody" aria-live="polite"></div>
+    </section>
+
+    <section id="panel-post-digests" class="panel forum-panel forum-box" role="tabpanel" aria-labelledby="postDigestsTab">
+      <div class="forum-cell">
         <h2>动态</h2>
         <p class="meta">值得了解、未进入机会收件箱的帖子摘要。</p>
         <div class="actions inbox-segments" id="digestSegments" role="group" aria-label="动态状态">
@@ -1421,14 +1386,10 @@
           <button type="button" class="secondary" data-digest-filter="read" aria-pressed="false">已读</button>
           <button type="button" class="secondary" data-digest-filter="favorite" aria-pressed="false">收藏</button>
         </div>
-        <div id="digestNotice" role="status"></div>
-        <div id="digestList" aria-live="polite"></div>
-        <div class="pagination">
-          <button type="button" class="secondary" id="digestPrev" disabled>上一页</button>
-          <span id="digestPageInfo" class="meta"></span>
-          <button type="button" class="secondary" id="digestNext" disabled>下一页</button>
-        </div>
       </div>
+      <div id="digestNotice" role="status"></div>
+      <div id="digestList" aria-live="polite"></div>
+      <nav id="digestPages" class="forum-pages" aria-label="动态分页"></nav>
     </section>
 
     <div id="homeQueueModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="homeQueueTitle">
@@ -2440,10 +2401,14 @@
         localStorage.removeItem('opportunityValidationMode');
         renderOpportunityMode();
       }
+      if (opportunityDetailId != null) {
+        location.assign(`/#${tab}`);
+        return true;
+      }
       state.activeTab = tab;
       sessionStorage.setItem('activeTab', tab);
       if (window.location.hash !== `#${tab}`) {
-        history.replaceState(null, '', `#${tab}`);
+        history.replaceState(null, '', `/#${tab}`);
       }
       document.querySelectorAll('.tab').forEach((item) => {
         const active = item.dataset.tab === tab;
@@ -2888,7 +2853,7 @@
         return;
       }
       showNotice('#opportunityNotice', message, type);
-      if (selectedOpportunityId != null && !state.opportunityValidationMode) {
+      if (state.activeTab === 'opportunity-detail') {
         showNotice('#opportunityDetailNotice', message, type);
       }
     }
@@ -2899,7 +2864,7 @@
         showRadarNotice(text, 'error');
       } else if (state.activeTab === 'settings') {
         showSettingsNotice(text, 'error');
-      } else if (state.activeTab === 'opportunities' || state.activeTab === 'opportunity-inbox') {
+      } else if (['opportunities', 'opportunity-inbox', 'opportunity-detail'].includes(state.activeTab)) {
         showOpportunityNotice(text, 'error');
       } else if (state.activeTab === 'stats') {
         showNotice('#statsNotice', text, 'error');
@@ -5278,7 +5243,8 @@ uniqueLinks`;
 
     let inboxSegment = 'pending';
     let inboxRequest = 0;
-    let selectedOpportunityId = null;
+    const opportunityDetailId = Number(location.pathname.match(/^\/opportunities\/(\d+)\/?$/)?.[1]) || null;
+    let restoreInboxScroll = null;
     let detailRequest = 0;
 
     function opportunityFilterQuery(page) {
@@ -5342,24 +5308,117 @@ uniqueLinks`;
       syncModalState();
     }
 
-    function renderInboxRow(opportunity) {
-      const { id } = opportunity;
-      const source = opportunity.posts?.find((post) => post.source_name)?.source_name
-        || (opportunity.origin_type === 'manual' ? '手动录入' : opportunity.source_type || '未知来源');
+    function renderTopicMeta(category, items) {
+      const dot = '<span class="dot" aria-hidden="true">•</span>';
+      return [`<span class="topic-node">${escapeHtml(category)}</span>`, ...items].join(dot);
+    }
+
+    function renderOpportunityMeta(opportunity, sourceName) {
+      const source = sourceName || (opportunity.origin_type === 'manual' ? '手动录入' : opportunity.source_type || '未知来源');
       const score = opportunity.overall_score == null ? '—' : `${opportunity.overall_score}${opportunity.score_version >= 2 ? '' : '（旧版）'}`;
       const payment = opportunity.demand_brief?.grade === 'B' ? '付费意愿待验证'
         : opportunity.payment_evidence_level == null ? '付费证据 —' : `付费证据 ${opportunity.payment_evidence_level} 级`;
-      const grade = opportunity.demand_brief?.grade;
+      return renderTopicMeta(opportunity.opportunity_type || '机会', [
+        `<span>${escapeHtml(source)}</span>`,
+        `<time>${escapeHtml(formatDbTime(opportunity.created_at))}</time>`,
+        `<span>${opportunity.score_version === 3 ? '聚类得分' : '评分'} ${escapeHtml(score)}</span>`,
+        `<span>${escapeHtml(payment)}</span>`,
+      ]);
+    }
+
+    function renderTopicActions(opportunity, experimentStatus = opportunity.experiment_status) {
+      const { id, label } = opportunity;
+      return [
+        !experimentStatus && `<button type="button" class="secondary text-action" onclick="beginExperiment(${id})">转实验</button>`,
+        label !== 'later' && `<button type="button" class="secondary text-action" onclick="markOpportunityLater(${id})">稍后</button>`,
+        !['rejected', 'ai_rejected'].includes(label) && `<button type="button" class="secondary text-action" onclick="openRejectOpportunityModal(${id}, 'rejected')">不适合</button>`,
+      ].filter(Boolean).join('');
+    }
+
+    function renderInboxRow(opportunity) {
+      const { id } = opportunity;
+      const grade = ['A', 'B'].includes(opportunity.demand_brief?.grade) ? opportunity.demand_brief.grade : '旧';
       const similar = opportunity.similar_post_count ?? opportunity.similar_demand?.post_count ?? 0;
-      return `<article class="inbox-row" data-opportunity-id="${id}">
-        <button type="button" class="secondary inbox-title" aria-controls="opportunityDetail" aria-current="${id === selectedOpportunityId}">${escapeHtml(opportunity.title || '未命名机会')}</button>
-        <div class="meta inbox-meta">${grade ? `<span>${escapeHtml(grade)} 级</span>` : ''}<span>${opportunity.score_version === 3 ? '聚类得分' : '评分'} ${escapeHtml(score)}</span><span>${escapeHtml(payment)}</span><span class="inbox-reference" title="相似需求参考帖数">相似 ${escapeHtml(similar)}</span><span>${escapeHtml(source)}</span><time>${escapeHtml(formatDbTime(opportunity.created_at))}</time></div>
-        <div class="actions">
-          ${opportunity.experiment_status ? '' : `<button type="button" class="secondary" onclick="beginExperiment(${id})">转实验</button>`}
-          ${opportunity.label === 'later' ? '' : `<button type="button" class="secondary" onclick="setOpportunityLabel(${id}, 'later').catch(err => showOpportunityNotice(err.message, 'error'))">稍后</button>`}
-          ${['rejected', 'ai_rejected'].includes(opportunity.label) ? '' : `<button type="button" class="secondary" onclick="openRejectOpportunityModal(${id}, 'rejected')">不适合</button>`}
+      const source = opportunity.posts?.find((post) => post.source_name)?.source_name;
+      return `<article class="topic-row inbox-row">
+        <span class="topic-icon" data-grade="${grade}" aria-label="${grade === '旧' ? '旧版' : `${grade} 级`}">${grade}</span>
+        <div class="topic-main">
+          <a class="topic-title inbox-title" href="/opportunities/${id}">${escapeHtml(opportunity.title || '未命名机会')}</a>
+          <div class="topic-meta">${renderOpportunityMeta(opportunity, source)}${renderTopicActions(opportunity)}</div>
         </div>
+        ${similar > 0 ? `<span class="topic-count">相似 ${escapeHtml(similar)} 篇</span>` : ''}
       </article>`;
+    }
+
+    function inboxSnapshot() {
+      return {
+        segment: inboxSegment,
+        page: state.opportunityPage,
+        filters: Object.fromEntries(new FormData($('#opportunityFilterForm'))),
+        advancedOpen: $('.opportunity-advanced-filters').open,
+        scroll: window.scrollY,
+      };
+    }
+
+    function restoreInboxSnapshot() {
+      const snapshot = history.state?.inbox;
+      if (!snapshot) {
+        state.opportunityPage = Math.max(1, Number(new URLSearchParams(location.search).get('page')) || 1);
+        return;
+      }
+      selectInboxSegment(snapshot.segment);
+      const fields = $('#opportunityFilterForm').elements;
+      for (const [name, value] of Object.entries(snapshot.filters)) {
+        if (fields.namedItem(name)) fields.namedItem(name).value = value;
+      }
+      $('.opportunity-advanced-filters').open = snapshot.advancedOpen;
+      state.opportunityPage = snapshot.page;
+      restoreInboxScroll = snapshot.scroll;
+    }
+
+    function returnToInbox() {
+      const previous = window.navigation?.entries()[window.navigation.currentEntry.index - 1];
+      const url = previous?.url ? new URL(previous.url) : null;
+      if (url?.origin === location.origin && url.pathname === '/' && url.hash === '#opportunity-inbox') {
+        history.back();
+      } else location.assign('/#opportunity-inbox');
+    }
+
+    function invalidateInboxSnapshot() {
+      if (opportunityDetailId != null) sessionStorage.setItem('refreshInboxOnReturn', '1');
+    }
+
+    async function markOpportunityLater(id) {
+      try {
+        await setOpportunityLabel(id, 'later');
+        if (id === opportunityDetailId) returnToInbox();
+      } catch (err) { showOpportunityNotice(err.message, 'error'); }
+    }
+
+    function renderForumPages(data, href) {
+      const { page, totalPages, total } = data;
+      const pages = [...new Set([1, page - 1, page, page + 1, totalPages])]
+        .filter((item) => item >= 1 && item <= totalPages).sort((a, b) => a - b);
+      const link = (number, text) => `<a href="${escapeHtml(href(number))}" data-page="${number}">${text}</a>`;
+      return [
+        page > 1 ? link(page - 1, '‹ 上一页') : '',
+        ...pages.map((number, index) => `${index && number > pages[index - 1] + 1 ? '<span>…</span>' : ''}${number === page ? `<span aria-current="page">${number}</span>` : link(number, number)}`),
+        page < totalPages ? link(page + 1, '下一页 ›') : '',
+        `<span class="meta">共 ${total} 条</span>`,
+      ].join('');
+    }
+
+    function isPlainClick(event) {
+      return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+    }
+
+    function bindForumPages(selector, loadPage) {
+      $(selector).addEventListener('click', (event) => {
+        const link = event.target.closest('a[data-page]');
+        if (!link || !isPlainClick(event)) return;
+        event.preventDefault();
+        loadPage(Number(link.dataset.page));
+      });
     }
 
     async function fetchOpportunityBrief(id) {
@@ -5369,25 +5428,122 @@ uniqueLinks`;
       return [opportunity, posts, experiments.items.find((item) => item.opportunity_id === id)];
     }
 
-    async function loadOpportunityDetail(id, refresh = false) {
+    function renderTopicReplies(posts) {
+      return posts.map((post) => `<article class="topic-row topic-reply">
+        <span class="topic-icon" aria-hidden="true">帖</span>
+        <div class="topic-main">
+          <div class="topic-meta"><strong>${escapeHtml(post.source_name || '未知来源')}</strong><span class="dot">•</span><time>${escapeHtml(formatDbTime(post.crawled_at))}</time></div>
+          ${post.evidence_quotes?.length ? post.evidence_quotes.map((quote) => `<blockquote>${escapeHtml(quote)}</blockquote>`).join('') : '<p class="meta">暂无原文引文</p>'}
+          ${renderOriginalPostLink(post)}
+        </div>
+      </article>`).join('');
+    }
+
+    function renderDetailPage(opportunity, posts, experiment) {
+      const { id, demand_brief: brief, label } = opportunity;
+      const title = escapeHtml(opportunity.title || '未命名机会');
+      const verdictText = { validate: '验证', watch: '观察', drop: '放弃' }[brief?.verdict?.decision];
+      const plan = experiment?.plan || opportunity.experiment_plan;
+      const scores = [['单人可行性', opportunity.solo_score], ['销售依赖', opportunity.sales_dependency],
+        ['自动化', opportunity.automation_potential], ['资产', opportunity.asset_potential],
+        ['竞争', opportunity.competition_risk], ['变现速度', opportunity.speed_to_money]].filter(([, value]) => value != null);
+      const attribution = [opportunity.ai_endpoint_index != null && `#${opportunity.ai_endpoint_index}`,
+        opportunity.ai_provider, opportunity.ai_model, opportunity.ai_thinking_type && `thinking=${opportunity.ai_thinking_type}`,
+        opportunity.ai_base_url_host && `host=${opportunity.ai_base_url_host}`].filter(Boolean).join(' · ');
+      const modelFields = [['方案', opportunity.solution], ['商业模式', opportunity.business_model],
+        ['时机', opportunity.why_now], ['风险', opportunity.risk_points], ['历史证据摘要', opportunity.evidence]];
+      const extraLabels = [['pending', '待查看'], ['focus', '重点关注'], ['consider', '可以考虑'], ['ai_rejected', 'AI筛选后不合适']];
+      return `<article class="forum-box">
+        <div class="forum-cell">
+          <nav class="topic-breadcrumb" aria-label="面包屑"><a href="/#opportunity-inbox" data-return-inbox>机会收件箱</a> › ${title}</nav>
+          <h1 class="topic-detail-title">${title}</h1>
+          <div class="topic-meta">${renderOpportunityMeta(opportunity, posts.items.find((post) => post.source_name)?.source_name)}<span class="dot">•</span>${escapeHtml(opportunityLabelText[label] || label || '待查看')}</div>
+          <div class="topic-meta">${renderTopicActions(opportunity, experiment?.status)}</div>
+        </div>
+        <section class="forum-cell topic-detail-content" aria-label="决策简报">
+          ${brief ? `<p><strong>需求一句话：</strong>${escapeHtml(brief.need)}</p>
+            <p><strong>痛点强度：</strong>${escapeHtml(brief.pain_intensity)} / 5</p>
+            ${brief.pain_evidence_quote ? `<blockquote>${escapeHtml(brief.pain_evidence_quote)}</blockquote>` : '<p class="meta">痛点引文：原文未提及</p>'}
+            <p><strong>难点：</strong>${escapeHtml(brief.why_hard)}</p>
+            <p><strong>现在怎么凑合：</strong>${escapeHtml(brief.current_workaround)}</p>
+            <p><strong>发生频率：</strong>${escapeHtml(brief.frequency)}</p>
+            <p><strong>结论：</strong>${escapeHtml([verdictText, brief.verdict?.reason].filter(Boolean).join(' · ') || '未记录')}</p>`
+            : `<p><strong>付费方：</strong>${escapeHtml(opportunity.target_user || '未记录')}</p>
+               <p><strong>痛点：</strong>${escapeHtml(opportunity.pain_point || '未记录')}</p>`}
+          ${opportunity.where_to_find ? `<p><strong>去哪里找这类人：</strong>${escapeHtml(opportunity.where_to_find)}</p>` : ''}
+          <h3>实验计划</h3>
+          ${plan ? renderExperimentPlan(plan) : '<p class="meta">暂无实验计划</p>'}
+          ${experiment ? `<p class="meta">实验状态：${({ active: '进行中', passed: '已通过', stopped: '已终止', expired: '已到期，未结论' })[experiment.status] || '—'}</p>` : ''}
+          ${experiment?.status === 'active' ? `<div class="topic-meta"><button class="secondary text-action" onclick="finishExperiment(${id}, 'passed')">记录通过</button><button class="secondary text-action" onclick="finishExperiment(${id}, 'stopped')">终止实验</button></div>` : ''}
+          <details class="decision-more"><summary>更多操作</summary><div class="topic-meta">
+            ${extraLabels.filter(([key]) => key !== label).map(([key, text]) => `<button class="secondary text-action" data-opportunity-label="${key}">${text}</button>`).join('')}
+            <button class="secondary text-action" onclick="addValidationCheckin(${id})">记录验证进展</button>
+            ${opportunity.rejection_reason ? `<button class="secondary text-action" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
+          </div></details>
+          <details class="ai-inference" ontoggle="if (this.open) loadValidationLogs(${id}, this.querySelector('.validation-log-list'))">
+            <summary>AI 推测，未经验证 · 补充信息</summary>
+            ${brief?.unknowns?.length ? `<strong>待验证问题</strong><ul>${brief.unknowns.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : ''}
+            ${modelFields.filter(([, value]) => value?.trim()).map(([name, value]) => `<p><strong>${name}：</strong>${escapeHtml(value)}</p>`).join('')}
+            ${scores.length ? `<p><strong>评分明细：</strong>${scores.map(([name, value]) => `${name} ${escapeHtml(value)}`).join(' · ')}</p>` : ''}
+            ${attribution || opportunity.origin_type === 'manual' ? `<p class="meta">AI 归因：${escapeHtml(opportunity.origin_type === 'manual' ? '手动录入' : attribution)}</p>` : ''}
+            ${opportunity.discovered_by_apis?.length ? `<p class="meta">发现 API：${opportunity.discovered_by_apis.map((item) => escapeHtml([item.ai_provider || item.endpoint_id, item.ai_model].filter(Boolean).join(' / '))).join(' · ')}</p>` : ''}
+            ${opportunity.manual_notes ? `<p><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</p>` : ''}
+            ${opportunity.next_validation_steps?.length ? `<p><strong>历史验证动作：</strong>${opportunity.next_validation_steps.map(escapeHtml).join('；')}</p>` : ''}
+            <h3>验证日志</h3><div class="validation-log-list" data-opportunity-id="${id}"></div>
+          </details>
+        </section>
+      </article>
+      <section class="forum-box topic-evidence" aria-label="来源帖子">
+        <div class="forum-cell topic-detail-content">
+          <h3>证据 · ${posts.total} 篇帖子 / ${posts.source_count} 个来源</h3>
+          ${renderDemandReferences(opportunity.similar_demand)}
+          ${opportunity.payment_evidence_quote ? `<p><strong>付费原文引文</strong></p><blockquote>${escapeHtml(opportunity.payment_evidence_quote)}</blockquote>` : ''}
+          ${opportunity.existing_alternatives ? `<p><strong>现有替代品：</strong>${escapeHtml(opportunity.existing_alternatives)}</p>` : ''}
+          ${opportunity.product_posts?.length ? `<ul>${opportunity.product_posts.map((post) => `<li>${renderOriginalPostLink(post)}</li>`).join('')}</ul>` : ''}
+        </div>
+        <div id="topicReplies">${renderTopicReplies(posts.items) || '<div class="forum-cell meta">暂无关联帖子</div>'}</div>
+        <div id="topicReplyPages" class="forum-cell" ${posts.totalPages > 1 ? '' : 'hidden'}>
+          <button class="secondary text-action" data-evidence-page="2">加载更多原帖</button><span role="status"></span>
+        </div>
+      </section>`;
+    }
+
+    async function loadOpportunityDetail() {
+      const id = opportunityDetailId;
       const request = ++detailRequest;
-      selectedOpportunityId = id;
       const body = $('#opportunityDetailBody');
-      if (!refresh) {
-        $('#opportunityList').querySelectorAll('.inbox-title').forEach((button) => {
-          button.setAttribute('aria-current', String(Number(button.closest('.inbox-row').dataset.opportunityId) === id));
-        });
-        body.innerHTML = '<div class="empty">正在加载详情…</div>';
-        $('#opportunityDetailNotice').style.display = 'none';
-        body.scrollTop = 0;
-      }
+      body.setAttribute('aria-busy', 'true');
+      body.innerHTML = '<div class="forum-box forum-cell"><a href="/#opportunity-inbox" data-return-inbox>机会收件箱</a><p>正在加载机会详情…</p></div>';
       try {
-        const [opportunity, posts, experiment] = await fetchOpportunityBrief(id);
+        const [opportunity, posts, experiments] = await Promise.all([
+          api(`/api/opportunities/${id}`), api(`/api/opportunities/${id}/posts`), api('/api/experiments'),
+        ]);
         if (request !== detailRequest) return;
-        body.innerHTML = renderOpportunityBrief(opportunity, posts, experiment);
+        const experiment = experiments.items.find((item) => item.opportunity_id === id);
+        body.innerHTML = renderDetailPage(opportunity, posts, experiment);
+        document.title = `${opportunity.title || '未命名机会'} · 机会收件箱`;
       } catch (err) {
-        if (request === detailRequest) body.innerHTML = renderRetryState(`详情加载失败：${err.message}`, `loadOpportunityDetail(${id}, true)`);
+        if (request === detailRequest) body.innerHTML = `<div class="forum-box forum-cell"><a href="/#opportunity-inbox" data-return-inbox>机会收件箱</a>${renderRetryState(`详情加载失败：${err.message}`, 'loadOpportunityDetail()')}</div>`;
+      } finally {
+        if (request === detailRequest) body.setAttribute('aria-busy', 'false');
       }
+    }
+
+    async function loadMoreTopicReplies(button) {
+      const page = Number(button.dataset.evidencePage);
+      const status = button.nextElementSibling;
+      button.disabled = true;
+      status.textContent = ' 正在加载…';
+      try {
+        const posts = await api(`/api/opportunities/${opportunityDetailId}/posts?page=${page}`);
+        if (!button.isConnected) return;
+        $('#topicReplies').insertAdjacentHTML('beforeend', renderTopicReplies(posts.items));
+        $('#topicReplyPages').hidden = page >= posts.totalPages;
+        button.dataset.evidencePage = page + 1;
+        status.textContent = '';
+      } catch (err) {
+        status.textContent = ` 加载失败：${err.message}，请重试`;
+      } finally { button.disabled = false; }
     }
 
     function compareInboxRows(a, b) {
@@ -5492,14 +5648,15 @@ uniqueLinks`;
         renderOpportunityMode();
         return;
       }
-      if (selectedOpportunityId != null) loadOpportunityDetail(selectedOpportunityId, true);
+      if (opportunityDetailId != null) {
+        invalidateInboxSnapshot();
+        await loadOpportunityDetail();
+        return;
+      }
       const list = $('#opportunityList');
-      list.scrollTop = 0;
       list.setAttribute('aria-busy', 'true');
       list.innerHTML = '<div class="empty">正在加载机会情报...</div>';
-      setText('#opportunityPageInfo', '正在加载…');
-      $('#prevOpportunityBtn').disabled = true;
-      $('#nextOpportunityBtn').disabled = true;
+      $('#opportunityPages').textContent = '';
       try {
         const data = await fetchInboxPage(inboxSegment, page);
         if (request !== inboxRequest) return;
@@ -5509,13 +5666,14 @@ uniqueLinks`;
 
         state.opportunityPage = data.page;
         state.opportunityTotalPages = data.totalPages;
-        $('#opportunityPageInfo').textContent = `第 ${data.page} / ${data.totalPages} 页，共 ${data.total} 条`;
-        $('#prevOpportunityBtn').disabled = data.page <= 1;
-        $('#nextOpportunityBtn').disabled = data.page >= data.totalPages;
+        $('#opportunityPages').innerHTML = renderForumPages(data, (number) => `/?page=${number}#opportunity-inbox`);
+        if (restoreInboxScroll != null && state.activeTab === 'opportunity-inbox') {
+          window.scrollTo(0, restoreInboxScroll);
+          restoreInboxScroll = null;
+        }
 
       } catch (err) {
         if (request !== inboxRequest) return;
-        setText('#opportunityPageInfo', '加载失败');
         list.innerHTML = renderRetryState(`机会情报加载失败：${err.message}`, `loadOpportunities(${page})`);
       } finally {
         if (request === inboxRequest) list.setAttribute('aria-busy', 'false');
@@ -5641,7 +5799,8 @@ uniqueLinks`;
         method: 'POST',
         body: JSON.stringify({ label, reason, reasonTag }),
       });
-      await loadOpportunities(state.opportunityPage);
+      if (opportunityDetailId === id && ['later', 'rejected'].includes(label)) invalidateInboxSnapshot();
+      else await loadOpportunities(state.opportunityPage);
       await loadDailyWorkflowSummary();
       if (state.activeTab === 'post-comparison') {
         await loadPostComparisons(state.postComparisonPage, { silent: true });
@@ -5708,8 +5867,10 @@ uniqueLinks`;
       button.disabled = true;
       button.textContent = '保存中...';
       try {
-        await setOpportunityLabel(state.rejectOpportunityTarget.id, state.rejectOpportunityTarget.label, reason, $('#opportunityRejectTag').value);
+        const { id, label } = state.rejectOpportunityTarget;
+        await setOpportunityLabel(id, label, reason, $('#opportunityRejectTag').value);
         closeRejectOpportunityModal();
+        if (id === opportunityDetailId && label === 'rejected') returnToInbox();
       } catch (err) {
         showOpportunityNotice(`保存失败：${err.message}`, 'error');
       } finally {
@@ -6990,27 +7151,28 @@ uniqueLinks`;
       const list = $('#digestList');
       list.textContent = '加载中…';
       list.setAttribute('aria-busy', 'true');
-      $('#digestPageInfo').textContent = '';
-      $('#digestPrev').disabled = $('#digestNext').disabled = true;
+      $('#digestPages').textContent = '';
       try {
         const data = await api(`/api/post-digests?status=${digestFilter}&page=${page}`);
         if (request !== digestRequest) return;
         digestPage = data.page;
-        $('#digestPageInfo').textContent = `${data.page} / ${data.totalPages} 页 · 共 ${data.total} 条`;
-        $('#digestPrev').disabled = data.page <= 1;
-        $('#digestNext').disabled = data.page >= data.totalPages;
+        $('#digestPages').innerHTML = renderForumPages(data, (number) => `/?page=${number}&status=${digestFilter}#post-digests`);
         list.innerHTML = data.items.map((item) => {
           const title = escapeHtml(item.title || '未命名帖子');
           const heading = /^https?:\/\//i.test(item.url || '')
             ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title;
           const actions = Object.entries(digestLabels).filter(([key]) => key !== item.status)
-            .map(([key, label]) => `<button type="button" class="secondary" data-digest-status="${key}">${key === 'favorite' ? label : `标为${label}`}</button>`).join('');
-          return `<article class="digest-card" data-post-id="${Number(item.post_id)}">
-            <h3>${heading}</h3>
-            <div class="meta inbox-meta"><span>${escapeHtml(item.category)}</span><span>${escapeHtml(item.source_name || '未知来源')}</span><time>${escapeHtml(formatDbTime(item.created_at))}</time></div>
-            <p>${escapeHtml(item.summary)}</p>
-            <blockquote class="meta">${escapeHtml(item.quote)}</blockquote>
-            <div class="actions">${actions}</div>
+            .map(([key, label]) => `<button type="button" class="secondary text-action" data-digest-status="${key}">${key === 'favorite' ? label : `标为${label}`}</button>`).join('');
+          return `<article class="topic-row" data-post-id="${Number(item.post_id)}">
+            <span class="topic-icon" aria-hidden="true">帖</span>
+            <div class="topic-main">
+              <div class="topic-title">${heading}</div>
+              <div class="topic-meta">${renderTopicMeta(item.category, [
+                `<span>${escapeHtml(item.source_name || '未知来源')}</span>`,
+                `<time>${escapeHtml(formatDbTime(item.created_at))}</time>`,
+              ])}${actions}</div>
+              <div class="digest-preview">${escapeHtml(item.summary)}<blockquote class="meta">${escapeHtml(item.quote)}</blockquote></div>
+            </div>
           </article>`;
         }).join('') || `<div class="empty">暂无${digestLabels[digestFilter]}动态</div>`;
       } catch (err) {
@@ -7030,8 +7192,7 @@ uniqueLinks`;
       });
       loadPostDigests(1);
     });
-    $('#digestPrev').addEventListener('click', () => loadPostDigests(digestPage - 1));
-    $('#digestNext').addEventListener('click', () => loadPostDigests(digestPage + 1));
+    bindForumPages('#digestPages', loadPostDigests);
     $('#digestList').addEventListener('click', async (event) => {
       const button = event.target.closest('[data-digest-status]');
       if (!button) return;
@@ -7062,8 +7223,31 @@ uniqueLinks`;
     });
     $('#opportunityList').addEventListener('click', (event) => {
       const row = event.target.closest('.inbox-row');
-      if (row && (!event.target.closest('button, a') || event.target.closest('.inbox-title'))) {
-        loadOpportunityDetail(Number(row.dataset.opportunityId));
+      if (!row || !isPlainClick(event)) return;
+      const title = row.querySelector('.inbox-title');
+      const control = event.target.closest('button, a');
+      if (control && control !== title) return;
+      if (!control && window.getSelection()?.toString()) return;
+      history.replaceState({ ...history.state, inbox: inboxSnapshot() }, '');
+      if (!control) location.assign(title.href);
+    });
+    $('#opportunityDetailBody').addEventListener('click', (event) => {
+      if (event.target.closest('[data-return-inbox]') && isPlainClick(event)) {
+        event.preventDefault();
+        returnToInbox();
+      }
+      const more = event.target.closest('[data-evidence-page]');
+      if (more) loadMoreTopicReplies(more);
+      const button = event.target.closest('[data-opportunity-label]');
+      if (!button) return;
+      const label = button.dataset.opportunityLabel;
+      if (label === 'ai_rejected') openRejectOpportunityModal(opportunityDetailId, label);
+      else setOpportunityLabel(opportunityDetailId, label).catch((err) => showOpportunityNotice(err.message, 'error'));
+    });
+    $('.site-header a').addEventListener('click', (event) => {
+      if (opportunityDetailId == null && isPlainClick(event)) {
+        event.preventDefault();
+        setActiveTab('opportunities');
       }
     });
     $('#closeHomeQueueBtn').addEventListener('click', closeHomeQueue);
@@ -7604,8 +7788,7 @@ uniqueLinks`;
       if (event.target.id === 'opportunityRejectModal') closeRejectOpportunityModal();
     });
 
-    $('#prevOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.max(1, state.opportunityPage - 1)));
-    $('#nextOpportunityBtn').addEventListener('click', () => loadOpportunities(Math.min(state.opportunityTotalPages, state.opportunityPage + 1)));
+    bindForumPages('#opportunityPages', loadOpportunities);
     const backToTopBtn = $('#backToTopBtn');
     function updateBackToTopButton() {
       if (!backToTopBtn) return;
@@ -7667,7 +7850,40 @@ uniqueLinks`;
     renderOpportunityMode();
     const availableTabs = new Set([...document.querySelectorAll('.tab')].map((tab) => tab.dataset.tab));
     const requestedTab = String(window.location.hash || '').replace(/^#/, '') || sessionStorage.getItem('activeTab') || 'opportunities';
-    if (!setActiveTab(availableTabs.has(requestedTab) ? requestedTab : 'opportunities')) setActiveTab('opportunities');
+    if (opportunityDetailId != null) {
+      state.activeTab = 'opportunity-detail';
+      $('#panel-opportunities').classList.remove('active');
+      $('#panel-opportunity-detail').classList.add('active');
+      $('.tabs .active').classList.remove('active');
+      $('.tabs [aria-selected="true"]').setAttribute('aria-selected', 'false');
+      $('#opportunityInboxTab').classList.add('active');
+      $('#opportunityInboxTab').setAttribute('aria-selected', 'true');
+      $('#opportunityInboxTab').setAttribute('aria-controls', 'panel-opportunity-detail');
+      loadOpportunityDetail();
+    } else {
+      if (requestedTab === 'opportunity-inbox') {
+        restoreInboxSnapshot();
+        sessionStorage.removeItem('refreshInboxOnReturn');
+      }
+      if (requestedTab === 'post-digests') {
+        const params = new URLSearchParams(location.search);
+        digestPage = Math.max(1, Number(params.get('page')) || 1);
+        if (Object.hasOwn(digestLabels, params.get('status'))) {
+          digestFilter = params.get('status');
+          $('#digestSegments').querySelectorAll('[data-digest-filter]').forEach((button) => {
+            button.setAttribute('aria-pressed', String(button.dataset.digestFilter === digestFilter));
+          });
+        }
+      }
+      if (!setActiveTab(availableTabs.has(requestedTab) ? requestedTab : 'opportunities')) setActiveTab('opportunities');
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted && state.activeTab === 'opportunity-inbox' && sessionStorage.getItem('refreshInboxOnReturn')) {
+          sessionStorage.removeItem('refreshInboxOnReturn');
+          restoreInboxScroll = window.scrollY;
+          loadOpportunities();
+        }
+      });
+    }
   </script>
 </body>
 </html>

@@ -1833,7 +1833,7 @@ async function executeCombinedCrawlEntries(req, res, runEntries) {
   }
 }
 
-app.get('/', (req, res) => {
+app.get(['/', /^\/opportunities\/[1-9]\d*\/?$/], (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'index.html'));
 });
 
