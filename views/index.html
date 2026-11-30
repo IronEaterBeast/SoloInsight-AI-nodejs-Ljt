@@ -1272,22 +1272,7 @@
     @media (max-width:720px) {
       .home-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
-  
-    /* Opportunity inbox: forum-style compact single-column list */
-    #panel-opportunity-inbox.active .inbox-workspace { display:flex; flex-direction:column; flex:1; min-height:0; gap:12px; }
-    #panel-opportunity-inbox.active .inbox-list-column { flex:1; min-height:0; }
-    #panel-opportunity-inbox.active #opportunityList { flex:1; min-height:0; overflow:auto; }
-    #panel-opportunity-inbox.active .inbox-row { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; padding:11px 10px; border-bottom:1px solid var(--line); border-radius:0; }
-    #panel-opportunity-inbox.active .inbox-title { display:block; width:100%; border:0; background:transparent; color:inherit; text-align:left; padding:0; font-weight:600; font-size:15px; line-height:1.45; }
-    #panel-opportunity-inbox.active .inbox-title:hover { color:var(--moss); }
-    #panel-opportunity-inbox.active .inbox-title[aria-current="true"] { background:transparent; color:var(--moss); }
-    #panel-opportunity-inbox.active .inbox-meta { gap:5px 12px; align-items:center; font-size:12px; }
-    #panel-opportunity-inbox.active .inbox-row-actions { margin:0; gap:6px; }
-    #panel-opportunity-inbox.active .inbox-row-actions button { padding:4px 8px; font-size:12px; }
-    #panel-opportunity-inbox.active #opportunityDetail { border:1px solid var(--line); border-inline-start:1px solid var(--line); padding:12px; max-height:42%; flex:none; }
-    #panel-opportunity-inbox.active #opportunityDetailBody { overflow:auto; min-height:0; }
-    @media (max-width:720px) { #panel-opportunity-inbox.active .inbox-meta { gap:4px 8px; } }
-</style>
+  </style>
 </head>
 <body>
   <div id="appBusyBar" role="progressbar" aria-label="正在加载" aria-hidden="true"></div>
@@ -5369,13 +5354,42 @@ uniqueLinks`;
       return `<article class="inbox-row" data-opportunity-id="${id}">
         <button type="button" class="secondary inbox-title" aria-controls="opportunityDetail" aria-current="${id === selectedOpportunityId}">${escapeHtml(opportunity.title || '未命名机会')}</button>
         <div class="meta inbox-meta">${grade ? `<span>${escapeHtml(grade)} 级</span>` : ''}<span>${opportunity.score_version === 3 ? '聚类得分' : '评分'} ${escapeHtml(score)}</span><span>${escapeHtml(payment)}</span><span class="inbox-reference" title="相似需求参考帖数">相似 ${escapeHtml(similar)}</span><span>${escapeHtml(source)}</span><time>${escapeHtml(formatDbTime(opportunity.created_at))}</time></div>
-        <div class="actions inbox-row-actions">
+        <div class="actions">
           ${opportunity.experiment_status ? '' : `<button type="button" class="secondary" onclick="beginExperiment(${id})">转实验</button>`}
           ${opportunity.label === 'later' ? '' : `<button type="button" class="secondary" onclick="setOpportunityLabel(${id}, 'later').catch(err => showOpportunityNotice(err.message, 'error'))">稍后</button>`}
           ${['rejected', 'ai_rejected'].includes(opportunity.label) ? '' : `<button type="button" class="secondary" onclick="openRejectOpportunityModal(${id}, 'rejected')">不适合</button>`}
         </div>
       </article>`;
     }
+
+    async function fetchOpportunityBrief(id) {
+      const [opportunity, posts, experiments] = await Promise.all([
+        api(`/api/opportunities/${id}`), api(`/api/opportunities/${id}/posts?pageSize=3`), api('/api/experiments'),
+      ]);
+      return [opportunity, posts, experiments.items.find((item) => item.opportunity_id === id)];
+    }
+
+    async function loadOpportunityDetail(id, refresh = false) {
+      const request = ++detailRequest;
+      selectedOpportunityId = id;
+      const body = $('#opportunityDetailBody');
+      if (!refresh) {
+        $('#opportunityList').querySelectorAll('.inbox-title').forEach((button) => {
+          button.setAttribute('aria-current', String(Number(button.closest('.inbox-row').dataset.opportunityId) === id));
+        });
+        body.innerHTML = '<div class="empty">正在加载详情…</div>';
+        $('#opportunityDetailNotice').style.display = 'none';
+        body.scrollTop = 0;
+      }
+      try {
+        const [opportunity, posts, experiment] = await fetchOpportunityBrief(id);
+        if (request !== detailRequest) return;
+        body.innerHTML = renderOpportunityBrief(opportunity, posts, experiment);
+      } catch (err) {
+        if (request === detailRequest) body.innerHTML = renderRetryState(`详情加载失败：${err.message}`, `loadOpportunityDetail(${id}, true)`);
+      }
+    }
+
     function compareInboxRows(a, b) {
       const gradeRank = (row) => [3, 4].includes(row.score_version) ? (row.demand_brief?.grade === 'A' ? 2 : row.demand_brief?.grade === 'B' ? 1 : 0) : 0;
       return Number(b.score_version >= 2) - Number(a.score_version >= 2)
