@@ -1029,6 +1029,16 @@ function initDb() {
       FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS post_digests (
+      post_id INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+      category TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      quote TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'unread' CHECK(status IN ('unread', 'read', 'favorite')),
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_post_digests_status_created ON post_digests(status, created_at DESC, post_id DESC);
+
     CREATE TABLE IF NOT EXISTS post_ai_analyses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       post_id INTEGER NOT NULL,
@@ -2454,6 +2464,7 @@ function resetDatabase() {
       'post_ai_opportunity_results',
       'post_ai_analyses',
       'post_opportunities',
+      'post_digests',
       'posts',
       'opportunities',
       'hard_reject_rules',
@@ -2950,6 +2961,43 @@ function addOpportunity(opportunity) {
   });
 
   return Number(info.lastInsertRowid);
+}
+
+// A digest can be superseded by a later opportunity, e.g. from manual synthesis.
+function noLinkedOpportunity(postIdSql) {
+  return `NOT EXISTS (SELECT 1 FROM post_opportunities po WHERE po.post_id = ${postIdSql})
+    AND NOT EXISTS (SELECT 1 FROM post_ai_opportunity_results r WHERE r.post_id = ${postIdSql}
+      AND r.result_status = 'accepted' AND r.opportunity_id IS NOT NULL)`;
+}
+
+function addPostDigest(postId, { category, summary, quote }) {
+  return db.prepare(`
+    INSERT INTO post_digests (post_id, category, summary, quote, created_at)
+    SELECT @postId, @category, @summary, @quote, @createdAt
+    WHERE ${noLinkedOpportunity('@postId')}
+    ON CONFLICT(post_id) DO NOTHING
+  `).run({ postId, category, summary, quote, createdAt: nowTimestamp() }).changes > 0;
+}
+
+function listPostDigests(status, page) {
+  const pageSize = 20;
+  const filter = `WHERE post_digests.status = @status AND ${noLinkedOpportunity('post_digests.post_id')}`;
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM post_digests ${filter}`).get({ status }).count;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const items = db.prepare(`
+    SELECT post_digests.*, p.title, p.url, s.name AS source_name
+    FROM post_digests JOIN posts p ON p.id = post_digests.post_id LEFT JOIN sources s ON s.id = p.source_id
+    ${filter}
+    ORDER BY post_digests.created_at DESC, post_digests.post_id DESC
+    LIMIT @pageSize OFFSET @offset
+  `).all({ status, pageSize, offset: (currentPage - 1) * pageSize });
+  return { items, total, page: currentPage, pageSize, totalPages };
+}
+
+function updatePostDigestStatus(postId, status) {
+  return db.prepare(`UPDATE post_digests SET status = ? WHERE post_id = ? AND ${noLinkedOpportunity('post_digests.post_id')}`)
+    .run(status, postId).changes > 0;
 }
 
 function addPostOpportunity(postId, opportunityId) {
@@ -5783,6 +5831,9 @@ module.exports = {
   addAiRequestLog,
   getAiEndpointStats,
   addPostOpportunity,
+  addPostDigest,
+  listPostDigests,
+  updatePostDigestStatus,
   addOpportunityVector,
   getAllOpportunityVectors,
   getOpportunities,

@@ -25,8 +25,22 @@ async function intakeSinglePost({ post, content, endpoint, briefEndpoint, rules,
     return { status: 'extraction_failed' };
   }
 
+  if (extracted.digestDiscarded) log('动态摘要校验失败，已丢弃。');
+  const result = await processPostSignals({ post, briefEndpoint, rules, rejectedSummary, sourceType, task, log, requestBrief, embed, signal, discarded: extracted.discarded });
+  if (extracted.digest && result.status !== 'accepted') {
+    task?.throwIfCanceled();
+    try {
+      if (db.addPostDigest(post.id, extracted.digest)) log('帖子摘要已加入动态。');
+    } catch (err) {
+      log(`动态摘要写入失败：${err.code || err.name}。`);
+    }
+  }
+  return result;
+}
+
+async function processPostSignals({ post, briefEndpoint, rules, rejectedSummary, sourceType, task, log, requestBrief, embed, signal, discarded }) {
   const evidence = db.getSignalCorpus(0, { postId: post.id });
-  log(`保留 ${evidence.length} 条信号，丢弃 ${extracted.discarded} 条。`);
+  log(`保留 ${evidence.length} 条信号，丢弃 ${discarded} 条。`);
   for (const row of evidence) {
     task?.throwIfCanceled();
     try { await indexSignal(row, embed); }

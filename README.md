@@ -35,6 +35,12 @@
 
 “垂直市场雷达”是独立的轻量流程：配置项目、来源页面和 CSS/XPath 链接提取规则，手动运行前先在真实 Chrome 中检查登录和访问验证，再采集以 URL 区分的 `raw item`。用户可将链接标为未阅、不重要、稍后查看、收藏或忽略，再人工归一化到 `unique_name` 并查看跨站分布。该流程当前不调用 AI，不自动判断别名，也不进入上述帖子观察池和机会入库流程。
 
+## 动态
+
+“动态”与“机会收件箱”分开。默认单帖流程在同一次信号提取响应中读取 `digest`，不会为了动态额外调用 AI。只有 `worth_reading` 为 `true`、摘要不超过 80 字且引文通过与信号相同的正文校验，才会保存动态；缺失或无效的摘要不影响信号、简报或机会入箱。已有关联机会的帖子不会再次出现在动态，即使机会是后来通过手动聚类关联的。不补跑历史帖子，不保存正文。
+
+“动态”默认显示未读，可以在未读、已读、收藏之间切换；每条展示原帖链接、来源、分类、摘要和原文引文。
+
 ## 单帖简报与聚类参考
 
 `SIGNAL_AI_ENDPOINT_ID` 和 `SIGNAL_SYNTHESIS_ENDPOINT_ID` 分别指定提取、简报端点（后者也用于手动聚类综合）；未指定取第一个可用端点。单帖和手动聚类复用需求简报格式。A 级付费引文必须匹配买方 `spend` 或 `paid_request`；未核验到付费引文但有强买方信号的单帖可判为 B，B 级的付费证据等级固定为 0，实验通过标准须检验付费意愿。
@@ -536,6 +542,7 @@ speed * 0.13 +
 | `seen_urls` | 已见 URL 记录，用于去重；通过 `status` 区分观察中和已处理，通过 `post_id` 表示是否已入库到 `posts` |
 | `posts` | 采集并入库的帖子元数据；不保存清洗正文和原始 HTML |
 | `opportunities` | 创业机会情报表，支持系统/手动来源、拒绝原因，并保存生成系统机会的 AI endpoint index、host、provider、model 和 thinking 信息 |
+| `post_digests` | 动态摘要；每帖最多一条，保存分类、摘要、引文、阅读状态与创建时间 |
 | `post_opportunities` | 帖子和机会的关联表，用于追溯每个机会来自哪些帖子 |
 | `post_ai_analyses` | 每个帖子在每个参与 endpoint 下的独立分析结论、状态和耗时 |
 | `post_ai_opportunity_results` | 每个 endpoint 返回的方向快照、统一机会关联和硬过滤原因 |
@@ -619,6 +626,8 @@ speed * 0.13 +
 | POST | `/api/crawl/all/discover` | 对所有启用源执行发现帖子 |
 | POST | `/api/crawl/all/analyze` | 对所有启用源执行分析到期帖子 |
 | GET | `/api/opportunities` | 分页获取机会情报及 `similar_post_count`；`scoreScope=current` 包含 A/B 级单帖与聚类简报及有付费证据的 V2 机会，`scoreScope=history` 为其他记录，不传则不限制 |
+| GET | `/api/post-digests` | 按 `status`（`unread` / `read` / `favorite`，默认 `unread`）和 `page` 分页查看动态 |
+| PATCH | `/api/post-digests/:postId` | 传入 `status` 更新动态状态 |
 | GET | `/api/posts/comparison` | 分页获取帖子多 API 对比列表 |
 | GET | `/api/posts/:id/comparison` | 获取单个帖子的 endpoint 分析与方向详情 |
 | POST | `/api/opportunities` | 手动新增机会，始终保留独立记录 |

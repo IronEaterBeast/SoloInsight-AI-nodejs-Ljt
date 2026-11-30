@@ -3955,6 +3955,25 @@ app.get('/api/posts/:id/comparison', (req, res) => {
   res.json(post);
 });
 
+const postDigestStatuses = ['unread', 'read', 'favorite'];
+
+app.get('/api/post-digests', (req, res) => {
+  const status = req.query.status ?? 'unread';
+  const page = Number(req.query.page ?? 1);
+  if (!postDigestStatuses.includes(status)) return badRequest(res, 'invalid digest status');
+  if (!Number.isSafeInteger(page) || page < 1) return badRequest(res, 'invalid page');
+  res.json(db.listPostDigests(status, page));
+});
+
+app.patch('/api/post-digests/:postId', (req, res) => {
+  const postId = Number(req.params.postId);
+  const status = req.body?.status;
+  if (!Number.isSafeInteger(postId) || postId < 1) return badRequest(res, 'invalid post id');
+  if (!postDigestStatuses.includes(status)) return badRequest(res, 'invalid digest status');
+  if (!db.updatePostDigestStatus(postId, status)) return res.status(404).json({ error: 'digest_not_found' });
+  res.json({ ok: true });
+});
+
 app.get('/api/opportunities', (req, res) => {
   db.expireExperiments();
   const result = db.getOpportunities({

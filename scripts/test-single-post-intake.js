@@ -4,6 +4,7 @@ process.env.DB_PATH = ':memory:';
 const app = require('../server');
 const db = require('../db');
 const { intakeSinglePost } = require('../singlePostIntake');
+const { validateSignals } = require('../signalExtractor');
 const { normalizeClusterAnalysis } = require('../ai');
 const { DAY, weekKey } = require('../signalClusters');
 const { getSimilarDemandReferences } = require('../signalReferences');
@@ -13,6 +14,8 @@ const pain = { type: 'pain', side: 'buyer', role: '网店店主', task: '核对�
 const paid = { ...pain, type: 'spend', severity: 0, quote: '我已经付了 50 元请人帮忙。' };
 const weak = { ...pain, severity: 1 };
 const seller = { ...paid, side: 'seller', quote: '我提供核对账单服务，每月 50 元。' };
+const digest = { worth_reading: true, category: '价格与成本变化', summary: '平台加收手续费。', quote: '平台从今天起加收 2% 手续费。' };
+const { worth_reading, ...digestFields } = digest;
 const endpoint = { id: 'mock', model: 'mock' };
 
 async function main() {
@@ -28,6 +31,10 @@ async function main() {
     return response.json();
   };
 
+  const digestList = (status = 'unread') => get(`/post-digests?status=${status}`);
+  const setDigestStatus = (postId, status) => fetch(`${base}/api/post-digests/${postId}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
+  });
   let extractions = 0, briefs = 0;
   const logs = [];
   const add = (source, name) => db.addPost(source.id, `https://fixture.test/${name}`, name, 0, 'pending', false);
@@ -44,9 +51,17 @@ async function main() {
           pass_criteria: '一笔付费订单', stop_condition: '没有订单', days: 1, budget: 0 } }) };
     }, ...extra });
 
+  const inputWithDigest = (post, signals, rawDigest) => input(post, signals, {
+    extract: async () => {
+      extractions++;
+      const content = [...signals.map((item) => item.quote), '平台从今天起加收 ２％ 手续费。'].join(' ');
+      return { ...validateSignals({ signals, digest: rawDigest }, content, { strict: true }), model: endpoint.model };
+    },
+  });
+
   try {
     const strongPost = add(sourceA, '强信号原帖');
-    const strongInput = input(strongPost, [pain, seller]);
+    const strongInput = inputWithDigest(strongPost, [pain, seller], digest);
     const [accepted, duplicate] = await Promise.all([intakeSinglePost(strongInput), intakeSinglePost(strongInput)]);
     assert.equal(accepted.status, 'accepted');
     assert.equal(duplicate.status, 'already_attempted');
@@ -70,7 +85,7 @@ async function main() {
     assert.ok(logs.some((line) => line.includes('无买方信号')));
 
     const paidPost = add(sourceB, '付费原帖');
-    const paymentResult = await intakeSinglePost(input(paidPost, [paid, pain]));
+    const paymentResult = await intakeSinglePost(inputWithDigest(paidPost, [paid, pain], { ...digest, quote: '虚构引文' }));
     assert.equal(paymentResult.status, 'accepted');
     assert.equal((await get(`/opportunities/${paymentResult.opportunityId}`)).demand_brief.grade, 'A');
     assert.deepEqual((await inbox()).items.map((row) => row.id), [paymentResult.opportunityId, id]);
@@ -97,6 +112,29 @@ async function main() {
     assert.equal((await intakeSinglePost(failedInput)).status, 'already_attempted');
     assert.equal(failedAttempts, 1);
 
+    assert.deepEqual((await digestList()).items, []);
+    const digestPost = add(sourceA, '动态原帖');
+    const digestInput = inputWithDigest(digestPost, [], digest);
+    assert.equal((await intakeSinglePost(digestInput)).status, 'weak');
+    assert.equal((await intakeSinglePost(digestInput)).status, 'already_attempted');
+    assert.equal(extractions, 5);
+    assert.equal(briefs, 2);
+    const [row] = (await digestList()).items;
+    assert.deepEqual([row.post_id, row.title, row.url, row.source_name, row.category, row.summary, row.quote],
+      [digestPost.id, digestPost.title, digestPost.url, '甲来源', digest.category, digest.summary, digest.quote]);
+    assert.equal((await setDigestStatus(digestPost.id, 'invalid')).status, 400);
+    assert.equal((await setDigestStatus(strongPost.id, 'read')).status, 404);
+    for (const status of ['read', 'favorite', 'unread']) {
+      assert.equal((await setDigestStatus(digestPost.id, status)).status, 200);
+      assert.deepEqual((await digestList(status)).items.map((item) => item.post_id), [digestPost.id]);
+    }
+
+    const optOutPost = add(sourceA, '不值得读原帖');
+    assert.equal((await intakeSinglePost(inputWithDigest(optOutPost, [], { ...digest, worth_reading: false }))).status, 'weak');
+    assert.equal(db.addPostDigest(digestPost.id, digestFields), false);
+    assert.equal(db.addPostDigest(strongPost.id, digestFields), false);
+    assert.deepEqual((await digestList()).items.map((item) => item.post_id), [digestPost.id]);
+
     if (process.argv.includes('--browser')) {
       const { chromium } = require('playwright');
       const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
@@ -112,6 +150,18 @@ async function main() {
           assert.match(await summary.textContent(), /此前 2 篇帖子 \/ 2 个来源.*其中 1 篇含付费表述/);
           await summary.click();
           assert.equal(await page.locator('.demand-references').getByRole('link', { name: paidPost.title }).getAttribute('href'), paidPost.url);
+          await page.locator('#postDigestsTab').click();
+          const card = page.locator(`.digest-card[data-post-id="${digestPost.id}"]`);
+          assert.equal(await card.getByRole('link', { name: digestPost.title }).getAttribute('href'), digestPost.url);
+          assert.equal(await card.locator('blockquote').textContent(), digest.quote);
+          await card.getByRole('button', { name: '标为已读' }).click();
+          await page.getByText('暂无未读动态').waitFor();
+          await page.locator('#digestSegments').getByRole('button', { name: '已读' }).click();
+          await card.getByRole('button', { name: '收藏' }).click();
+          await page.getByText('暂无已读动态').waitFor();
+          await page.locator('#digestSegments').getByRole('button', { name: '收藏' }).click();
+          await card.getByRole('button', { name: '标为未读' }).click();
+          await page.getByText('暂无收藏动态').waitFor();
           await page.locator('[data-tab="signal-clusters"]').click();
           await page.getByRole('button', { name: '手动综合高分聚类' }).waitFor();
           assert.equal(await page.getByRole('button', { name: '更新聚类' }).count(), 0);
@@ -119,8 +169,15 @@ async function main() {
         }
       } finally { await browser.close(); }
     }
+    const invalidPost = add(sourceA, '无有效摘要原帖');
+    assert.equal((await intakeSinglePost(inputWithDigest(invalidPost, [weak], { ...digest, quote: '虚构引文' }))).status, 'weak');
+    assert.equal(db.getSignalCorpus(0, { postId: invalidPost.id }).length, 1);
+    assert.deepEqual((await digestList()).items.map((item) => item.post_id), [digestPost.id]);
+    db.addPostOpportunity(digestPost.id, id);
+    assert.deepEqual((await digestList()).items, []);
+    assert.equal((await setDigestStatus(digestPost.id, 'read')).status, 404);
   } finally { server.close(); }
-  console.log('Single-post intake, request limits and live reference assertions passed.');
+  console.log('Single-post intake, request limits, dynamic feed and live reference assertions passed.');
 }
 
 main().catch((err) => { console.error(err); process.exitCode = 1; });

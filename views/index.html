@@ -1258,6 +1258,9 @@
     .inbox-row:hover, .inbox-row:focus-within { background:rgba(127,112,79,.09); }
     .inbox-title { text-align:left; white-space:normal; overflow-wrap:anywhere; }
     .inbox-title[aria-current="true"] { background:var(--moss); color:white; }
+    .digest-card { border-top:1px solid var(--line); padding:16px 0; overflow-wrap:anywhere; }
+    .digest-card h3 { margin:0 0 6px; }
+    .digest-card blockquote { margin:8px 0 12px; padding-left:12px; border-left:3px solid var(--line); }
     .inbox-meta { display:flex; gap:8px 16px; flex-wrap:wrap; }
     .inbox-reference { border:1px solid currentColor; border-radius:4px; padding:0 5px; white-space:nowrap; }
     .demand-references summary { cursor:pointer; }
@@ -1286,6 +1289,7 @@
     <nav class="tabs" role="tablist" aria-label="主要功能">
       <button class="tab active" data-tab="opportunities" role="tab" aria-selected="true">首页</button>
       <button class="tab" id="opportunityInboxTab" data-tab="opportunity-inbox" role="tab" aria-selected="false" aria-controls="panel-opportunity-inbox">机会收件箱</button>
+      <button class="tab" id="postDigestsTab" data-tab="post-digests" role="tab" aria-selected="false" aria-controls="panel-post-digests">动态</button>
       <button class="tab" data-tab="signal-clusters" role="tab" aria-selected="false">本周聚类</button>
       <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
@@ -1405,6 +1409,25 @@
           <div id="opportunityDetailNotice" class="notice"></div>
           <div id="opportunityDetailBody" aria-live="polite"><div class="empty">尚未选择机会</div></div>
         </section>
+      </div>
+    </section>
+
+    <section id="panel-post-digests" class="panel" role="tabpanel" aria-labelledby="postDigestsTab">
+      <div class="section">
+        <h2>动态</h2>
+        <p class="meta">值得了解、未进入机会收件箱的帖子摘要。</p>
+        <div class="actions inbox-segments" id="digestSegments" role="group" aria-label="动态状态">
+          <button type="button" class="secondary" data-digest-filter="unread" aria-pressed="true">未读</button>
+          <button type="button" class="secondary" data-digest-filter="read" aria-pressed="false">已读</button>
+          <button type="button" class="secondary" data-digest-filter="favorite" aria-pressed="false">收藏</button>
+        </div>
+        <div id="digestNotice" role="status"></div>
+        <div id="digestList" aria-live="polite"></div>
+        <div class="pagination">
+          <button type="button" class="secondary" id="digestPrev" disabled>上一页</button>
+          <span id="digestPageInfo" class="meta"></span>
+          <button type="button" class="secondary" id="digestNext" disabled>下一页</button>
+        </div>
       </div>
     </section>
 
@@ -2454,6 +2477,7 @@
           })
           .catch((err) => console.error(err));
       }
+      if (tab === 'post-digests') loadPostDigests();
       if (tab === 'signal-clusters') loadSignalClusters();
       if (tab === 'radar') {
         loadRadarProjects().catch((err) => showRadarNotice(`加载雷达项目失败：${err.message}`, 'error'));
@@ -6955,6 +6979,79 @@ uniqueLinks`;
       if (action === 'analyze' || action === 'discover') return runHomeCrawl(action, button);
       loadDailyWorkflowSummary();
     });
+    const digestLabels = { unread: '未读', read: '已读', favorite: '收藏' };
+    let digestFilter = 'unread';
+    let digestPage = 1;
+    let digestRequest = 0;
+
+    async function loadPostDigests(page = digestPage) {
+      digestPage = page;
+      const request = ++digestRequest;
+      const list = $('#digestList');
+      list.textContent = '加载中…';
+      list.setAttribute('aria-busy', 'true');
+      $('#digestPageInfo').textContent = '';
+      $('#digestPrev').disabled = $('#digestNext').disabled = true;
+      try {
+        const data = await api(`/api/post-digests?status=${digestFilter}&page=${page}`);
+        if (request !== digestRequest) return;
+        digestPage = data.page;
+        $('#digestPageInfo').textContent = `${data.page} / ${data.totalPages} 页 · 共 ${data.total} 条`;
+        $('#digestPrev').disabled = data.page <= 1;
+        $('#digestNext').disabled = data.page >= data.totalPages;
+        list.innerHTML = data.items.map((item) => {
+          const title = escapeHtml(item.title || '未命名帖子');
+          const heading = /^https?:\/\//i.test(item.url || '')
+            ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title;
+          const actions = Object.entries(digestLabels).filter(([key]) => key !== item.status)
+            .map(([key, label]) => `<button type="button" class="secondary" data-digest-status="${key}">${key === 'favorite' ? label : `标为${label}`}</button>`).join('');
+          return `<article class="digest-card" data-post-id="${Number(item.post_id)}">
+            <h3>${heading}</h3>
+            <div class="meta inbox-meta"><span>${escapeHtml(item.category)}</span><span>${escapeHtml(item.source_name || '未知来源')}</span><time>${escapeHtml(formatDbTime(item.created_at))}</time></div>
+            <p>${escapeHtml(item.summary)}</p>
+            <blockquote class="meta">${escapeHtml(item.quote)}</blockquote>
+            <div class="actions">${actions}</div>
+          </article>`;
+        }).join('') || `<div class="empty">暂无${digestLabels[digestFilter]}动态</div>`;
+      } catch (err) {
+        if (request === digestRequest) list.textContent = `加载动态失败：${err.message}`;
+      } finally {
+        if (request === digestRequest) list.setAttribute('aria-busy', 'false');
+      }
+    }
+
+    $('#digestSegments').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-digest-filter]');
+      if (!button || button.dataset.digestFilter === digestFilter) return;
+      digestFilter = button.dataset.digestFilter;
+      $('#digestNotice').textContent = '';
+      $('#digestSegments').querySelectorAll('[data-digest-filter]').forEach((item) => {
+        item.setAttribute('aria-pressed', String(item === button));
+      });
+      loadPostDigests(1);
+    });
+    $('#digestPrev').addEventListener('click', () => loadPostDigests(digestPage - 1));
+    $('#digestNext').addEventListener('click', () => loadPostDigests(digestPage + 1));
+    $('#digestList').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-digest-status]');
+      if (!button) return;
+      const card = button.closest('[data-post-id]');
+      const buttons = card.querySelectorAll('button');
+      buttons.forEach((item) => { item.disabled = true; });
+      $('#digestNotice').textContent = '';
+      try {
+        await api(`/api/post-digests/${card.dataset.postId}`, {
+          method: 'PATCH', body: JSON.stringify({ status: button.dataset.digestStatus }),
+        });
+        if (state.activeTab === 'post-digests') await loadPostDigests();
+      } catch (err) {
+        if (card.isConnected) {
+          $('#digestNotice').textContent = `更新动态失败：${err.message}`;
+          buttons.forEach((item) => { item.disabled = false; });
+        }
+      }
+    });
+
     $('#inboxSegments').addEventListener('click', (event) => {
       const button = event.target.closest('[data-inbox]');
       if (!button) return;
