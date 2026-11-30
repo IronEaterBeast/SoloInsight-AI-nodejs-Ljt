@@ -8,8 +8,8 @@ function gradeDemand(signals, { minPosts, minSources }) {
   if (!signals.length || !signals.every(isBuyer)) return null;
   const posts = new Set(signals.map((row) => row.post_id)).size;
   const sources = new Set(signals.map((row) => row.source_id).filter((id) => id != null)).size;
-  return signals.some(isPaymentSignal) ? (posts >= minPosts && sources >= minSources ? 'A' : null)
-    : posts >= 3 && signals.reduce((sum, row) => sum + severityOf(row), 0) / signals.length >= 2 ? 'B' : null;
+  if (posts >= minPosts && sources >= minSources && signals.some(isPaymentSignal)) return 'A';
+  return posts >= 3 && signals.reduce((sum, row) => sum + severityOf(row), 0) / signals.length >= 2 ? 'B' : null;
 }
 
 function clusterOptions(config, now = Date.now()) {

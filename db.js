@@ -3067,6 +3067,10 @@ function getOpportunities(filters = {}) {
     params.label = String(filters.label);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  // Apply grade priority before paginating the current inbox.
+  const gradeOrder = filters.scoreScope === 'current' ? `
+    CASE json_extract(CASE WHEN score_version IS 3 AND json_valid(demand_brief) THEN demand_brief END, '$.grade')
+      WHEN 'A' THEN 2 WHEN 'B' THEN 1 ELSE 0 END DESC,` : '';
   const total = db
     .prepare(`SELECT COUNT(*) AS count FROM opportunities ${whereSql}`)
     .get(params).count;
@@ -3117,7 +3121,7 @@ function getOpportunities(filters = {}) {
         SUBSTR(COALESCE(rejection_reason, ''), 1, 120) AS rejection_reason_preview
       FROM opportunities
       ${whereSql}
-      ORDER BY (score_version IS 3 OR score_version IS 2) DESC, overall_score DESC, created_at DESC, id DESC
+      ORDER BY (score_version IS 3 OR score_version IS 2) DESC, ${gradeOrder} overall_score DESC, created_at DESC, id DESC
       LIMIT @limit OFFSET @offset
     `)
     .all(params);

@@ -5061,7 +5061,7 @@ uniqueLinks`;
             <div><strong>现在怎么凑合：</strong>${escapeHtml(brief.current_workaround)}</div>
             <div><strong>发生频率：</strong>${escapeHtml(brief.frequency)}</div>
             <div><strong>结论：</strong>${escapeHtml(({ validate: '验证', watch: '观察', drop: '放弃' })[brief.verdict.decision])} · ${escapeHtml(brief.verdict.reason)}</div>
-            <div>${escapeHtml(brief.grade)} 级 · ${brief.grade === 'B' ? '无付费证据，待验证' : `付费证据 ${escapeHtml(paymentLevel)} 级`}</div>
+            <div>${escapeHtml(brief.grade)} 级 · ${brief.grade === 'B' ? '付费意愿待验证' : `付费证据 ${escapeHtml(paymentLevel)} 级`}</div>
           </div>` : `<div class="decision-one-line">
             <div><strong>付费方：</strong>${escapeHtml(opportunity.target_user || '未记录')}</div>
             <div><strong>痛点：</strong>${escapeHtml(opportunity.pain_point || '未记录')}</div>
@@ -5307,7 +5307,7 @@ uniqueLinks`;
       const source = opportunity.posts?.find((post) => post.source_name)?.source_name
         || (opportunity.origin_type === 'manual' ? '手动录入' : opportunity.source_type || '未知来源');
       const score = opportunity.overall_score == null ? '—' : `${opportunity.overall_score}${opportunity.score_version >= 2 ? '' : '（旧版）'}`;
-      const payment = opportunity.demand_brief?.grade === 'B' ? '无付费证据，待验证'
+      const payment = opportunity.demand_brief?.grade === 'B' ? '付费意愿待验证'
         : opportunity.payment_evidence_level == null ? '付费证据 —' : `付费证据 ${opportunity.payment_evidence_level} 级`;
       return `<article class="inbox-row" data-opportunity-id="${id}">
         <button type="button" class="secondary inbox-title" aria-controls="opportunityDetail" aria-current="${id === selectedOpportunityId}">${escapeHtml(opportunity.title || '未命名机会')}</button>
@@ -5349,7 +5349,9 @@ uniqueLinks`;
     }
 
     function compareInboxRows(a, b) {
+      const gradeRank = (row) => row.score_version === 3 ? (row.demand_brief?.grade === 'A' ? 2 : row.demand_brief?.grade === 'B' ? 1 : 0) : 0;
       return Number(b.score_version >= 2) - Number(a.score_version >= 2)
+        || gradeRank(b) - gradeRank(a)
         || (b.overall_score ?? -Infinity) - (a.overall_score ?? -Infinity)
         || b.created_at - a.created_at || b.id - a.id;
     }
@@ -6793,7 +6795,7 @@ uniqueLinks`;
         const resultLabels = { running: '处理中', failed: '综合失败', filtered: '已过滤', accepted: '已关联机会', no_opportunity: '未产出机会' };
         $('#signalClusterList').innerHTML = data.items.map((item) => `<article class="help-box">
           <strong>${escapeHtml(item.role)} · ${escapeHtml(item.task)}</strong>
-          <div class="meta">${item.score} 分 · ${item.evidence_count} 条买方证据 · ${item.post_count} 篇买方帖子 · ${item.sources.length} 个来源 · ${item.grade === 'B' ? 'B 级：无付费证据，待验证' : item.grade === 'A' ? 'A 级：有付费信号' : '未达到门槛'}</div>
+          <div class="meta">${item.score} 分 · ${item.evidence_count} 条买方证据 · ${item.post_count} 篇买方帖子 · ${item.sources.length} 个来源 · ${item.grade === 'B' ? 'B 级：付费意愿待验证' : item.grade === 'A' ? 'A 级：有付费信号' : '未达到门槛'}</div>
           ${item.verdict ? `<div class="meta">${escapeHtml(item.verdict.reason)}</div>` : ''}
           <div class="meta">${item.sources.map((source) => `${escapeHtml(source.name || source.source_id)}：${source.post_count} 篇`).join('；')}</div>
           <ul>${item.evidence.map((row) => `<li>${escapeHtml(row.quote)} <span class="meta">${escapeHtml(row.source_name || '')} · ${escapeHtml(row.title || '')} (#${row.post_id})</span></li>`).join('')}</ul>

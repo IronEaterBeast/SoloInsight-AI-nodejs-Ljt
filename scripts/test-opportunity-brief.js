@@ -56,6 +56,16 @@ async function main() {
     assert.equal(historyPage.total, 2);
     assert.deepEqual(new Set((await get('/api/opportunities?scoreScope=history')).items.map((row) => row.id)), new Set([history, noPayment]));
     assert.equal((await get('/api/opportunities')).total, 3);
+
+    const addCluster = (grade, score) => db.addOpportunity({ title: grade + score, score_version: 3, overall_score: score, demand_brief: { grade } });
+    const bHigh = addCluster('B', 40);
+    const aLow = addCluster('A', 10);
+    const aHigh = addCluster('A', 20);
+    const bLow = addCluster('B', 30);
+    const first = await get('/api/opportunities?scoreScope=current&pageSize=2&page=1');
+    const second = await get('/api/opportunities?scoreScope=current&pageSize=2&page=2');
+    assert.deepEqual(first.items.map((row) => row.id), [aHigh, aLow]);
+    assert.deepEqual(second.items.map((row) => row.id), [bHigh, bLow]);
   } finally {
     server.close();
   }

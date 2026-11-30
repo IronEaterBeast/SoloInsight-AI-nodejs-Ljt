@@ -4487,6 +4487,7 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
   clusterBusy = true;
   try {
     const rules = db.getActiveHardRejectRules();
+    const rejectedSummary = db.getRejectedSummary();
     for (const item of targets) {
       const members = db.getSignalsByIds(item.signal_ids);
       if (members.length !== item.signal_ids.length || gradeDemand(members, grading) !== item.grade || !db.claimSignalCluster(week, item.anchor)) continue;
@@ -4494,7 +4495,7 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
         const evidence = selectEvidence(members);
         const sellers = db.getSignalsByIds(item.seller_signal_ids || []).filter((row) => row.side === 'seller').slice(0, 5);
         const content = [...evidence, ...sellers].map(({ post_id, type, side, role, task, severity, tried, quote }) => ({ post_id, type, side, role, task, severity, tried, quote }));
-        const response = await analyzePost(`${item.role}：${item.task}`, content, '', 'unknown', undefined, undefined, endpoint.id, { cluster: true, grade: item.grade });
+        const response = await analyzePost(`${item.role}：${item.task}`, content, rejectedSummary, 'unknown', undefined, undefined, endpoint.id, { cluster: true, grade: item.grade });
         if (!response.analysis) { db.finishSignalCluster(week, item.anchor, 'failed'); continue; }
         const direction = response.analysis;
         const painQuote = direction.pain_evidence_quote;
@@ -4505,7 +4506,7 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
             .map((row) => assessPaymentEvidence(direction, row.quote)).find((row) => row.payment_evidence_level > 0);
         const keywords = getHardRejectKeywords(direction, rules);
         const plan = direction.experiment_plan;
-        const paymentTest = plan && /付费|付款|下单|预购|订金|定金|支付|\b(?:pay|paid|payment|purchase|preorder|deposit)\b/i.test(plan.pass_criteria);
+        const paymentTest = plan && /付费|付款|下单|预购|订金|定金|支付|预付|购买|订购|预订|买单|付钱|愿意花钱|\b(?:pay|paid|payment|purchase|preorder|deposit)\b/i.test(plan.pass_criteria);
         if (!payment || !plan || (item.grade === 'B' && !paymentTest) || direction.prohibited_single_upstream || keywords.length) {
           db.finishSignalCluster(week, item.anchor, 'filtered'); continue;
         }
