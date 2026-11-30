@@ -564,11 +564,15 @@ speed * 0.13 +
 - `evidence`
 - `business_model`
 - `risk_points`
+- `existing_alternatives`：只记录原文提及的现有替代产品或服务及明确给出的价格，无则为 `未提及`。
+- `where_to_find`：只记录原文支持的目标人群社区或渠道，无法确定则为 `未知`。
 - `next_validation_steps`
 - `label`
 - `created_at`
 
 `next_validation_steps` 使用 JSON 字符串存储。历史扩展列和评分列继续保留，避免破坏已有数据库。
+
+机会详情采用决策简报：先看付费场景、评分与付费证据等级，再看原文引文、去重后的帖子与采集源数、替代品和下一步实验。方案、商业模式、时机和风险是 AI 推断，新分析各限 60 字；详见默认折叠的补充信息。历史记录不回填，缺少新字段时显示 `-`。
 
 ## API 接口
 
@@ -618,7 +622,7 @@ speed * 0.13 +
 | GET | `/api/posts/comparison` | 分页获取帖子多 API 对比列表 |
 | GET | `/api/posts/:id/comparison` | 获取单个帖子的 endpoint 分析与方向详情 |
 | POST | `/api/opportunities` | 手动新增机会，始终保留独立记录 |
-| GET | `/api/opportunities/:id` | 获取机会详情 |
+| GET | `/api/opportunities/:id` | 获取机会详情，含全部关联帖子的 `post_count`、不同采集源的 `source_count` 和 `discovered_by_apis` |
 | GET | `/api/opportunities/:id/posts` | 分页获取某个机会关联的来源帖子 |
 | POST | `/api/opportunities/:id/label` | 更新机会标签；标记为 `rejected` 时可传 `reason` |
 | GET | `/api/stats` | 获取统计数据 |

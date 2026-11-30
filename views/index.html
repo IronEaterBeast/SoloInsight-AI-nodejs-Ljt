@@ -1172,6 +1172,25 @@
     .daily-task-log { display:grid; gap:4px; margin-top:8px; max-height:116px; overflow:auto; color:var(--muted); font-size:12px; line-height:1.45; }
     .daily-task-log:empty { display:none; }
     .daily-task-log .log-line { overflow-wrap:anywhere; }
+    .decision-brief { display:grid; gap:18px; padding:20px; }
+    .decision-hero h2 { margin:5px 0 10px; font-size:24px; line-height:1.25; }
+    .decision-one-line { margin:0; line-height:1.7; }
+    .decision-score { display:flex; align-items:center; gap:12px; margin-top:14px; }
+    .decision-score strong { font-size:22px; color:var(--moss); }
+    .decision-section blockquote { margin:0; padding:10px 12px; border-inline-start:3px solid var(--moss); background:rgba(127,112,79,.08); line-height:1.6; white-space:pre-wrap; }
+    .decision-section { display:grid; gap:10px; }
+    .decision-section h3 { margin:0; font-size:16px; }
+    .decision-metrics { display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--muted); }
+    .decision-metrics strong { color:var(--ink); }
+    .decision-posts { display:grid; gap:7px; }
+    .decision-posts > div { display:flex; justify-content:space-between; gap:10px; overflow-wrap:anywhere; }
+    .decision-posts > div > span { color:var(--muted); max-width:40%; }
+    .decision-actions { align-items:center; }
+    .decision-more { position:relative; }
+    .decision-more summary, .ai-inference summary { cursor:pointer; color:var(--muted); padding:8px 2px; }
+    .decision-more .actions { padding:8px 0; }
+    .ai-inference { border-top:1px solid var(--line); padding-top:8px; }
+    #opportunityPostsModal.active { z-index:1001; }
     @media (max-width:720px) { .workflow-status { grid-template-columns:1fr; } .workflow-next-action { justify-content:stretch; flex-direction:column; align-items:stretch; } .workflow-status-metrics strong { font-size:20px; } }
     @media (max-width: 720px) {
       header { padding-top: 24px; }
@@ -4864,35 +4883,10 @@ uniqueLinks`;
       }
     }
 
-    function renderOpportunityPosts(opportunity) {
-      const posts = Array.isArray(opportunity.posts) ? opportunity.posts : [];
-      if (!posts.length) {
-        return '<div class="meta">来源帖子：暂无关联记录</div>';
-      }
-
-      const total = Number(opportunity.post_count || posts.length);
-      return `<div>
-        <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
-          <div class="meta">来源帖子：${escapeHtml(total)} 条，显示最新 ${escapeHtml(posts.length)} 条</div>
-          <button class="secondary" onclick="openOpportunityPostsModal(${opportunity.id})">查看全部来源帖子</button>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>标题</th>
-              <th>采集源</th>
-              <th>时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${posts.map((post) => `<tr>
-              <td><a href="${escapeHtml(post.url)}" target="_blank" rel="noreferrer">${escapeHtml(post.title || post.url)}</a></td>
-              <td>${escapeHtml(post.source_name || '-')}</td>
-              <td>${escapeHtml(formatDbTime(post.crawled_at))}</td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>`;
+    function renderOriginalPostLink(post) {
+      const text = escapeHtml(post.title || post.url || '-');
+      if (!/^https?:\/\//i.test(post.url || '')) return `<div class="meta">${text}</div>`;
+      return `<a href="${escapeHtml(post.url)}" target="_blank" rel="noreferrer">${text}</a>`;
     }
 
     async function copyOpportunityValidationPlan(id) {
@@ -4933,8 +4927,34 @@ uniqueLinks`;
       }
     }
 
-    async function loadValidationLogs(id) { const container = document.getElementById('validation-logs-' + id); if (!container) return; try { const logs = await api('/api/opportunities/' + id + '/validation-logs'); container.innerHTML = logs.length ? '<div class="summary"><strong>验证记录</strong></div>' + logs.map((log) => '<div class="help-box"><div class="meta">' + escapeHtml(formatDbTime(log.created_at)) + (log.outcome ? ' | ' + escapeHtml(log.outcome) : '') + '</div><div class="summary">' + escapeHtml(log.note) + '</div></div>').join('') : ''; } catch (err) { container.innerHTML = '<div class="meta">验证记录加载失败</div>'; } }
-    async function addValidationCheckin(id) { const note = prompt('记录验证行动与证据（不能为空）：'); if (!note || !note.trim()) return; const outcome = prompt('结果或下一步（可选）：') || ''; try { await api('/api/opportunities/' + id + '/validation-logs', { method: 'POST', body: JSON.stringify({ note: note.trim(), outcome }) }); await loadValidationLogs(id); showSettingsNotice('验证记录已保存。'); } catch (err) { showSettingsNotice('保存验证记录失败：' + err.message, 'error'); } }
+    async function loadValidationLogs(id, container) {
+      try {
+        const logs = await api(`/api/opportunities/${id}/validation-logs`);
+        container.innerHTML = logs.map((log) => `<div class="help-box">
+          <div class="meta">${escapeHtml(formatDbTime(log.created_at))}${log.outcome ? ` | ${escapeHtml(log.outcome)}` : ''}</div>
+          <div class="summary">${escapeHtml(log.note)}</div>
+        </div>`).join('') || '<div class="meta">暂无验证记录</div>';
+      } catch (err) {
+        container.innerHTML = '<div class="meta">验证记录加载失败</div>';
+      }
+    }
+
+    async function addValidationCheckin(id) {
+      const note = prompt('记录验证行动与证据（不能为空）：');
+      if (!note?.trim()) return;
+      const outcome = prompt('结果或下一步（可选）：') || '';
+      try {
+        await api(`/api/opportunities/${id}/validation-logs`, {
+          method: 'POST', body: JSON.stringify({ note: note.trim(), outcome }),
+        });
+        for (const container of document.querySelectorAll(`details[open] .validation-log-list[data-opportunity-id="${id}"]`)) {
+          await loadValidationLogs(id, container);
+        }
+        showOpportunityNotice('验证记录已保存。');
+      } catch (err) {
+        showOpportunityNotice('保存验证记录失败：' + err.message, 'error');
+      }
+    }
 
     function renderExperimentPlan(plan) {
       if (!plan) return '<div class="meta">实验计划不可用</div>';
@@ -4975,6 +4995,7 @@ uniqueLinks`;
       try {
         await api(`/api/opportunities/${id}/experiment`, { method: 'POST', body: JSON.stringify({ plan }) });
         await loadOpportunities(state.opportunityPage);
+        if (state.comparisonOpportunityId === id) await renderComparisonOpportunityModal(id, { showLoading: false });
       } catch (err) { showOpportunityNotice(err.message, 'error'); }
     }
 
@@ -4984,10 +5005,11 @@ uniqueLinks`;
       try {
         await api(`/api/opportunities/${id}/experiment/conclude`, { method: 'POST', body: JSON.stringify({ status, note }) });
         await loadOpportunities(state.opportunityPage);
+        if (state.comparisonOpportunityId === id) await renderComparisonOpportunityModal(id, { showLoading: false });
       } catch (err) { showOpportunityNotice(err.message, 'error'); await loadActiveExperiments(); }
     }
 
-    function renderOpportunityCard(opportunity) {
+    function renderOpportunityBrief(opportunity, posts, experiment) {
       const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
       const label = opportunity.label || 'pending';
       const originType = opportunity.origin_type === 'manual' ? 'manual' : 'system';
@@ -4996,51 +5018,69 @@ uniqueLinks`;
         || String(opportunity.ai_model || '').trim()
         || String(opportunity.ai_thinking_type || '').trim()
         || String(opportunity.ai_base_url_host || '').trim();
-      const labelButtons = [
-        ['pending', '待查看', 'secondary'],
-        ['focus', '重点关注', ''],
-        ['consider', '可以考虑', 'secondary'],
-        ['later', '稍后再看', 'secondary'],
+      const score = opportunity.overall_score ?? '-';
+      const paymentLevel = opportunity.payment_evidence_level;
+      const plan = experiment?.plan || opportunity.experiment_plan;
+      const experimentStatus = experiment?.status;
+      const { id } = opportunity;
+      const isRejected = ['rejected', 'ai_rejected'].includes(label);
+      const moreLabels = [
+        ['pending', '待查看', 'secondary'], ['focus', '重点关注', ''], ['consider', '可以考虑', 'secondary'],
         ['ai_rejected', 'AI筛选后不合适', 'danger'],
-        ['rejected', '不适合', 'danger'],
       ].filter(([itemLabel]) => itemLabel !== label);
 
-      setTimeout(() => loadValidationLogs(opportunity.id), 0);
-      return `<article class="card" id="opportunity-${opportunity.id}">
-        <div class="meta">${escapeHtml(opportunity.opportunity_type || '其他')} | ${escapeHtml(opportunity.source_type || 'unknown')}</div>
-        <h3>${escapeHtml(opportunity.title || '未命名机会')}</h3>
-        <div class="meta">来源类型：<span class="origin-badge ${originBadgeClass(originType)}">${escapeHtml(formatOpportunityOrigin(originType))}</span></div>
-        <div class="meta">标签：${escapeHtml(opportunityLabelText[label] || label)}</div>
-        <div class="summary"><strong>证据：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
-        <div class="summary"><strong>目标用户：</strong>${escapeHtml(opportunity.target_user || '-')}</div>
-        <div class="summary"><strong>痛点：</strong>${escapeHtml(opportunity.pain_point || '-')}</div>
-        <div class="summary"><strong>方案：</strong>${escapeHtml(opportunity.solution || '-')}</div>
-        <div class="summary"><strong>时机：</strong>${escapeHtml(opportunity.why_now || '-')}</div>
-        <div class="summary"><strong>商业模式：</strong>${escapeHtml(opportunity.business_model || '-')}</div>
-        ${originType === 'system' && hasAiAttribution
-          ? `<div class="meta">生成 AI：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} | host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>`
-          : originType === 'manual'
-            ? '<div class="meta">生成方式：手动录入</div>'
-            : ''}
-        ${(opportunity.discovered_by_apis || []).length
-          ? `<div class="meta">发现 API：${opportunity.discovered_by_apis.map((apiItem) => `<span class="skill">${escapeHtml(apiItem.ai_provider || apiItem.endpoint_id)} / ${escapeHtml(apiItem.ai_model || '-')}</span>`).join(' ')}</div>`
-          : ''}
-        ${opportunity.manual_notes ? `<div class="summary manual-note"><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</div>` : ''}
-        <div class="risk"><strong>风险：</strong>${escapeHtml(opportunity.risk_points || '暂无风险描述')}</div>
-        ${opportunity.score_version === 2 ? `<div class="summary"><strong>评分 V2：${escapeHtml(opportunity.overall_score)} / 10</strong> · 付费证据 ${escapeHtml(opportunity.payment_evidence_level)} 级：${escapeHtml(opportunity.payment_evidence_quote || '')}</div>` : opportunity.overall_score != null ? `<div class="meta">旧版评分：${escapeHtml(opportunity.overall_score)}</div>` : ''}
-        ${opportunity.experiment_plan ? `<div class="summary">${renderExperimentPlan(opportunity.experiment_plan)}</div>` : `<div class="summary"><strong>历史验证动作：</strong>${steps.length ? steps.map(escapeHtml).join('；') : '-'}</div>`}
-        <div class="validation-log-list" id="validation-logs-${opportunity.id}"></div>
-        ${renderOpportunityPosts(opportunity)}
-        <div class="actions">
-          ${opportunity.experiment_status ? `<span class="meta">实验：${({ active: '进行中', passed: '已通过', stopped: '已终止', expired: '已到期，未结论' })[opportunity.experiment_status] || ''}</span>` : `<button class="secondary" onclick="beginExperiment(${opportunity.id})">启动实验</button>`}
-          <button class="secondary" onclick="addValidationCheckin(${opportunity.id})">记录验证进展</button>
-          ${labelButtons.map(([itemLabel, text, className]) => (
-            itemLabel === 'rejected' || itemLabel === 'ai_rejected'
-              ? `<button class="${className}" onclick="openRejectOpportunityModal(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
-              : `<button class="${className}" onclick="setOpportunityLabel(${opportunity.id}, '${itemLabel}')">${escapeHtml(text)}</button>`
-          )).join('')}
-          ${Number(opportunity.has_rejection_reason || 0) ? `<button class="secondary" onclick="openRejectReasonViewModal(${opportunity.id})">查看不合适理由</button>` : ''}
+      return `<article class="decision-brief">
+        <div class="decision-hero">
+          <div class="meta">${escapeHtml(opportunity.opportunity_type || '机会')} · ${escapeHtml(opportunityLabelText[label] || label)}</div>
+          <h2>${escapeHtml(opportunity.title || '未命名机会')}</h2>
+          <p class="decision-one-line"><strong>付费场景：</strong>${opportunity.target_user && opportunity.pain_point ? `${escapeHtml(opportunity.target_user)} 可能为解决「${escapeHtml(opportunity.pain_point)}」付费。` : escapeHtml(opportunity.target_user || opportunity.pain_point || '-')}</p>
+          <div class="decision-score"><strong>${opportunity.score_version === 2 ? '评分 ' : '历史评分 '}${escapeHtml(score)}${score !== '-' && opportunity.score_version === 2 ? ' / 10' : ''}</strong><span>付费证据 ${paymentLevel == null ? '-' : `${escapeHtml(paymentLevel)} 级`}</span></div>
         </div>
+
+        <section class="decision-section">
+          <h3>证据</h3>
+          <strong>付费原文引文</strong>
+          ${opportunity.payment_evidence_quote ? `<blockquote>${escapeHtml(opportunity.payment_evidence_quote)}</blockquote>` : '<div class="meta">-</div>'}
+          <div class="decision-metrics"><span><strong>${escapeHtml(opportunity.post_count)}</strong> 条独立帖子</span><span><strong>${escapeHtml(opportunity.source_count)}</strong> 个来源</span></div>
+          <div class="decision-posts">${posts.length ? posts.map((post) => `<div>${renderOriginalPostLink(post)} <span>${escapeHtml(post.source_name || '-')}</span></div>`).join('') : '<div class="meta">原帖：-</div>'}
+            ${opportunity.post_count > posts.length ? `<button type="button" class="secondary" onclick="openOpportunityPostsModal(${id})">查看全部 ${escapeHtml(opportunity.post_count)} 条原帖</button>` : ''}
+          </div>
+          <div class="summary"><strong>现有替代品：</strong>${escapeHtml(opportunity.existing_alternatives || '-')}</div>
+        </section>
+
+        <section class="decision-section">
+          <h3>下一步行动</h3>
+          <div><strong>实验计划</strong>${plan ? renderExperimentPlan(plan) : '<div class="meta">-</div>'}</div>
+          <div class="summary"><strong>去哪里找这类人：</strong>${escapeHtml(opportunity.where_to_find || '-')}</div>
+          ${experimentStatus ? `<div class="meta">实验状态：${({ active: '进行中', passed: '已通过', stopped: '已终止', expired: '已到期，未结论' })[experimentStatus] || '-'}</div>` : ''}
+          <div class="actions decision-actions">
+            ${experimentStatus === 'active' ? `<button onclick="finishExperiment(${id}, 'passed')">记录通过</button><button class="secondary" onclick="finishExperiment(${id}, 'stopped')">终止实验</button>` : !experimentStatus ? `<button onclick="beginExperiment(${id})">转实验</button>` : ''}
+            ${label === 'later' ? '' : `<button class="secondary" onclick="setOpportunityLabel(${id}, 'later').catch(err => showOpportunityNotice(err.message, 'error'))">稍后</button>`}
+            ${isRejected ? '' : `<button class="danger" onclick="openRejectOpportunityModal(${id}, 'rejected')">不适合</button>`}
+            <details class="decision-more"><summary>更多</summary><div class="actions">
+              ${moreLabels.map(([itemLabel, text, className]) => itemLabel === 'ai_rejected'
+                ? `<button class="${className}" onclick="openRejectOpportunityModal(${id}, '${itemLabel}')">${escapeHtml(text)}</button>`
+                : `<button class="${className}" onclick="setOpportunityLabel(${id}, '${itemLabel}').catch(err => showOpportunityNotice(err.message, 'error'))">${escapeHtml(text)}</button>`).join('')}
+              <button class="secondary" onclick="addValidationCheckin(${id})">记录验证进展</button>
+              ${opportunity.rejection_reason ? `<button class="secondary" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
+            </div></details>
+          </div>
+        </section>
+
+        <details class="ai-inference" ontoggle="if (this.open) loadValidationLogs(${id}, this.querySelector('.validation-log-list'))"><summary>AI 推测, 未经验证 · 补充信息</summary>
+          <div class="summary"><strong>方案：</strong>${escapeHtml(opportunity.solution || '-')}</div>
+          <div class="summary"><strong>商业模式：</strong>${escapeHtml(opportunity.business_model || '-')}</div>
+          <div class="summary"><strong>时机：</strong>${escapeHtml(opportunity.why_now || '-')}</div>
+          <div class="risk"><strong>风险：</strong>${escapeHtml(opportunity.risk_points || '-')}</div>
+          <div class="summary"><strong>历史证据摘要：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
+          <div class="summary"><strong>评分明细：</strong>solo ${escapeHtml(opportunity.solo_score ?? '-')} · 销售依赖 ${escapeHtml(opportunity.sales_dependency ?? '-')} · 自动化 ${escapeHtml(opportunity.automation_potential ?? '-')} · 资产 ${escapeHtml(opportunity.asset_potential ?? '-')} · 竞争 ${escapeHtml(opportunity.competition_risk ?? '-')} · 变现速度 ${escapeHtml(opportunity.speed_to_money ?? '-')}</div>
+          ${originType === 'system' && hasAiAttribution ? `<div class="meta">AI 归因：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} · host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>` : `<div class="meta">AI 归因：${originType === 'manual' ? '手动录入' : '-'}</div>`}
+          <div class="meta">发现 API：${(opportunity.discovered_by_apis || []).map((apiItem) => `<span class="skill">${escapeHtml(apiItem.ai_provider || apiItem.endpoint_id)} / ${escapeHtml(apiItem.ai_model || '-')}</span>`).join(' ') || '-'}</div>
+          ${opportunity.manual_notes ? `<div class="summary"><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</div>` : ''}
+          ${steps.length ? `<div class="summary"><strong>历史验证动作：</strong>${steps.map(escapeHtml).join('；')}</div>` : ''}
+          <div class="summary"><strong>验证日志</strong><div class="meta">人工记录与实验结果</div></div>
+          <div class="validation-log-list" data-opportunity-id="${id}"></div>
+        </details>
       </article>`;
     }
 
@@ -5100,20 +5140,12 @@ uniqueLinks`;
         $('#comparisonOpportunityBody').innerHTML = '<div class="empty">正在加载机会详情...</div>';
       }
       try {
-        const [opportunity, postData] = await Promise.all([
-          api(`/api/opportunities/${opportunityId}`),
-          api(`/api/opportunities/${opportunityId}/posts?page=1&pageSize=3`),
-        ]);
-        const posts = Array.isArray(postData?.items) ? postData.items : [];
-        const postCount = Number(postData?.total || 0);
+        const [opportunity, posts, experiment] = await fetchOpportunityBrief(opportunityId);
+        if (state.comparisonOpportunityId !== opportunityId) return;
         $('#comparisonOpportunitySummary').textContent = `机会 #${opportunityId} | 当前标签：${opportunityLabelText[opportunity.label] || opportunity.label || 'pending'}`;
-        $('#comparisonOpportunityBody').innerHTML = renderOpportunityCard({
-          ...opportunity,
-          post_count: postCount,
-          posts,
-        });
+        $('#comparisonOpportunityBody').innerHTML = renderOpportunityBrief(opportunity, posts, experiment);
       } catch (err) {
-        $('#comparisonOpportunityBody').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
+        if (state.comparisonOpportunityId === opportunityId) $('#comparisonOpportunityBody').innerHTML = `<div class="empty">加载失败：${escapeHtml(err.message)}</div>`;
       }
     }
 
@@ -5245,9 +5277,16 @@ uniqueLinks`;
         <div class="actions">
           ${opportunity.experiment_status ? '' : `<button type="button" class="secondary" onclick="beginExperiment(${id})">转实验</button>`}
           ${opportunity.label === 'later' ? '' : `<button type="button" class="secondary" onclick="setOpportunityLabel(${id}, 'later').catch(err => showOpportunityNotice(err.message, 'error'))">稍后</button>`}
-          ${['rejected', 'ai_rejected'].includes(opportunity.label) ? '' : `<button type="button" class="secondary" onclick="openRejectOpportunityModal(${id}, 'rejected')">拒绝</button>`}
+          ${['rejected', 'ai_rejected'].includes(opportunity.label) ? '' : `<button type="button" class="secondary" onclick="openRejectOpportunityModal(${id}, 'rejected')">不适合</button>`}
         </div>
       </article>`;
+    }
+
+    async function fetchOpportunityBrief(id) {
+      const [opportunity, posts, experiments] = await Promise.all([
+        api(`/api/opportunities/${id}`), api(`/api/opportunities/${id}/posts?pageSize=3`), api('/api/experiments'),
+      ]);
+      return [opportunity, posts.items, experiments.items.find((item) => item.opportunity_id === id)];
     }
 
     async function loadOpportunityDetail(id, refresh = false) {
@@ -5263,16 +5302,9 @@ uniqueLinks`;
         body.scrollTop = 0;
       }
       try {
-        const [opportunity, posts, experiments] = await Promise.all([
-          api(`/api/opportunities/${id}`), api(`/api/opportunities/${id}/posts?pageSize=3`), api('/api/experiments'),
-        ]);
+        const [opportunity, posts, experiment] = await fetchOpportunityBrief(id);
         if (request !== detailRequest) return;
-        const experiment = experiments.items.find((item) => item.opportunity_id === id);
-        body.innerHTML = renderOpportunityCard({ ...opportunity, posts: posts.items, post_count: posts.total,
-          experiment_status: experiment?.status, has_rejection_reason: Boolean(opportunity.rejection_reason) });
-        if (experiment?.status === 'active') {
-          body.insertAdjacentHTML('beforeend', `<div class="actions"><button onclick="finishExperiment(${id}, 'passed')">通过</button><button class="secondary" onclick="finishExperiment(${id}, 'stopped')">终止</button></div>`);
-        }
+        body.innerHTML = renderOpportunityBrief(opportunity, posts, experiment);
       } catch (err) {
         if (request === detailRequest) body.innerHTML = renderRetryState(`详情加载失败：${err.message}`, `loadOpportunityDetail(${id}, true)`);
       }
@@ -5480,7 +5512,7 @@ uniqueLinks`;
           ${items.map((item) => `<tr>
             <td>${escapeHtml(formatDbTime(item.crawled_at))}</td>
             <td>${escapeHtml(item.title || '-')}</td>
-            <td><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.url)}</a></td>
+            <td>${renderOriginalPostLink({ url: item.url })}</td>
             <td>${item.source_name ? `${escapeHtml(item.source_name)}<br><span class="meta">${escapeHtml(item.source_url || '')}</span>` : '-'}</td>
           </tr>`).join('')}
         </tbody>

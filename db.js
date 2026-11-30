@@ -369,6 +369,8 @@ const timestampTableDefinitions = {
         target_user TEXT,
         pain_point TEXT,
         solution TEXT,
+        existing_alternatives TEXT,
+        where_to_find TEXT,
         why_now TEXT,
         evidence TEXT,
         business_model TEXT,
@@ -985,6 +987,8 @@ function initDb() {
       target_user TEXT,
       pain_point TEXT,
       solution TEXT,
+      existing_alternatives TEXT,
+      where_to_find TEXT,
       why_now TEXT,
       evidence TEXT,
       business_model TEXT,
@@ -1622,6 +1626,8 @@ function initDb() {
     ['target_user', 'TEXT'],
     ['pain_point', 'TEXT'],
     ['solution', 'TEXT'],
+    ['existing_alternatives', 'TEXT'],
+    ['where_to_find', 'TEXT'],
     ['why_now', 'TEXT'],
     ['evidence', 'TEXT'],
     ['business_model', 'TEXT'],
@@ -2822,6 +2828,8 @@ function addOpportunity(opportunity) {
         target_user,
         pain_point,
         solution,
+        existing_alternatives,
+        where_to_find,
         why_now,
         evidence,
         business_model,
@@ -2858,6 +2866,8 @@ function addOpportunity(opportunity) {
         @target_user,
         @pain_point,
         @solution,
+        @existing_alternatives,
+        @where_to_find,
         @why_now,
         @evidence,
         @business_model,
@@ -2896,6 +2906,8 @@ function addOpportunity(opportunity) {
     target_user: String(opportunity.target_user || ''),
     pain_point: String(opportunity.pain_point || ''),
     solution: String(opportunity.solution || ''),
+    existing_alternatives: String(opportunity.existing_alternatives || ''),
+    where_to_find: String(opportunity.where_to_find || ''),
     why_now: String(opportunity.why_now || ''),
     evidence: String(opportunity.evidence || ''),
     business_model: String(opportunity.business_model || ''),
@@ -2993,6 +3005,8 @@ function parseOpportunity(row) {
 
   return {
     ...row,
+    existing_alternatives: row.existing_alternatives || '',
+    where_to_find: row.where_to_find || '',
     required_skills: parseJsonArray(row.required_skills),
     next_validation_steps: parseJsonArray(row.next_validation_steps),
     experiment_plan: parseExperimentPlan(row.experiment_plan),
@@ -3054,6 +3068,8 @@ function getOpportunities(filters = {}) {
         target_user,
         pain_point,
         solution,
+        existing_alternatives,
+        where_to_find,
         why_now,
         evidence,
         business_model,
@@ -3118,13 +3134,7 @@ function getOpportunities(filters = {}) {
     ...parseOpportunity(row),
     post_count: postCountStmt.get(row.id).count,
     posts: postsStmt.all(row.id),
-    discovered_by_apis: db.prepare(`
-      SELECT DISTINCT r.endpoint_id, a.ai_provider, a.ai_model
-      FROM post_ai_opportunity_results r
-      JOIN post_ai_analyses a ON a.id = r.analysis_id
-      WHERE r.opportunity_id = ?
-      ORDER BY ai_provider, ai_model
-    `).all(row.id),
+    discovered_by_apis: getOpportunityDiscoveryApis(row.id),
   }));
 
   return {
@@ -3277,6 +3287,27 @@ function getAiEndpointStats() {
 
 function getOpportunityById(id) {
   return parseOpportunity(db.prepare('SELECT * FROM opportunities WHERE id = ?').get(id));
+}
+
+function getOpportunityDiscoveryApis(id) {
+  return db.prepare(`
+    SELECT DISTINCT r.endpoint_id, a.ai_provider, a.ai_model
+    FROM post_ai_opportunity_results r
+    JOIN post_ai_analyses a ON a.id = r.analysis_id
+    WHERE r.opportunity_id = ?
+    ORDER BY ai_provider, ai_model
+  `).all(id);
+}
+
+function getOpportunityDetail(id) {
+  const opportunity = getOpportunityById(id);
+  if (!opportunity) return opportunity;
+  const counts = db.prepare(`
+    SELECT COUNT(*) AS post_count, COUNT(DISTINCT p.source_id) AS source_count
+    FROM post_opportunities po JOIN posts p ON p.id = po.post_id
+    WHERE po.opportunity_id = ?
+  `).get(id);
+  return { ...opportunity, ...counts, discovered_by_apis: getOpportunityDiscoveryApis(id) };
 }
 
 function addOpportunityValidationLog(opportunityId, note, outcome = '') { db.prepare('INSERT INTO opportunity_validation_logs (opportunity_id, note, outcome) VALUES (?, ?, ?)').run(opportunityId, String(note || '').trim().slice(0, 5000), String(outcome || '').trim().slice(0, 1000)); return getOpportunityValidationLogs(opportunityId)[0]; }
@@ -5631,6 +5662,7 @@ module.exports = {
   getPostComparisonDetail,
   updateOpportunityLabel,
   getOpportunityById,
+  getOpportunityDetail,
   addOpportunityValidationLog,
   getOpportunityValidationLogs,
   getExperiments,

@@ -50,6 +50,8 @@ const DIRECTION_TEXT_FIELDS = [
   'evidence',
   'business_model',
   'risk_points',
+  'existing_alternatives',
+  'where_to_find',
 ];
 
 function extractCompleteJsonString(fragment, field) {
@@ -117,6 +119,15 @@ function summarizeParseError(content) {
 const { normalizeScoreFields, normalizePaymentEvidence } = require('./opportunityRules');
 const { normalizeExperiment } = require('./opportunityExperiment');
 
+function shortInference(value) {
+  return Array.from(String(value || '').trim()).slice(0, 60).join('');
+}
+
+function normalizeSourceFact(value, fallback) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text && text !== '原文未提及' ? text.slice(0, 300) : fallback;
+}
+
 function normalizeDirection(direction) {
   // 把 AI 输出统一约束到系统可消费的结构：
   // - 只保留当前精简协议字段；
@@ -131,11 +142,13 @@ function normalizeDirection(direction) {
     opportunity_type: String(direction.opportunity_type || ''),
     target_user: String(direction.target_user || '').slice(0, 80),
     pain_point: String(direction.pain_point || '').slice(0, 150),
-    solution: String(direction.solution || '').slice(0, 200),
-    why_now: String(direction.why_now || '').slice(0, 150),
+    solution: shortInference(direction.solution),
+    why_now: shortInference(direction.why_now),
     evidence: String(direction.evidence || '').slice(0, 250),
-    business_model: String(direction.business_model || '').slice(0, 220),
-    risk_points: String(direction.risk_points || '').slice(0, 220),
+    business_model: shortInference(direction.business_model),
+    risk_points: shortInference(direction.risk_points),
+    existing_alternatives: normalizeSourceFact(direction.existing_alternatives, '未提及'),
+    where_to_find: normalizeSourceFact(direction.where_to_find, '未知'),
     next_validation_steps: Array.isArray(direction.next_validation_steps)
       ? direction.next_validation_steps.map((item) => String(item)).filter(Boolean).slice(0, 10)
       : [],
@@ -563,6 +576,8 @@ ${cluster ? '以下正文由不同帖子的引文组成，不是单帖。只依�
 
 付费证据：0=无证据；1=明确愿意付费或寻求付费外包；2=明确预算或已有实际付费。卖方标价和推测不是买方证据。无证据则无价值。六个子分数均为 0 至 10，越高表示对应特征越强。
 
+严格区分原文事实和 AI 推断：evidence、payment_evidence_quote、existing_alternatives、where_to_find 只记录收到的内容能够支持的事实，不补写外部知识、价格或渠道。solution、why_now、business_model、risk_points 是待验证的 AI 推断，各不超过 60 字；不展开论述，缺依据可填“原文未提及”。实验计划是待执行的验证，不是已完成的事实。
+
 返回格式：
 {
   "is_valuable": true,
@@ -572,9 +587,11 @@ ${cluster ? '以下正文由不同帖子的引文组成，不是单帖。只依�
       "opportunity_type": "SaaS/内容站/工具/AI自动化服务/数据服务/affiliate/电商/咨询/其他",
       "target_user": "谁会付钱，控制在80字以内",
       "pain_point": "用户痛点，控制在150字以内",
-      "solution": "解决方案，控制在200字以内",
-      "why_now": "为什么现在有机会，控制在150字以内",
+      "solution": "拟议方案，最多60字",
+      "why_now": "时机判断，最多60字",
       "evidence": "来自原文的机会信号，控制在250字以内",
+      "existing_alternatives": "只列原文明确提到且用于解决该痛点的现有产品或服务；仅附原文明示的价格，不估价；没有则填未提及",
+      "where_to_find": "只列原文有依据的、这类人聚集的社区或渠道；不能确定则填未知，禁止臆造",
       "payment_evidence_level": 0,
       "payment_evidence_quote": "从收到的内容逐字复制一段连续且与方向直接相关的付费引文，保持原文语言与符号（包括原有 HTML 实体），禁止翻译、改写或拼接；否则留空",
       "solo_score": 0,
@@ -583,8 +600,8 @@ ${cluster ? '以下正文由不同帖子的引文组成，不是单帖。只依�
       "sales_dependency": 0,
       "speed_to_money": 0,
       "competition_risk": 0,
-      "business_model": "谁付钱、为什么付钱、怎么收费、是否有复购或合理客单价，控制在220字以内",
-      "risk_points": "赚钱难点、获客风险、免费替代、平台/合规风险，控制在220字以内",
+      "business_model": "拟议收费方式，最多60字",
+      "risk_points": "最重要的风险，最多60字",
       "prohibited_single_upstream": false,
       "experiment_plan": {"hypothesis": "一个可证伪假设", "action": "只做一个可执行的验证动作", "days": 3, "budget": 0, "pass_criteria": "可测量的通过标准", "stop_condition": "可执行的止损条件"}
     }

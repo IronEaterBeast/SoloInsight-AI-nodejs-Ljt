@@ -4571,7 +4571,7 @@ app.get('/api/opportunities/:id', (req, res) => {
     return badRequest(res, 'invalid opportunity id');
   }
 
-  const opportunity = db.getOpportunityById(id);
+  const opportunity = db.getOpportunityDetail(id);
   if (!opportunity) {
     return res.status(404).json({ error: 'opportunity_not_found' });
   }
