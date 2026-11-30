@@ -10,7 +10,6 @@ const { parseRegexPattern } = require('./regexPattern');
 const { debugCleanHtml, preprocess } = require('./cleaner');
 const { extractRadarItems, normalizeRadarName } = require('./radarExtractor');
 const {
-  analyzePost,
   getAiEndpoints,
   getSafeAiEndpointConfigs,
   testAiEndpoint,
@@ -20,15 +19,12 @@ const {
   findSimilarDirection,
   isModelLoaded,
 } = require('./vectorizer');
-const {
-  calculateOpportunityScore,
-  assessPaymentEvidence,
-  getHardRejectKeywords,
-  hardRejectOpportunity,
-} = require('./opportunityRules');
 const crawler = require('./crawler');
-const { extractSignals, signalEndpoint } = require('./signalExtractor');
-const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, isPaymentSignal, gradeDemand } = require('./signalClusters');
+const { signalEndpoint } = require('./signalExtractor');
+const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, gradeDemand } = require('./signalClusters');
+const { requestDemandBrief, evaluateDemandBrief } = require('./demandBrief');
+const { intakeSinglePost } = require('./singlePostIntake');
+const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 
 const app = express();
 
@@ -54,11 +50,6 @@ function getSelectedAiEndpointIds() {
   } catch (err) {
     return [];
   }
-}
-
-function getSelectedAiEndpoints() {
-  const selectedIds = new Set(getSelectedAiEndpointIds());
-  return getAiEndpoints().filter((endpoint) => selectedIds.has(endpoint.id));
 }
 
 const runtimeLogDir = path.join(__dirname, 'runtime-logs-delete-periodically');
@@ -100,14 +91,6 @@ function normalizeCrawlPageErrorMessage(err) {
   if (message === 'cannot_delete_last_page') return '不能删除最后一个入口页，请先删除整个规则组';
   if (message === 'cannot_disable_last_active_page') return '不能禁用最后一个启用中的入口页';
   return message;
-}
-
-class AiRequestTimeoutError extends Error {
-  constructor(message = 'AI分析超时') {
-    super(message);
-    this.name = 'AiRequestTimeoutError';
-    this.code = 'AI_TIMEOUT';
-  }
 }
 
 function sendAiContentLog(res, payload) {
@@ -1168,35 +1151,6 @@ function withTimeout(promise, ms, message) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function analyzePostWithTimeout(args, taskSignal, onEndpointSelected, timeoutMs = 60000, endpointId = undefined) {
-  // 正式 AI 请求需要终止底层 HTTP 调用，不能只停止服务端等待。
-  const controller = new AbortController();
-  let timedOut = false;
-  const abortFromTask = () => controller.abort(taskSignal?.reason);
-  if (taskSignal?.aborted) {
-    abortFromTask();
-  } else {
-    taskSignal?.addEventListener('abort', abortFromTask, { once: true });
-  }
-
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-
-  try {
-    const result = await analyzePost(...args, controller.signal, onEndpointSelected, endpointId);
-    if (timedOut) throw new AiRequestTimeoutError();
-    return result;
-  } catch (err) {
-    if (timedOut) throw new AiRequestTimeoutError();
-    throw err;
-  } finally {
-    clearTimeout(timer);
-    taskSignal?.removeEventListener('abort', abortFromTask);
-  }
-}
-
 async function launchBrowserSession() {
   const session = await crawler.launchBrowser(config.CHROME_DEBUG_URL);
   if (session?.page) {
@@ -1493,156 +1447,10 @@ function buildRadarRunPreflightEntries(sources = [], pages = []) {
     .filter(Boolean);
 }
 
-function buildAiLogPayload(source, postRecord, endpoint, result, startedAt, analysisId = null) {
-  const analysis = result?.analysis || null;
-  const aiMeta = result?.aiMeta || {};
-  return {
-    source_id: source.id,
-    post_id: postRecord.id,
-    endpoint_id: endpoint.id,
-    analysis_id: analysisId,
-    post_url: postRecord.url,
-    post_title: postRecord.title || '',
-    ai_endpoint_index: aiMeta.endpoint_index ?? endpoint.index,
-    ai_base_url_host: aiMeta.base_url_host || endpoint.baseURLHost || '',
-    ai_provider: aiMeta.provider || endpoint.provider || '',
-    ai_model: aiMeta.model || endpoint.model || '',
-    ai_thinking_type: aiMeta.thinking_type || endpoint.thinkingType || '',
-    request_type: 'analysis',
-    is_valuable: analysis ? (analysis.is_valuable ? 1 : 0) : null,
-    error_message: result?.error?.message || result?.error_message || '',
-    status: analysis ? 'success' : (result?.status || 'ai_error'),
-    duration_ms: Date.now() - startedAt,
-    opportunity_count: analysis
-      ? (analysis.is_valuable ? (Array.isArray(analysis.directions) ? analysis.directions.length : 1) : 0)
-      : null,
-  };
-}
-
-async function analyzePostAcrossEndpoints({ source, sourceType, postRecord, content, rejectedSummary, hardRejectRules, res, task, stats }) {
-  const endpoints = getSelectedAiEndpoints()
-    .filter((endpoint) => db.getPostAiAnalysis(postRecord.id, endpoint.id)?.status !== 'success');
-  if (endpoints.length === 0) return;
-
-  sendLog(res, `并发调用 ${endpoints.length} 个 AI 接口...`);
-  const requests = endpoints.map(async (endpoint) => {
-    const startedAt = Date.now();
-    let selectedMeta = null;
-    try {
-      const result = await analyzePostWithTimeout(
-        [postRecord.title, content, rejectedSummary, sourceType],
-        task?.abortController?.signal,
-        (meta) => { selectedMeta = meta; },
-        60000,
-        endpoint.id,
-      );
-      return { endpoint, startedAt, result: { ...result, aiMeta: result.aiMeta || selectedMeta } };
-    } catch (err) {
-      return {
-        endpoint,
-        startedAt,
-        result: {
-          analysis: null,
-          aiMeta: selectedMeta,
-          error: err,
-          status: err?.code === 'AI_TIMEOUT' ? 'timeout' : 'ai_error',
-        },
-      };
-    }
-  });
-
-  const settled = await Promise.allSettled(requests);
-  for (const item of settled) {
-    task?.throwIfCanceled();
-    if (item.status !== 'fulfilled') continue;
-    const { endpoint, startedAt, result } = item.value;
-    const logPayload = buildAiLogPayload(source, postRecord, endpoint, result, startedAt);
-    const analysis = result.analysis || null;
-    const directions = analysis?.is_valuable
-      ? (Array.isArray(analysis.directions) ? analysis.directions : [analysis])
-      : [];
-    const preparedDirections = directions.map((direction) => ({
-      ...direction,
-      ...assessPaymentEvidence(direction, content),
-      score_version: 2,
-      origin_type: 'system',
-      source_type: analysis.source_type || sourceType,
-      ai_endpoint_index: endpoint.index,
-      ai_base_url_host: endpoint.baseURLHost,
-      ai_provider: endpoint.provider,
-      ai_model: endpoint.model,
-      ai_thinking_type: endpoint.thinkingType,
-      label: 'pending',
-    }));
-    const evaluated = preparedDirections.map((direction) => ({
-      direction: { ...direction, overall_score: calculateOpportunityScore(direction) },
-      keywords: [
-        ...getHardRejectKeywords(direction, hardRejectRules),
-        ...(direction.payment_evidence_level === 0 ? ['no_payment_evidence'] : []),
-        ...(!direction.experiment_plan ? ['invalid_experiment_plan'] : []),
-        ...(direction.prohibited_single_upstream ? ['prohibited_single_upstream'] : []),
-      ],
-    }));
-    const rejectedDirections = evaluated.filter((item) => item.keywords.length > 0);
-
-    const analysisId = db.addPostAiAnalysis({
-      post_id: postRecord.id,
-      endpoint_id: endpoint.id,
-      ai_endpoint_index: endpoint.index,
-      ai_base_url_host: endpoint.baseURLHost,
-      ai_provider: endpoint.provider,
-      ai_model: endpoint.model,
-      ai_thinking_type: endpoint.thinkingType,
-      status: logPayload.status,
-      is_valuable: logPayload.is_valuable,
-      error_message: logPayload.error_message,
-      duration_ms: logPayload.duration_ms,
-      opportunity_count: logPayload.opportunity_count,
-      hard_rejected_count: rejectedDirections.length,
-    });
-    db.addAiRequestLog({ ...logPayload, analysis_id: analysisId });
-
-    for (const { direction, keywords } of rejectedDirections) {
-      db.addPostAiOpportunityResult({
-        analysis_id: analysisId,
-        post_id: postRecord.id,
-        endpoint_id: endpoint.id,
-        result_status: 'hard_rejected',
-        direction,
-        matched_keywords: keywords,
-      });
-      stats.hardRejected += 1;
-    }
-
-    for (const { direction } of evaluated.filter((item) => item.keywords.length === 0)) {
-      const saveResult = await saveOpportunityWithVector(direction, {
-        allowMerge: true,
-        task,
-        log: (message) => sendLog(res, `[${endpoint.provider}/${endpoint.model}] ${message}`),
-      });
-      db.addPostOpportunity(postRecord.id, saveResult.opportunityId);
-      db.addPostAiOpportunityResult({
-        analysis_id: analysisId,
-        post_id: postRecord.id,
-        endpoint_id: endpoint.id,
-        opportunity_id: saveResult.opportunityId,
-        result_status: 'accepted',
-        direction,
-      });
-      stats.opportunities += 1;
-      stats[saveResult.merged ? 'merged' : 'created'] += 1;
-    }
-    sendLog(res, `[${endpoint.provider}/${endpoint.model}] ${analysis ? (analysis.is_valuable ? '分析完成' : '无价值') : `失败：${logPayload.error_message || logPayload.status}`}`);
-  }
-}
-
 async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride = null, options = {}) {
-  const legacy = config.LEGACY_POST_OPPORTUNITIES;
-  if (legacy && getSelectedAiEndpoints().length === 0) {
-    throw new Error('请先在设置页至少勾选一个参与正式分析的 AI 接口');
-  }
-  const endpoint = legacy ? null : signalEndpoint();
-  if (!legacy && !endpoint) throw new Error('信号提取端点不可用，请检查 SIGNAL_AI_ENDPOINT_ID');
+  const endpoint = signalEndpoint();
+  if (!endpoint) throw new Error('信号提取端点不可用，请检查 SIGNAL_AI_ENDPOINT_ID');
+  const briefEndpoint = signalEndpoint(config.SIGNAL_SYNTHESIS_ENDPOINT_ID);
   task?.throwIfCanceled();
   const sourceType = resolveSourceType(source, crawlPage?.url || source.url);
   const hardRejectRules = db.getActiveHardRejectRules();
@@ -1695,7 +1503,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     return stats;
   }
 
-  const rejectedSummary = legacy ? db.getRejectedSummary() : '';
+  const rejectedSummary = db.getRejectedSummary();
 
   for (let i = 0; i < newUrls.length; i += 1) {
     task?.throwIfCanceled();
@@ -1704,7 +1512,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     db.markObservedUrlAnalyzeAttempt(url);
 
     const existingPost = db.getPostByUrl(url);
-    if (existingPost && (['completed', 'legacy'].includes(existingPost.analysis_status) || (!legacy && db.hasSignalExtraction(existingPost.id)))) {
+    if (existingPost && (!['pending', 'failed_retryable'].includes(existingPost.analysis_status) || db.hasSignalExtraction(existingPost.id))) {
       db.markUrlsSeen([url], source.id, crawlPage?.id || null);
       db.markSeenUrlPost(url, existingPost.id);
       db.markObservedUrlDone(url);
@@ -1750,282 +1558,27 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
       continue;
     }
 
-    sendLog(res, `正文清洗完成，长度${content.length}，正在AI分析...`);
+    sendLog(res, `正文清洗完成，长度${content.length}，正在提取信号...`);
     sendAiContentLog(res, {
       title: post.title,
       url,
       content,
     });
-    {
-      const postRecord = existingPost || db.addPost(source.id, url, post.title, 0, 'pending', false);
-      if (!legacy) {
-        let extracted;
-        try {
-          extracted = await extractSignals({ title: postRecord.title, content, endpoint, signal: task?.abortController?.signal });
-        } catch (err) {
-          task?.throwIfCanceled();
-          if (task?.signalExtractionRun) task.signalExtractionRun.failed += 1;
-          db.updatePostAnalysisStatus(postRecord.id, 'failed_retryable');
-          db.markObservedUrlRetry(url, '信号提取失败');
-          stats.skipped += 1;
-          sendLog(res, `信号提取失败：${err.status || err.name}，保留观察池等待重试。`);
-          continue;
-        }
-        task?.throwIfCanceled();
-        db.savePostSignals(postRecord.id, extracted, task?.signalExtractionRun?.id);
-        db.updatePostAnalysisStatus(postRecord.id, 'signals_extracted');
-        db.markUrlsSeen([url], source.id, crawlPage?.id || null);
-        db.markSeenUrlPost(url, postRecord.id);
-        db.markObservedUrlDone(url);
-        stats.processed += 1;
-        sendLog(res, `保留 ${extracted.signals.length} 条信号，丢弃 ${extracted.discarded} 条，不直接判断机会。`);
-        continue;
-      }
-      await analyzePostAcrossEndpoints({
-        source,
-        sourceType,
-        postRecord,
-        content,
-        rejectedSummary,
-        hardRejectRules,
-        res,
-        task,
-        stats,
-      });
-      const analyses = db.getPostComparisonDetail(postRecord.id)?.analyses || [];
-      const hasSuccess = analyses.some((item) => item.status === 'success');
-      const valuable = analyses.some((item) => item.status === 'success' && item.opportunity_count > item.hard_rejected_count);
-      if (!hasSuccess) {
-        db.updatePostAnalysisStatus(postRecord.id, 'failed_retryable', false);
-        db.markObservedUrlRetry(url, '全部 AI 接口分析失败，等待重试');
-        stats.skipped += 1;
-        sendLog(res, '全部 AI 接口分析失败，保留观察池状态等待重试');
-        continue;
-      }
-      db.updatePostAnalysisStatus(postRecord.id, 'completed', valuable);
-      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
-      db.markSeenUrlPost(url, postRecord.id);
-      db.markObservedUrlDone(url);
-      stats.processed += 1;
-      if (valuable) stats.valuable += 1;
-      continue;
-    }
-
-    // analysis: AI 归一化结果；null 表示失败或不可用。
-    let analysis;
-    // aiMeta 记录本次实际命中的 provider/model/thinking，用于日志与入库归因。
-    let aiMeta = null;
-    // aiStatus 的生命周期：
-    // 1) 初始 unknown，避免默认写成 success 造成状态污染；
-    // 2) analyzePost 返回后，以 aiResult.status 为准；
-    // 3) 最终写 ai_request_logs 时，只有 analysis 存在才强制 success。
-    let aiStatus = 'unknown';
-    // duration_ms 从进入 analyzePost 前开始计时，覆盖网络调用与响应解析总耗时。
-    const aiStartedAt = Date.now();
-    try {
-      task?.throwIfCanceled();
-      // aiResult: analyzePost 的统一返回包（analysis/aiMeta/error/status）。
-      const aiResult = await analyzePostWithTimeout(
-        [
-          post.title,
-          content,
-          rejectedSummary,
-          sourceType,
-        ],
-        task?.abortController?.signal,
-        (selectedMeta) => {
-          // 请求超时时 analyzePost 来不及返回结果，回调仍能提供实际命中的 endpoint。
-          aiMeta = selectedMeta;
-        },
-      );
-      analysis = aiResult?.analysis || null;
-      aiMeta = aiResult?.aiMeta || null;
-      aiStatus = aiResult?.status || 'unknown';
-      task?.throwIfCanceled();
-      if (aiResult?.error) {
-        // analyzePost 已区分 parse_error/config_error/ai_error，
-        // 这里优先沿用 aiStatus，避免把细分状态误覆盖成 ai_error。
-        // errorMessage: 可读错误信息，优先取 Error.message。
-        const errorMessage = aiResult.error?.message || String(aiResult.error);
-        stats.skipped += 1;
-        db.addAiRequestLog({
-          source_id: source.id,
-          post_url: url,
-          post_title: post.title || '',
-          ai_endpoint_index: aiMeta?.endpoint_index,
-          ai_base_url_host: aiMeta?.base_url_host || '',
-          ai_provider: aiMeta?.provider || '',
-          ai_model: aiMeta?.model || '',
-          ai_thinking_type: aiMeta?.thinking_type || '',
-          request_type: 'analysis',
-          // 失败场景明确记录 is_valuable=null，与“无价值(0)”做语义隔离。
-          is_valuable: null,
-          error_message: errorMessage,
-          status: aiStatus || 'ai_error',
-          duration_ms: Date.now() - aiStartedAt,
-          opportunity_count: null,
-        });
-        db.markObservedUrlRetry(url, errorMessage);
-        sendLog(res, `AI分析失败：${errorMessage}`);
-        continue;
-      }
-      task?.throwIfCanceled();
-    } catch (err) {
-      task?.throwIfCanceled();
-      stats.skipped += 1;
-      // AI请求异常也要落日志，避免只看到“失败数量”却不知道是哪套模型失败。
-      const errorMessage = err.message || String(err);
-      // status: 区分超时与普通接口错误，便于后续统计与重试策略分层。
-      const status = err?.code === 'AI_TIMEOUT' ? 'timeout' : 'ai_error';
-      db.addAiRequestLog({
-        source_id: source.id,
-        post_url: url,
-        post_title: post.title || '',
-        ai_endpoint_index: aiMeta?.endpoint_index,
-        ai_base_url_host: aiMeta?.base_url_host || '',
-        ai_provider: aiMeta?.provider || '',
-        ai_model: aiMeta?.model || '',
-        ai_thinking_type: aiMeta?.thinking_type || '',
-        request_type: 'analysis',
-        is_valuable: null,
-        error_message: errorMessage,
-        status,
-        duration_ms: Date.now() - aiStartedAt,
-        opportunity_count: null,
-      });
-      db.markObservedUrlRetry(url, errorMessage);
-      sendLog(res, `AI分析失败：${errorMessage}`);
-      continue;
-    }
-
-    db.addAiRequestLog({
-      source_id: source.id,
-      post_url: url,
-      post_title: post.title || '',
-      ai_endpoint_index: aiMeta?.endpoint_index,
-      ai_base_url_host: aiMeta?.base_url_host || '',
-      ai_provider: aiMeta?.provider || '',
-      ai_model: aiMeta?.model || '',
-      ai_thinking_type: aiMeta?.thinking_type || '',
-      request_type: 'analysis',
-      // 三态语义：
-      // 1 = AI 明确有价值；0 = AI 明确无价值；null = 没拿到有效 analysis。
-      is_valuable: analysis ? (analysis.is_valuable ? 1 : 0) : null,
-      error_message: analysis
-        ? ''
-        : (aiStatus === 'empty_response'
-          ? 'AI响应为空'
-          : (aiStatus === 'parse_error'
-            ? 'AI返回内容解析失败'
-            : (aiStatus === 'format_error'
-              ? 'AI返回JSON不符合分析格式'
-              : (aiStatus === 'config_error' ? '未设置可用AI接口配置' : 'AI分析失败')))),
-      status: analysis ? 'success' : aiStatus,
-      duration_ms: Date.now() - aiStartedAt,
-      // opportunity_count 语义：
-      // - 有价值：记录 directions 数量（最少1）
-      // - 无价值：0
-      // - 无有效 analysis：null，不参与平均机会数统计
-      opportunity_count: analysis
-        ? (analysis.is_valuable ? (Array.isArray(analysis.directions) ? analysis.directions.length : 1) : 0)
-        : null,
-    });
-    if (aiMeta) {
-      // SSE 输出当前接口，便于确认设置页切换已经生效。
-      sendLog(res, `AI路由：${aiMeta.provider}/${aiMeta.model} (thinking=${aiMeta.thinking_type})`);
-    }
-
-    if (!analysis) {
-      stats.skipped += 1;
-      // seen_urls.last_error 也按状态写更可读的失败原因，便于后续重试排查。
-      // retryReason: 写入 seen_urls.last_error 的标准化失败文案。
-      const retryReason = aiStatus === 'empty_response'
-        ? 'AI响应为空'
-        : (aiStatus === 'parse_error'
-          ? 'AI返回内容解析失败'
-          : (aiStatus === 'format_error'
-            ? 'AI返回JSON不符合分析格式'
-            : (aiStatus === 'config_error' ? '未设置可用AI接口配置' : 'AI分析失败')));
-      db.markObservedUrlRetry(url, retryReason);
-      sendLog(res, `AI分析失败：${retryReason}`);
-      continue;
-    }
-
-    sendLog(res, 'AI分析完成');
-
-    if (!analysis.is_valuable) {
-      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
-      db.markObservedUrlDone(url);
-      stats.processed += 1;
-      sendLog(res, '无价值跳过');
-      continue;
-    }
-
-    const rawOpportunities = Array.isArray(analysis.directions) ? analysis.directions : [analysis];
-    const opportunities = rawOpportunities
-      .map((opportunity) => ({
-        ...opportunity,
-        origin_type: 'system',
-        source_type: analysis.source_type || sourceType,
-        // 将 AI 路由写入机会记录，后续可按机会质量统计最佳 provider/model/thinking 组合。
-        ai_endpoint_index: aiMeta?.endpoint_index,
-        ai_base_url_host: aiMeta?.base_url_host || '',
-        ai_provider: aiMeta?.provider || '',
-        ai_model: aiMeta?.model || '',
-        ai_thinking_type: aiMeta?.thinking_type || '',
-        overall_score: calculateOpportunityScore(opportunity),
-        label: 'pending',
-      }))
-      .filter((opportunity) => {
-        const rejected = hardRejectOpportunity(opportunity, hardRejectRules);
-        if (rejected) {
-          stats.hardRejected += 1;
-          sendLog(res, `硬过滤拒绝机会"${opportunity.title || '未命名'}"`);
-        }
-        return !rejected;
-      });
-
-    if (opportunities.length === 0) {
-      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
-      db.markObservedUrlDone(url);
-      stats.processed += 1;
-      sendLog(res, 'AI返回机会均被硬过滤，跳过入库');
-      continue;
-    }
-
-    task?.throwIfCanceled();
-    const postRecord = db.addPost(source.id, url, post.title, 1);
-
-    for (const opportunity of opportunities) {
-      task?.throwIfCanceled();
-      const saveResult = await saveOpportunityWithVector(opportunity, {
-        allowMerge: true,
-        task,
-        log: (message) => sendLog(res, message),
-      });
-      const opportunityId = saveResult.opportunityId;
-
-      if (saveResult.merged) {
-        stats.merged += 1;
-      } else {
-        stats.created += 1;
-      }
-      db.addPostOpportunity(postRecord.id, opportunityId);
-      stats.opportunities += 1;
-
-    }
-
+    const postRecord = existingPost || db.addPost(source.id, url, post.title, 0, 'pending', false);
+    const result = await intakeSinglePost({ post: postRecord, content, endpoint, briefEndpoint, rules: hardRejectRules,
+      rejectedSummary, sourceType, task, log: (message) => sendLog(res, message) });
     db.markUrlsSeen([url], source.id, crawlPage?.id || null);
+    db.markSeenUrlPost(url, postRecord.id);
     db.markObservedUrlDone(url);
-    stats.processed += 1;
-    stats.valuable += 1;
+    if (['already_attempted', 'extraction_failed'].includes(result.status)) stats.skipped++;
+    else stats.processed++;
+    if (result.keywords?.length) stats.hardRejected++;
+    if (result.status === 'accepted') {
+      stats.valuable++;
+      stats.created++;
+      stats.opportunities++;
+    }
   }
-
-  if (legacy && stats.processed > 0) {
-    const hitRate = stats.valuable / stats.processed;
-    db.updateSourceAnalyzeStats(source.id, hitRate);
-  }
-
   return stats;
 }
 
@@ -2187,7 +1740,7 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
     await runPreflight(session, buildPreflightEntries(runEntries, mode), res, task);
-    if (mode === 'analyze' && !config.LEGACY_POST_OPPORTUNITIES) {
+    if (mode === 'analyze') {
       task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
     }
     const stats = mode === 'discover'
@@ -2236,7 +1789,7 @@ async function executeCombinedCrawlEntries(req, res, runEntries) {
     session = await launchBrowserSession();
     sendLog(res, '已连接Chrome');
     await runPreflight(session, buildPreflightEntries(runEntries, 'discover'), res, task);
-    if (!config.LEGACY_POST_OPPORTUNITIES) task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
+    task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
     const remainingByProfileId = new Map();
     for (const entry of runEntries) {
       const profileId = Number(entry.source.id);
@@ -4404,7 +3957,7 @@ app.get('/api/posts/:id/comparison', (req, res) => {
 
 app.get('/api/opportunities', (req, res) => {
   db.expireExperiments();
-  res.json(db.getOpportunities({
+  const result = db.getOpportunities({
     page: req.query.page,
     pageSize: req.query.pageSize,
     scoreScope: req.query.scoreScope,
@@ -4418,7 +3971,9 @@ app.get('/api/opportunities', (req, res) => {
     maxSalesDependency: req.query.maxSalesDependency,
     minAutomationPotential: req.query.minAutomationPotential,
     minAssetPotential: req.query.minAssetPotential,
-  }));
+  });
+  const references = getSimilarDemandReferences(result.items.map((item) => item.id));
+  res.json({ ...result, items: result.items.map((item) => ({ ...item, similar_post_count: references.get(item.id)?.post_count ?? 0 })) });
 });
 
 app.post('/api/opportunities', asyncHandler(async (req, res) => {
@@ -4443,9 +3998,19 @@ app.post('/api/opportunities', asyncHandler(async (req, res) => {
 
 app.get('/api/experiments', (req, res) => res.json({ items: db.getExperiments(req.query.active === '1'), limit: experimentLimit }));
 let clusterBusy = false;
+function buildWeeklyClusters(now = Date.now()) {
+  const signals = db.getSignalCorpus(weekKey(now) - 21 * DAY).filter((row) => row.vector);
+  return clusterSignals(signals, clusterOptions(config, now)).filter((item) => item.recent > 0);
+}
+
 function weeklySignalClusters() {
-  const week = weekKey();
-  return { week, items: db.getSignalClusters(week).map(({ signal_ids, ...item }) => ({
+  const now = Date.now(), week = weekKey(now);
+  const saved = db.getSignalClusters(week);
+  const protectedItems = new Map(saved.filter((item) => item.result || item.review).map((item) => [item.anchor, item]));
+  const preview = buildWeeklyClusters(now).filter((item) => !protectedItems.has(item.anchor));
+  const items = [...protectedItems.values(), ...preview.map((item) => ({ ...item, week }))]
+    .sort((a, b) => b.score - a.score || a.anchor - b.anchor);
+  return { week, items: items.map(({ signal_ids, ...item }) => ({
     ...item, evidence: selectEvidence(db.getSignalsByIds(signal_ids), 5),
   })), sources: db.getSignalSourceReviews() };
 }
@@ -4459,11 +4024,9 @@ app.post('/api/signal-clusters/rebuild', async (req, res, next) => {
     const signals = db.getSignalCorpus(week - 21 * DAY);
     for (const row of signals) {
       if (row.vector) continue;
-      row.vector = await encode([row.role, row.task, row.tried].filter(Boolean).join('\n'));
-      db.saveSignalVector(row.id, row.vector);
+      await indexSignal(row);
     }
-    const clusters = clusterSignals(signals, clusterOptions(config, now)).filter((item) => item.recent > 0);
-    db.saveSignalClusters(week, clusters);
+    db.saveSignalClusters(week, buildWeeklyClusters(now));
     return res.json(weeklySignalClusters());
   } catch (err) { return next(err); }
   finally { clusterBusy = false; }
@@ -4471,8 +4034,9 @@ app.post('/api/signal-clusters/rebuild', async (req, res, next) => {
 
 app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
   if (clusterBusy) return res.status(409).json({ error: 'cluster_job_running' });
-  const week = weekKey();
+  const now = Date.now(), week = weekKey(now);
   const topN = Math.max(0, Math.floor(config.SIGNAL_CLUSTER_TOP_N));
+  db.saveSignalClusters(week, buildWeeklyClusters(now));
   const items = db.getSignalClusters(week);
   const grading = clusterOptions(config);
   const targets = items.filter((item) => item.grade && item.review !== 'rejected' && !item.result)
@@ -4494,30 +4058,14 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
       try {
         const evidence = selectEvidence(members);
         const sellers = db.getSignalsByIds(item.seller_signal_ids || []).filter((row) => row.side === 'seller').slice(0, 5);
-        const content = [...evidence, ...sellers].map(({ post_id, type, side, role, task, severity, tried, quote }) => ({ post_id, type, side, role, task, severity, tried, quote }));
-        const response = await analyzePost(`${item.role}：${item.task}`, content, rejectedSummary, 'unknown', undefined, undefined, endpoint.id, { cluster: true, grade: item.grade });
-        if (!response.analysis) { db.finishSignalCluster(week, item.anchor, 'failed'); continue; }
-        const direction = response.analysis;
-        const painQuote = direction.pain_evidence_quote;
-        direction.pain_evidence_quote = painQuote && evidence.some((row) => row.quote.includes(painQuote)) ? painQuote : '';
-        if (direction.verdict.decision === 'drop') { db.finishSignalCluster(week, item.anchor, 'no_opportunity', null, [], direction.verdict); continue; }
-        const payment = item.grade === 'B' ? { payment_evidence_level: 0, payment_evidence_quote: '' }
-          : evidence.filter(isPaymentSignal).filter((row) => row.quote.includes(direction.payment_evidence_quote))
-            .map((row) => assessPaymentEvidence(direction, row.quote)).find((row) => row.payment_evidence_level > 0);
-        const keywords = getHardRejectKeywords(direction, rules);
-        const plan = direction.experiment_plan;
-        const paymentTest = plan && /付费|付款|下单|预购|订金|定金|支付|预付|购买|订购|预订|买单|付钱|愿意花钱|\b(?:pay|paid|payment|purchase|preorder|deposit)\b/i.test(plan.pass_criteria);
-        if (!payment || !plan || (item.grade === 'B' && !paymentTest) || direction.prohibited_single_upstream || keywords.length) {
-          db.finishSignalCluster(week, item.anchor, 'filtered'); continue;
+        const { analysis } = await requestDemandBrief({ title: `${item.role}：${item.task}`, evidence: [...evidence, ...sellers],
+          rejectedSummary, grade: item.grade, endpoint });
+        const result = evaluateDemandBrief(analysis, evidence, { grade: item.grade, endpoint, rules, role: item.role, score: item.score });
+        if (!result.opportunity) {
+          db.finishSignalCluster(week, item.anchor, result.status, null, [], result.verdict); continue;
         }
-        const { need, pain_intensity, pain_evidence_quote, frequency, current_workaround, why_hard, unknowns, verdict } = direction;
-        const opportunity = { ...direction, ...payment, origin_type: 'system', source_type: 'unknown', score_version: 3,
-          overall_score: item.score, target_user: item.role, pain_point: need,
-          demand_brief: { grade: item.grade, need, pain_intensity, pain_evidence_quote, frequency, current_workaround, why_hard, unknowns, verdict },
-          ai_endpoint_index: endpoint.index, ai_provider: endpoint.provider, ai_model: endpoint.model,
-          ai_base_url_host: endpoint.baseURLHost, ai_thinking_type: endpoint.thinkingType };
-        const { opportunityId } = await saveOpportunityWithVector(opportunity);
-        db.finishSignalCluster(week, item.anchor, 'accepted', opportunityId, [...evidence, ...sellers], verdict);
+        const { opportunityId } = await saveOpportunityWithVector(result.opportunity);
+        db.finishSignalCluster(week, item.anchor, 'accepted', opportunityId, [...evidence, ...sellers], result.verdict);
       } catch (err) {
         db.finishSignalCluster(week, item.anchor, 'failed');
         console.error('[聚类综合]', err.name);
@@ -4588,7 +4136,8 @@ app.get('/api/opportunities/:id', (req, res) => {
     return res.status(404).json({ error: 'opportunity_not_found' });
   }
 
-  res.json(opportunity);
+  const similar_demand = getSimilarDemandReferences([id], true).get(id) ?? null;
+  res.json({ ...opportunity, similar_demand });
 });
 
 app.post('/api/opportunities/:id/label', (req, res) => {
@@ -4627,6 +4176,16 @@ app.use((err, req, res, next) => {
 
 if (require.main === module) {
   app.listen(config.PORT, () => console.log(`Opportunity Radar running at http://localhost:${config.PORT}`));
+  let indexing = false;
+  const refreshIndex = async () => {
+    if (indexing) return;
+    indexing = true;
+    try { await indexHistoricalSignals(); }
+    catch (err) { console.error('[信号参考索引]', err.name); }
+    finally { indexing = false; }
+  };
+  void refreshIndex();
+  setInterval(refreshIndex, 10 * 60_000).unref();
 }
 
 module.exports = app;

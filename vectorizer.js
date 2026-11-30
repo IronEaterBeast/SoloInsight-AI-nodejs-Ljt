@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 let pipeline = null;
+let loadingModel = null;
 
 function isModelLoaded() {
   return Boolean(pipeline);
@@ -9,7 +10,17 @@ function isModelLoaded() {
 
 async function loadModel() {
   if (pipeline) return pipeline;
+  if (loadingModel) return loadingModel;
 
+  loadingModel = initializeModel();
+  try {
+    return await loadingModel;
+  } finally {
+    loadingModel = null;
+  }
+}
+
+async function initializeModel() {
   const modelCacheDir = path.join(__dirname, 'data', 'models');
   fs.mkdirSync(modelCacheDir, { recursive: true });
 

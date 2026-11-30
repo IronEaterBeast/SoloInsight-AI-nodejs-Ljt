@@ -1254,6 +1254,9 @@ function initDb() {
       type TEXT NOT NULL, role TEXT NOT NULL, task TEXT NOT NULL, quote TEXT NOT NULL, alternative TEXT NOT NULL, vector TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_post_signals_post ON post_signals(post_id);
+    CREATE TABLE IF NOT EXISTS signal_reference_vectors (
+      signal_id INTEGER PRIMARY KEY REFERENCES post_signals(id) ON DELETE CASCADE, vector TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS signal_clusters (
       week INTEGER NOT NULL, anchor INTEGER NOT NULL REFERENCES post_signals(id) ON DELETE CASCADE,
       snapshot TEXT NOT NULL, review TEXT, reviewed_at INTEGER, result TEXT,
@@ -2971,11 +2974,11 @@ function getAllOpportunityVectors(scoreVersion, demandGrade) {
     .prepare(`
       SELECT opportunity_id, vector
       FROM opportunity_vectors JOIN opportunities ON opportunities.id = opportunity_id
-      WHERE (score_version IS 3) = ?
+      WHERE (CASE WHEN score_version IN (3, 4) THEN score_version ELSE 0 END) = ?
         AND (? IS NULL OR json_extract(demand_brief, '$.grade') = ?)
       ORDER BY opportunity_id ASC
     `)
-    .all(Number(scoreVersion === 3), demandGrade ?? null, demandGrade ?? null);
+    .all([3, 4].includes(scoreVersion) ? scoreVersion : 0, demandGrade ?? null, demandGrade ?? null);
 
   return rows
     .map((row) => {
@@ -3038,7 +3041,7 @@ function getOpportunities(filters = {}) {
     limit: safePageSize,
     offset,
   };
-  const hasCurrentScore = '(score_version IS 3 OR (score_version IS 2 AND COALESCE(payment_evidence_level, 0) IN (1, 2)))';
+  const hasCurrentScore = '(score_version IS 3 OR score_version IS 4 OR (score_version IS 2 AND COALESCE(payment_evidence_level, 0) IN (1, 2)))';
   if (filters.scoreScope === 'current') where.push(hasCurrentScore);
   if (filters.scoreScope === 'history') where.push(`NOT ${hasCurrentScore}`);
 
@@ -3069,7 +3072,7 @@ function getOpportunities(filters = {}) {
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   // Apply grade priority before paginating the current inbox.
   const gradeOrder = filters.scoreScope === 'current' ? `
-    CASE json_extract(CASE WHEN score_version IS 3 AND json_valid(demand_brief) THEN demand_brief END, '$.grade')
+    CASE json_extract(CASE WHEN score_version IN (3, 4) AND json_valid(demand_brief) THEN demand_brief END, '$.grade')
       WHEN 'A' THEN 2 WHEN 'B' THEN 1 ELSE 0 END DESC,` : '';
   const total = db
     .prepare(`SELECT COUNT(*) AS count FROM opportunities ${whereSql}`)
@@ -3121,7 +3124,7 @@ function getOpportunities(filters = {}) {
         SUBSTR(COALESCE(rejection_reason, ''), 1, 120) AS rejection_reason_preview
       FROM opportunities
       ${whereSql}
-      ORDER BY (score_version IS 3 OR score_version IS 2) DESC, ${gradeOrder} overall_score DESC, created_at DESC, id DESC
+      ORDER BY (score_version IS 4 OR score_version IS 3 OR score_version IS 2) DESC, ${gradeOrder} overall_score DESC, created_at DESC, id DESC
       LIMIT @limit OFFSET @offset
     `)
     .all(params);
@@ -3342,11 +3345,11 @@ function getOpportunityDetail(id) {
   const product_posts = db.prepare(`${opportunityEvidencePosts}
     SELECT p.id, p.url, p.title
     FROM linked_posts lp JOIN posts p ON p.id = lp.post_id LEFT JOIN sources s ON s.id = p.source_id
-    WHERE s.source_type = 'product' OR EXISTS (
+    WHERE @singlePost = 0 AND (s.source_type = 'product' OR EXISTS (
       SELECT 1 FROM opportunity_signals os JOIN post_signals ps ON ps.id = os.signal_id
       WHERE os.opportunity_id = @opportunityId AND ps.post_id = p.id AND ps.side = 'seller'
-    ) ORDER BY p.crawled_at DESC, p.id DESC
-  `).all({ opportunityId: id });
+    )) ORDER BY p.crawled_at DESC, p.id DESC
+  `).all({ opportunityId: id, singlePost: Number(opportunity.score_version === 4) });
   return { ...opportunity, ...getOpportunityEvidenceCounts(id), product_posts, discovered_by_apis: getOpportunityDiscoveryApis(id) };
 }
 
@@ -3401,6 +3404,7 @@ function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
   const offset = (safePage - 1) * safePageSize;
 
   const { post_count: total, source_count } = getOpportunityEvidenceCounts(opportunityId);
+  const singlePost = db.prepare('SELECT score_version FROM opportunities WHERE id = ?').get(opportunityId)?.score_version === 4;
 
   const items = db
     .prepare(`${opportunityEvidencePosts}
@@ -3443,7 +3447,7 @@ function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
     GROUP BY quote ORDER BY MIN(priority), MIN(sort_id) LIMIT 2
   `);
   for (const post of items) {
-    const side = post.has_seller || post.source_type === 'product' ? 'seller' : 'buyer';
+    const side = !singlePost && (post.has_seller || post.source_type === 'product') ? 'seller' : 'buyer';
     post.evidence_quotes = evidenceStmt.all({ opportunityId, postId: post.id, side }).map(({ quote }) => {
       const chars = Array.from(quote);
       return chars.length > 180 ? `${chars.slice(0, 179).join('')}…` : quote;
@@ -4435,6 +4439,13 @@ function hasSignalExtraction(postId) {
   return Boolean(db.prepare('SELECT 1 FROM post_signal_extractions WHERE post_id = ?').get(postId));
 }
 
+function claimPostSignalExtraction(postId) {
+  return Boolean(db.prepare(`UPDATE posts SET analysis_status = 'signal_extracting' WHERE id = ?
+    AND analysis_status IN ('pending', 'failed_retryable') AND NOT EXISTS (
+      SELECT 1 FROM post_signal_extractions WHERE post_id = posts.id
+    )`).run(postId).changes);
+}
+
 function startSignalExtractionRun() {
   return Number(db.prepare('INSERT INTO signal_extraction_runs DEFAULT VALUES').run().lastInsertRowid);
 }
@@ -4461,10 +4472,32 @@ function savePostSignals(postId, { model, discarded, signals }, runId = null) {
   }).immediate();
 }
 
-function getSignalCorpus(since) {
-  return db.prepare(`SELECT s.*, p.crawled_at, p.source_id, p.url, p.title, src.name AS source_name
+function getSignalCorpus(since, { postId = null, indexedBuyersOnly = false } = {}) {
+  return db.prepare(`SELECT s.id, s.post_id, s.type, s.role, s.task, s.quote, s.alternative, s.side, s.severity, s.tried,
+    COALESCE(v.vector, s.vector) AS vector, p.crawled_at, p.source_id, p.url, p.title, src.name AS source_name
     FROM post_signals s JOIN posts p ON p.id = s.post_id LEFT JOIN sources src ON src.id = p.source_id
-    WHERE p.crawled_at >= ? ORDER BY s.id`).all(since).map((row) => ({ ...row, vector: row.vector ? JSON.parse(row.vector) : null }));
+    LEFT JOIN signal_reference_vectors v ON v.signal_id = s.id
+    WHERE p.crawled_at >= @since ${postId == null ? '' : 'AND s.post_id = @postId'}
+    ${indexedBuyersOnly ? "AND s.side = 'buyer' AND (v.vector IS NOT NULL OR s.vector IS NOT NULL)" : ''}
+    ORDER BY s.id`).all({ since, postId }).map(decodeSignalVector);
+}
+
+function decodeSignalVector(row) {
+  let vector;
+  try { vector = JSON.parse(row.vector); } catch { /* Invalid older vector. */ }
+  return { ...row, vector: Array.isArray(vector) && vector.length && vector.every(Number.isFinite) && vector.some(Boolean) ? vector : null };
+}
+
+function getUnindexedSignals(afterId, since) {
+  return db.prepare(`SELECT s.id, s.role, s.task, s.tried FROM post_signals s JOIN posts p ON p.id = s.post_id
+    LEFT JOIN signal_reference_vectors v ON v.signal_id = s.id
+    WHERE s.id > ? AND p.crawled_at >= ? AND s.vector IS NULL AND v.signal_id IS NULL
+    ORDER BY s.id LIMIT 100`).all(afterId, since);
+}
+
+function saveSignalReferenceVector(id, vector) {
+  db.prepare('INSERT OR IGNORE INTO signal_reference_vectors (signal_id, vector) SELECT id, ? FROM post_signals WHERE id = ?')
+    .run(JSON.stringify(vector), id);
 }
 
 function getSignalsByIds(ids) {
@@ -4556,13 +4589,41 @@ function finishSignalCluster(week, anchor, result, opportunityId = null, signals
   db.transaction(() => {
     db.prepare("UPDATE signal_clusters SET result = ?, opportunity_id = ?, snapshot = json_set(snapshot, '$.verdict', json(?)) WHERE week = ? AND anchor = ?")
       .run(result, opportunityId, JSON.stringify(verdict), week, anchor);
-    if (!opportunityId) return;
-    const insert = db.prepare('INSERT OR IGNORE INTO opportunity_signals VALUES (?, ?)');
-    for (const row of signals) {
-      insert.run(opportunityId, row.id);
-      addPostOpportunity(row.post_id, opportunityId);
-    }
+    if (opportunityId) linkOpportunitySignals(opportunityId, signals);
   }).immediate();
+}
+
+function linkOpportunitySignals(opportunityId, signals) {
+  const insert = db.prepare('INSERT OR IGNORE INTO opportunity_signals VALUES (?, ?)');
+  for (const row of signals) {
+    insert.run(opportunityId, row.id);
+    addPostOpportunity(row.post_id, opportunityId);
+  }
+}
+
+function addSinglePostOpportunity(opportunity, signals) {
+  return db.transaction(() => {
+    const opportunityId = addOpportunity(opportunity);
+    linkOpportunitySignals(opportunityId, signals);
+    updatePostAnalysisStatus(signals[0].post_id, 'signals_extracted', true);
+    return opportunityId;
+  }).immediate();
+}
+
+function getOpportunityReferenceAnchors(ids) {
+  const wanted = `WITH wanted(id) AS (SELECT value FROM json_each(?))`;
+  const param = JSON.stringify(ids);
+  const signals = db.prepare(`${wanted}
+    SELECT os.opportunity_id, COALESCE(v.vector, s.vector) AS vector FROM wanted w
+    JOIN opportunity_signals os ON os.opportunity_id = w.id JOIN post_signals s ON s.id = os.signal_id
+    LEFT JOIN signal_reference_vectors v ON v.signal_id = s.id WHERE s.side = 'buyer'`).all(param).map(decodeSignalVector);
+  const fallback = db.prepare(`${wanted} SELECT v.opportunity_id, v.vector FROM wanted w
+    JOIN opportunity_vectors v ON v.opportunity_id = w.id`).all(param).map(decodeSignalVector);
+  const posts = db.prepare(`${wanted}
+    SELECT po.opportunity_id, po.post_id FROM wanted w JOIN post_opportunities po ON po.opportunity_id = w.id
+    UNION SELECT r.opportunity_id, r.post_id FROM wanted w JOIN post_ai_opportunity_results r ON r.opportunity_id = w.id WHERE r.result_status = 'accepted'
+    UNION SELECT os.opportunity_id, s.post_id FROM wanted w JOIN opportunity_signals os ON os.opportunity_id = w.id JOIN post_signals s ON s.id = os.signal_id`).all(param);
+  return { signals, fallback, posts };
 }
 
 function getOpportunitySignals(id) {
@@ -5662,7 +5723,8 @@ function getRadarProjectSummary(projectId) {
 
 module.exports = {
   startSignalExtractionRun, finishSignalExtractionRun, getLatestSignalExtractionRun,
-  hasSignalExtraction, savePostSignals, getSignalCorpus, getSignalsByIds, saveSignalVector, saveSignalClusters, getSignalClusters,
+  hasSignalExtraction, claimPostSignalExtraction, savePostSignals, getSignalCorpus, getSignalsByIds, saveSignalVector, saveSignalClusters, getSignalClusters,
+  addSinglePostOpportunity, getOpportunityReferenceAnchors, getUnindexedSignals, saveSignalReferenceVector,
   reviewSignalCluster, getSignalSourceReviews, claimSignalCluster, finishSignalCluster, getOpportunitySignals, markInterruptedSignalClusters,
   countSignalClusterAttempts,
   initDb,

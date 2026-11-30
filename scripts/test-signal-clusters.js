@@ -2,13 +2,11 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 process.env.DB_PATH = ':memory:';
 process.env.SIGNAL_CLUSTER_TOP_N = '3';
-process.env.LEGACY_POST_OPPORTUNITIES = 'false';
 const ai = require('../ai');
 const vectorizer = require('../vectorizer');
 const { validateSignals } = require('../signalExtractor');
 const { weekKey, clusterSignals, gradeDemand } = require('../signalClusters');
 const db = require('../db');
-assert.equal(require('../config').LEGACY_POST_OPPORTUNITIES, false);
 
 assert.equal(weekKey(Date.parse('2026-11-22T16:00:00Z')), Date.parse('2026-11-22T16:00:00Z'));
 const signal = { type: 'spend', role: 'merchant', task: 'reconcile', quote: 'We paid $500' };
