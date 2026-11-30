@@ -3027,6 +3027,9 @@ function getOpportunities(filters = {}) {
     limit: safePageSize,
     offset,
   };
+  const hasCurrentScore = '(score_version IS 2 AND COALESCE(payment_evidence_level, 0) IN (1, 2))';
+  if (filters.scoreScope === 'current') where.push(hasCurrentScore);
+  if (filters.scoreScope === 'history') where.push(`NOT ${hasCurrentScore}`);
 
   if (filters.titleKeyword) {
     const keyword = String(filters.titleKeyword)
@@ -3299,15 +3302,33 @@ function getOpportunityDiscoveryApis(id) {
   `).all(id);
 }
 
+// Older records may have analysis or signal provenance without a junction row.
+const opportunityEvidencePosts = `
+  WITH linked_posts AS (
+    SELECT post_id FROM post_opportunities WHERE opportunity_id = @opportunityId
+    UNION
+    SELECT post_id FROM post_ai_opportunity_results WHERE opportunity_id = @opportunityId AND result_status = 'accepted'
+    UNION
+    SELECT s.post_id FROM opportunity_signals os JOIN post_signals s ON s.id = os.signal_id
+    WHERE os.opportunity_id = @opportunityId
+  )`;
+
+function getOpportunityEvidenceCounts(opportunityId) {
+  return db.prepare(`${opportunityEvidencePosts}
+    SELECT COUNT(*) AS post_count, COUNT(DISTINCT p.source_id) AS source_count
+    FROM linked_posts lp JOIN posts p ON p.id = lp.post_id
+  `).get({ opportunityId });
+}
+
 function getOpportunityDetail(id) {
   const opportunity = getOpportunityById(id);
   if (!opportunity) return opportunity;
-  const counts = db.prepare(`
-    SELECT COUNT(*) AS post_count, COUNT(DISTINCT p.source_id) AS source_count
-    FROM post_opportunities po JOIN posts p ON p.id = po.post_id
-    WHERE po.opportunity_id = ?
-  `).get(id);
-  return { ...opportunity, ...counts, discovered_by_apis: getOpportunityDiscoveryApis(id) };
+  const product_posts = db.prepare(`${opportunityEvidencePosts}
+    SELECT p.id, p.url, p.title
+    FROM linked_posts lp JOIN posts p ON p.id = lp.post_id JOIN sources s ON s.id = p.source_id
+    WHERE s.source_type = 'product' ORDER BY p.crawled_at DESC, p.id DESC
+  `).all({ opportunityId: id });
+  return { ...opportunity, ...getOpportunityEvidenceCounts(id), product_posts, discovered_by_apis: getOpportunityDiscoveryApis(id) };
 }
 
 function addOpportunityValidationLog(opportunityId, note, outcome = '') { db.prepare('INSERT INTO opportunity_validation_logs (opportunity_id, note, outcome) VALUES (?, ?, ?)').run(opportunityId, String(note || '').trim().slice(0, 5000), String(outcome || '').trim().slice(0, 1000)); return getOpportunityValidationLogs(opportunityId)[0]; }
@@ -3360,25 +3381,23 @@ function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
   const safePageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
   const offset = (safePage - 1) * safePageSize;
 
-  const total = db
-    .prepare('SELECT COUNT(*) AS count FROM post_opportunities WHERE opportunity_id = ?')
-    .get(opportunityId).count;
+  const { post_count: total, source_count } = getOpportunityEvidenceCounts(opportunityId);
 
   const items = db
-    .prepare(`
+    .prepare(`${opportunityEvidencePosts}
       SELECT
         p.id,
         p.url,
         p.title,
         p.is_valuable,
         p.crawled_at,
-        s.id AS source_id,
+        p.source_id,
         s.name AS source_name,
-        s.url AS source_url
-      FROM post_opportunities po
-      JOIN posts p ON p.id = po.post_id
+        s.url AS source_url,
+        s.source_type
+      FROM linked_posts lp
+      JOIN posts p ON p.id = lp.post_id
       LEFT JOIN sources s ON s.id = p.source_id
-      WHERE po.opportunity_id = @opportunityId
       ORDER BY p.crawled_at DESC, p.id DESC
       LIMIT @limit OFFSET @offset
     `)
@@ -3388,9 +3407,32 @@ function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
       offset,
     });
 
+  const evidenceStmt = db.prepare(`
+    SELECT quote FROM (
+      SELECT quote, CASE type WHEN 'spend' THEN 1 WHEN 'paid_request' THEN 1
+        WHEN 'pain' THEN 2 WHEN 'tool_dissatisfaction' THEN 2 WHEN 'workaround' THEN 2 ELSE 3 END AS priority,
+        s.id AS sort_id
+      FROM post_signals s WHERE post_id = @postId
+      UNION ALL
+      SELECT json_extract(CASE WHEN json_valid(direction_json) THEN direction_json END, '$.payment_evidence_quote'), 0, id
+      FROM post_ai_opportunity_results
+      WHERE opportunity_id = @opportunityId AND post_id = @postId AND result_status = 'accepted'
+        AND json_extract(CASE WHEN json_valid(direction_json) THEN direction_json END, '$.payment_evidence_level') IN (1, 2)
+    ) WHERE typeof(quote) = 'text' AND trim(quote) <> ''
+    GROUP BY quote ORDER BY MIN(priority), MIN(sort_id) LIMIT 2
+  `);
+  for (const post of items) {
+    post.evidence_quotes = evidenceStmt.all({ opportunityId, postId: post.id }).map(({ quote }) => {
+      const chars = Array.from(quote);
+      return chars.length > 180 ? `${chars.slice(0, 179).join('')}…` : quote;
+    });
+    post.evidence_role = post.source_type === 'product' ? 'product'
+      : post.evidence_quotes.length ? 'demand' : null;
+  }
   return {
     items,
     total,
+    source_count,
     page: safePage,
     pageSize: safePageSize,
     totalPages: Math.max(1, Math.ceil(total / safePageSize)),

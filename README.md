@@ -572,7 +572,7 @@ speed * 0.13 +
 
 `next_validation_steps` 使用 JSON 字符串存储。历史扩展列和评分列继续保留，避免破坏已有数据库。
 
-机会详情采用决策简报：先看付费场景、评分与付费证据等级，再看原文引文、去重后的帖子与采集源数、替代品和下一步实验。方案、商业模式、时机和风险是 AI 推断，新分析各限 60 字；详见默认折叠的补充信息。历史记录不回填，缺少新字段时显示 `-`。
+机会详情采用决策简报：首屏分列付费方、痛点和付费证据状态，再看去重后的帖子与采集源数、每帖引文、替代品和下一步实验。关联的产品类原帖也列入现有替代品。方案、商业模式、时机和风险是 AI 推断，新分析各限 60 字，详见默认折叠的补充信息。收件箱默认只展示有 1 或 2 级付费证据的新版评分机会，其他记录仍可从「历史」查看，不回填数据。
 
 ## API 接口
 
@@ -618,12 +618,12 @@ speed * 0.13 +
 | POST | `/api/crawl/all` | 对所有启用源连续执行发现帖子和分析到期帖子，SSE 实时日志 |
 | POST | `/api/crawl/all/discover` | 对所有启用源执行发现帖子 |
 | POST | `/api/crawl/all/analyze` | 对所有启用源执行分析到期帖子 |
-| GET | `/api/opportunities` | 分页获取机会情报，支持筛选 |
+| GET | `/api/opportunities` | 分页获取机会情报，支持筛选；`scoreScope=current` 为新版评分且有付费证据，`scoreScope=history` 为其他记录，不传则不限制 |
 | GET | `/api/posts/comparison` | 分页获取帖子多 API 对比列表 |
 | GET | `/api/posts/:id/comparison` | 获取单个帖子的 endpoint 分析与方向详情 |
 | POST | `/api/opportunities` | 手动新增机会，始终保留独立记录 |
-| GET | `/api/opportunities/:id` | 获取机会详情，含全部关联帖子的 `post_count`、不同采集源的 `source_count` 和 `discovered_by_apis` |
-| GET | `/api/opportunities/:id/posts` | 分页获取某个机会关联的来源帖子 |
+| GET | `/api/opportunities/:id` | 获取机会详情，含全部关联帖子的 `post_count`、不同采集源的 `source_count`、产品来源 `product_posts` 和 `discovered_by_apis` |
+| GET | `/api/opportunities/:id/posts` | 分页获取关联帖子，含全量 `total`、`source_count` 及每帖最多两条 `evidence_quotes` |
 | POST | `/api/opportunities/:id/label` | 更新机会标签；标记为 `rejected` 时可传 `reason` |
 | GET | `/api/stats` | 获取统计数据 |
 | GET | `/api/settings/ai-endpoints` | 获取脱敏后的 AI endpoint 配置 |

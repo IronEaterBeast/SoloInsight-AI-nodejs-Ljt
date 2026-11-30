@@ -4407,6 +4407,7 @@ app.get('/api/opportunities', (req, res) => {
   res.json(db.getOpportunities({
     page: req.query.page,
     pageSize: req.query.pageSize,
+    scoreScope: req.query.scoreScope,
     titleKeyword: String(req.query.titleKeyword || '').trim().slice(0, 10),
     minScore: req.query.minScore,
     originType: req.query.originType,

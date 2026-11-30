@@ -1183,8 +1183,8 @@
     .decision-metrics { display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--muted); }
     .decision-metrics strong { color:var(--ink); }
     .decision-posts { display:grid; gap:7px; }
-    .decision-posts > div { display:flex; justify-content:space-between; gap:10px; overflow-wrap:anywhere; }
-    .decision-posts > div > span { color:var(--muted); max-width:40%; }
+    .decision-posts article { display:grid; gap:4px; overflow-wrap:anywhere; }
+    .decision-posts article + article { padding-top:8px; border-top:1px solid var(--line); }
     .decision-actions { align-items:center; }
     .decision-more { position:relative; }
     .decision-more summary, .ai-inference summary { cursor:pointer; color:var(--muted); padding:8px 2px; }
@@ -1340,6 +1340,7 @@
         <button type="button" class="secondary" data-inbox="active" aria-pressed="false">实验中</button>
         <button type="button" class="secondary" data-inbox="rejected" aria-pressed="false">已拒绝</button>
         <button type="button" class="secondary" data-inbox="all" aria-pressed="false">全部</button>
+        <button type="button" class="secondary" data-inbox="history" aria-pressed="false">历史</button>
       </div>
       <details class="opportunity-advanced-filters">
         <summary>高级筛选</summary>
@@ -5009,7 +5010,17 @@ uniqueLinks`;
       } catch (err) { showOpportunityNotice(err.message, 'error'); await loadActiveExperiments(); }
     }
 
-    function renderOpportunityBrief(opportunity, posts, experiment) {
+    function renderPostEvidence(post) {
+      const role = { product: '现有产品', demand: '需求信号' }[post.evidence_role];
+      return `${role ? `<div class="meta">${role}${post.source_name ? ` · ${escapeHtml(post.source_name)}` : ''}</div>` : ''}
+        ${(post.evidence_quotes || []).map((quote) => `<blockquote>${escapeHtml(quote)}</blockquote>`).join('')}`;
+    }
+
+    function renderOpportunityBrief(opportunity, postPage, experiment) {
+      const posts = postPage.items;
+      const postCount = [postPage.total, opportunity.post_count].find(Number.isInteger) ?? posts.length;
+      const sourceCount = [postPage.source_count, opportunity.source_count].find(Number.isInteger)
+        ?? (posts.length === postCount ? new Set(posts.map((post) => post.source_id).filter((id) => id != null)).size : null);
       const steps = Array.isArray(opportunity.next_validation_steps) ? opportunity.next_validation_steps : [];
       const label = opportunity.label || 'pending';
       const originType = opportunity.origin_type === 'manual' ? 'manual' : 'system';
@@ -5021,6 +5032,15 @@ uniqueLinks`;
       const score = opportunity.overall_score ?? '-';
       const paymentLevel = opportunity.payment_evidence_level;
       const plan = experiment?.plan || opportunity.experiment_plan;
+      const hasPaymentEvidence = [1, 2].includes(paymentLevel);
+      const missing = [!hasPaymentEvidence && '付费证据', !plan && '实验计划'].filter(Boolean);
+      const isHistorical = opportunity.score_version !== 2 || !hasPaymentEvidence;
+      const products = opportunity.product_posts ?? posts.filter((post) => post.evidence_role === 'product');
+      const extraFields = [['方案', opportunity.solution], ['商业模式', opportunity.business_model],
+        ['时机', opportunity.why_now], ['风险', opportunity.risk_points], ['历史证据摘要', opportunity.evidence]];
+      const scoreFields = [['单人可行性', opportunity.solo_score], ['销售依赖', opportunity.sales_dependency],
+        ['自动化', opportunity.automation_potential], ['资产', opportunity.asset_potential],
+        ['竞争', opportunity.competition_risk], ['变现速度', opportunity.speed_to_money]].filter(([, value]) => value != null);
       const experimentStatus = experiment?.status;
       const { id } = opportunity;
       const isRejected = ['rejected', 'ai_rejected'].includes(label);
@@ -5033,25 +5053,32 @@ uniqueLinks`;
         <div class="decision-hero">
           <div class="meta">${escapeHtml(opportunity.opportunity_type || '机会')} · ${escapeHtml(opportunityLabelText[label] || label)}</div>
           <h2>${escapeHtml(opportunity.title || '未命名机会')}</h2>
-          <p class="decision-one-line"><strong>付费场景：</strong>${opportunity.target_user && opportunity.pain_point ? `${escapeHtml(opportunity.target_user)} 可能为解决「${escapeHtml(opportunity.pain_point)}」付费。` : escapeHtml(opportunity.target_user || opportunity.pain_point || '-')}</p>
-          <div class="decision-score"><strong>${opportunity.score_version === 2 ? '评分 ' : '历史评分 '}${escapeHtml(score)}${score !== '-' && opportunity.score_version === 2 ? ' / 10' : ''}</strong><span>付费证据 ${paymentLevel == null ? '-' : `${escapeHtml(paymentLevel)} 级`}</span></div>
+          <div class="decision-one-line">
+            <div><strong>付费方：</strong>${escapeHtml(opportunity.target_user || '未记录')}</div>
+            <div><strong>痛点：</strong>${escapeHtml(opportunity.pain_point || '未记录')}</div>
+            <div><strong>付费证据状态：</strong>${hasPaymentEvidence ? `${escapeHtml(paymentLevel)} 级` : '未记录'}</div>
+          </div>
+          ${score !== '-' ? `<div class="decision-score"><strong>${isHistorical ? '历史评分 ' : '评分 '}${escapeHtml(score)}${opportunity.score_version === 2 ? ' / 10' : ''}</strong></div>` : ''}
+          ${missing.length ? `<div class="meta">${isHistorical ? '历史记录，' : ''}缺少${missing.join('/')}</div>` : ''}
         </div>
 
         <section class="decision-section">
           <h3>证据</h3>
-          <strong>付费原文引文</strong>
-          ${opportunity.payment_evidence_quote ? `<blockquote>${escapeHtml(opportunity.payment_evidence_quote)}</blockquote>` : '<div class="meta">-</div>'}
-          <div class="decision-metrics"><span><strong>${escapeHtml(opportunity.post_count)}</strong> 条独立帖子</span><span><strong>${escapeHtml(opportunity.source_count)}</strong> 个来源</span></div>
-          <div class="decision-posts">${posts.length ? posts.map((post) => `<div>${renderOriginalPostLink(post)} <span>${escapeHtml(post.source_name || '-')}</span></div>`).join('') : '<div class="meta">原帖：-</div>'}
-            ${opportunity.post_count > posts.length ? `<button type="button" class="secondary" onclick="openOpportunityPostsModal(${id})">查看全部 ${escapeHtml(opportunity.post_count)} 条原帖</button>` : ''}
+          ${opportunity.payment_evidence_quote ? `<strong>付费原文引文</strong><blockquote>${escapeHtml(opportunity.payment_evidence_quote)}</blockquote>` : ''}
+          <div class="decision-metrics"><span><strong>${escapeHtml(postCount)}</strong> 条独立帖子</span>${sourceCount == null ? '' : `<span><strong>${escapeHtml(sourceCount)}</strong> 个来源</span>`}</div>
+          <div class="decision-posts">${posts.map((post) => `<article>${renderOriginalPostLink(post)}${renderPostEvidence(post)}</article>`).join('')}
+            ${postCount > posts.length ? `<button type="button" class="secondary" onclick="openOpportunityPostsModal(${id})">查看全部 ${escapeHtml(postCount)} 条原帖</button>` : ''}
           </div>
-          <div class="summary"><strong>现有替代品：</strong>${escapeHtml(opportunity.existing_alternatives || '-')}</div>
+          ${opportunity.existing_alternatives || products.length ? `<div class="summary"><strong>现有替代品</strong>
+            ${opportunity.existing_alternatives && (opportunity.existing_alternatives !== '未提及' || !products.length) ? `<div>${escapeHtml(opportunity.existing_alternatives)}</div>` : ''}
+            ${products.length ? `<ul>${products.map((post) => `<li>${renderOriginalPostLink(post)}</li>`).join('')}</ul>` : ''}
+          </div>` : ''}
         </section>
 
         <section class="decision-section">
           <h3>下一步行动</h3>
-          <div><strong>实验计划</strong>${plan ? renderExperimentPlan(plan) : '<div class="meta">-</div>'}</div>
-          <div class="summary"><strong>去哪里找这类人：</strong>${escapeHtml(opportunity.where_to_find || '-')}</div>
+          ${plan ? `<div><strong>实验计划</strong>${renderExperimentPlan(plan)}</div>` : ''}
+          ${opportunity.where_to_find ? `<div class="summary"><strong>去哪里找这类人：</strong>${escapeHtml(opportunity.where_to_find)}</div>` : ''}
           ${experimentStatus ? `<div class="meta">实验状态：${({ active: '进行中', passed: '已通过', stopped: '已终止', expired: '已到期，未结论' })[experimentStatus] || '-'}</div>` : ''}
           <div class="actions decision-actions">
             ${experimentStatus === 'active' ? `<button onclick="finishExperiment(${id}, 'passed')">记录通过</button><button class="secondary" onclick="finishExperiment(${id}, 'stopped')">终止实验</button>` : !experimentStatus ? `<button onclick="beginExperiment(${id})">转实验</button>` : ''}
@@ -5068,14 +5095,14 @@ uniqueLinks`;
         </section>
 
         <details class="ai-inference" ontoggle="if (this.open) loadValidationLogs(${id}, this.querySelector('.validation-log-list'))"><summary>AI 推测, 未经验证 · 补充信息</summary>
-          <div class="summary"><strong>方案：</strong>${escapeHtml(opportunity.solution || '-')}</div>
-          <div class="summary"><strong>商业模式：</strong>${escapeHtml(opportunity.business_model || '-')}</div>
-          <div class="summary"><strong>时机：</strong>${escapeHtml(opportunity.why_now || '-')}</div>
-          <div class="risk"><strong>风险：</strong>${escapeHtml(opportunity.risk_points || '-')}</div>
-          <div class="summary"><strong>历史证据摘要：</strong>${escapeHtml(opportunity.evidence || '-')}</div>
-          <div class="summary"><strong>评分明细：</strong>solo ${escapeHtml(opportunity.solo_score ?? '-')} · 销售依赖 ${escapeHtml(opportunity.sales_dependency ?? '-')} · 自动化 ${escapeHtml(opportunity.automation_potential ?? '-')} · 资产 ${escapeHtml(opportunity.asset_potential ?? '-')} · 竞争 ${escapeHtml(opportunity.competition_risk ?? '-')} · 变现速度 ${escapeHtml(opportunity.speed_to_money ?? '-')}</div>
-          ${originType === 'system' && hasAiAttribution ? `<div class="meta">AI 归因：#${escapeHtml(opportunity.ai_endpoint_index ?? '-')} ${escapeHtml(opportunity.ai_provider || '-')} / ${escapeHtml(opportunity.ai_model || '-')} / thinking=${escapeHtml(opportunity.ai_thinking_type || '-')} · host=${escapeHtml(opportunity.ai_base_url_host || '-')}</div>` : `<div class="meta">AI 归因：${originType === 'manual' ? '手动录入' : '-'}</div>`}
-          <div class="meta">发现 API：${(opportunity.discovered_by_apis || []).map((apiItem) => `<span class="skill">${escapeHtml(apiItem.ai_provider || apiItem.endpoint_id)} / ${escapeHtml(apiItem.ai_model || '-')}</span>`).join(' ') || '-'}</div>
+          ${extraFields.filter(([, value]) => value?.trim()).map(([name, value]) => `<div class="summary"><strong>${name}：</strong>${escapeHtml(value)}</div>`).join('')}
+          ${scoreFields.length ? `<div class="summary"><strong>评分明细：</strong>${scoreFields.map(([name, value]) => `${name} ${escapeHtml(value)}`).join(' · ')}</div>` : ''}
+          ${originType === 'system' && hasAiAttribution ? `<div class="meta">AI 归因：${escapeHtml([
+            opportunity.ai_endpoint_index != null && `#${opportunity.ai_endpoint_index}`,
+            opportunity.ai_provider, opportunity.ai_model, opportunity.ai_thinking_type && `thinking=${opportunity.ai_thinking_type}`,
+            opportunity.ai_base_url_host && `host=${opportunity.ai_base_url_host}`,
+          ].filter(Boolean).join(' · '))}</div>` : originType === 'manual' ? '<div class="meta">AI 归因：手动录入</div>' : ''}
+          ${opportunity.discovered_by_apis?.length ? `<div class="meta">发现 API：${opportunity.discovered_by_apis.map((apiItem) => `<span class="skill">${escapeHtml([apiItem.ai_provider || apiItem.endpoint_id, apiItem.ai_model].filter(Boolean).join(' / '))}</span>`).join(' ')}</div>` : ''}
           ${opportunity.manual_notes ? `<div class="summary"><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</div>` : ''}
           ${steps.length ? `<div class="summary"><strong>历史验证动作：</strong>${steps.map(escapeHtml).join('；')}</div>` : ''}
           <div class="summary"><strong>验证日志</strong><div class="meta">人工记录与实验结果</div></div>
@@ -5234,7 +5261,7 @@ uniqueLinks`;
     }
 
     function inboxAcceptsLabel(segment, label) {
-      return !label || segment === 'all' || segment === 'active' || segment === label
+      return !label || segment === 'all' || segment === 'active' || segment === 'history' || segment === label
         || (segment === 'rejected' && label === 'ai_rejected');
     }
 
@@ -5286,7 +5313,7 @@ uniqueLinks`;
       const [opportunity, posts, experiments] = await Promise.all([
         api(`/api/opportunities/${id}`), api(`/api/opportunities/${id}/posts?pageSize=3`), api('/api/experiments'),
       ]);
-      return [opportunity, posts.items, experiments.items.find((item) => item.opportunity_id === id)];
+      return [opportunity, posts, experiments.items.find((item) => item.opportunity_id === id)];
     }
 
     async function loadOpportunityDetail(id, refresh = false) {
@@ -5331,12 +5358,13 @@ uniqueLinks`;
           const [row, posts] = await Promise.all([api(`/api/opportunities/${opportunity_id}`), api(`/api/opportunities/${opportunity_id}/posts?pageSize=1`)]);
           return { ...row, posts: posts.items, experiment_status: 'active' };
         }));
-        const filtered = rows.filter((row) => ['label', 'originType', 'sourceType', 'opportunityType'].every((field) => {
+        const filtered = rows.filter((row) => row.score_version === 2 && [1, 2].includes(row.payment_evidence_level) && ['label', 'originType', 'sourceType', 'opportunityType'].every((field) => {
           const column = field.replace('Type', '_type');
           return !params.has(field) || params.get(field) === row[column];
         }) && (!params.has('titleKeyword') || row.title?.toLowerCase().includes(params.get('titleKeyword').toLowerCase())));
         return inboxPage(filtered.sort(compareInboxRows), page);
       }
+      params.set('scoreScope', segment === 'history' ? 'history' : 'current');
       if (segment === 'rejected') {
         const labels = ['rejected', 'ai_rejected'].filter((label) => !params.has('label') || params.get('label') === label);
         const groups = await Promise.all(labels.map(async (label) => {
@@ -5353,7 +5381,7 @@ uniqueLinks`;
         }));
         return inboxPage(groups.flat().sort(compareInboxRows), page);
       }
-      if (segment !== 'all') {
+      if (segment !== 'all' && segment !== 'history') {
         if (params.has('label') && params.get('label') !== segment) return inboxPage([], page);
         params.set('label', segment);
       }
@@ -5512,7 +5540,7 @@ uniqueLinks`;
           ${items.map((item) => `<tr>
             <td>${escapeHtml(formatDbTime(item.crawled_at))}</td>
             <td>${escapeHtml(item.title || '-')}</td>
-            <td>${renderOriginalPostLink({ url: item.url })}</td>
+            <td>${renderOriginalPostLink({ url: item.url })}${renderPostEvidence(item)}</td>
             <td>${item.source_name ? `${escapeHtml(item.source_name)}<br><span class="meta">${escapeHtml(item.source_url || '')}</span>` : '-'}</td>
           </tr>`).join('')}
         </tbody>
