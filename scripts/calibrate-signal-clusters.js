@@ -17,7 +17,11 @@ function main() {
   const sql = new Database(values.db, { readonly: true, fileMustExist: true });
   let rows;
   try {
+    const columns = new Set(sql.pragma('table_info(post_signals)').map(({ name }) => name));
     rows = sql.prepare(`SELECT s.id, s.post_id, s.type, s.role, s.task, s.quote, s.alternative, s.vector,
+      ${columns.has('side') ? 's.side' : "'buyer'"} AS side,
+      ${columns.has('severity') ? 's.severity' : '0'} AS severity,
+      ${columns.has('tried') ? 's.tried' : "''"} AS tried,
       p.source_id, p.url, p.crawled_at, src.name AS source_name
       FROM post_signals s JOIN posts p ON p.id = s.post_id LEFT JOIN sources src ON src.id = p.source_id ORDER BY s.id`).all();
   } finally { sql.close(); }
@@ -34,7 +38,7 @@ function main() {
   const options = clusterOptions(config, now);
   const results = [...new Set(thresholds)].map((similarity) => {
     const clusters = clusterSignals(usable, { ...options, similarity }).filter((cluster) => cluster.recent > 0)
-      .map(({ signal_ids, ...cluster }) => ({ ...cluster, can_synthesize: cluster.eligible && cluster.spend > 0,
+      .map(({ signal_ids, ...cluster }) => ({ ...cluster, can_synthesize: cluster.eligible,
         evidence: selectEvidence(signal_ids.map((id) => byId.get(id)), 5) }));
     return { similarity, cluster_count: clusters.length, synthesizable_count: clusters.filter((item) => item.can_synthesize).length, clusters };
   });

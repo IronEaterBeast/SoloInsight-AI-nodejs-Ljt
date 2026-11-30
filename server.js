@@ -28,7 +28,7 @@ const {
 } = require('./opportunityRules');
 const crawler = require('./crawler');
 const { extractSignals, signalEndpoint } = require('./signalExtractor');
-const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, isPaymentSignal } = require('./signalClusters');
+const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, isPaymentSignal, gradeDemand } = require('./signalClusters');
 
 const app = express();
 
@@ -1089,7 +1089,7 @@ async function saveOpportunityWithVector(opportunity, options = {}) {
 
     similarOpportunityId = findSimilarDirection(
       vector,
-      db.getAllOpportunityVectors(),
+      db.getAllOpportunityVectors(opportunity.score_version, opportunity.demand_brief?.grade),
       config.SIMILARITY_THRESHOLD,
     );
   } catch (err) {
@@ -4459,7 +4459,7 @@ app.post('/api/signal-clusters/rebuild', async (req, res, next) => {
     const signals = db.getSignalCorpus(week - 21 * DAY);
     for (const row of signals) {
       if (row.vector) continue;
-      row.vector = await encode(`${row.role}\n${row.task}`);
+      row.vector = await encode([row.role, row.task, row.tried].filter(Boolean).join('\n'));
       db.saveSignalVector(row.id, row.vector);
     }
     const clusters = clusterSignals(signals, clusterOptions(config, now)).filter((item) => item.recent > 0);
@@ -4474,10 +4474,11 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
   const week = weekKey();
   const topN = Math.max(0, Math.floor(config.SIGNAL_CLUSTER_TOP_N));
   const items = db.getSignalClusters(week);
-  const targets = items.filter((item) => item.eligible && item.spend > 0 && item.review !== 'rejected' && !item.result)
+  const grading = clusterOptions(config);
+  const targets = items.filter((item) => item.grade && item.review !== 'rejected' && !item.result)
     .filter((item) => {
       const members = db.getSignalsByIds(item.signal_ids);
-      return members.length === item.signal_ids.length && members.some(isPaymentSignal);
+      return members.length === item.signal_ids.length && gradeDemand(members, grading) === item.grade;
     })
     .slice(0, Math.max(0, topN - db.countSignalClusterAttempts(week)));
   if (!targets.length) return res.json(weeklySignalClusters());
@@ -4485,28 +4486,37 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
   if (!endpoint) return badRequest(res, 'synthesis_endpoint_unavailable');
   clusterBusy = true;
   try {
-    const rules = db.getActiveHardRejectRules(), rejected = db.getRejectedSummary();
+    const rules = db.getActiveHardRejectRules();
     for (const item of targets) {
       const members = db.getSignalsByIds(item.signal_ids);
-      if (members.length !== item.signal_ids.length || !members.some(isPaymentSignal) || !db.claimSignalCluster(week, item.anchor)) continue;
+      if (members.length !== item.signal_ids.length || gradeDemand(members, grading) !== item.grade || !db.claimSignalCluster(week, item.anchor)) continue;
       try {
         const evidence = selectEvidence(members);
-        const content = evidence.map((row) => `[${row.post_id}/${row.id} ${row.type}] ${row.quote}`).join('\n\n');
-        const response = await analyzePost(`${item.role}：${item.task}`, content, rejected, 'unknown', undefined, undefined, endpoint.id, { cluster: true });
+        const sellers = db.getSignalsByIds(item.seller_signal_ids || []).filter((row) => row.side === 'seller').slice(0, 5);
+        const content = [...evidence, ...sellers].map(({ post_id, type, side, role, task, severity, tried, quote }) => ({ post_id, type, side, role, task, severity, tried, quote }));
+        const response = await analyzePost(`${item.role}：${item.task}`, content, '', 'unknown', undefined, undefined, endpoint.id, { cluster: true, grade: item.grade });
         if (!response.analysis) { db.finishSignalCluster(week, item.anchor, 'failed'); continue; }
-        const direction = response.analysis.directions?.[0];
-        if (!direction) { db.finishSignalCluster(week, item.anchor, 'no_opportunity'); continue; }
-        const payment = evidence.filter(isPaymentSignal).map((row) => assessPaymentEvidence(direction, row.quote)).find((row) => row.payment_evidence_level > 0);
+        const direction = response.analysis;
+        const painQuote = direction.pain_evidence_quote;
+        direction.pain_evidence_quote = painQuote && evidence.some((row) => row.quote.includes(painQuote)) ? painQuote : '';
+        if (direction.verdict.decision === 'drop') { db.finishSignalCluster(week, item.anchor, 'no_opportunity', null, [], direction.verdict); continue; }
+        const payment = item.grade === 'B' ? { payment_evidence_level: 0, payment_evidence_quote: '' }
+          : evidence.filter(isPaymentSignal).filter((row) => row.quote.includes(direction.payment_evidence_quote))
+            .map((row) => assessPaymentEvidence(direction, row.quote)).find((row) => row.payment_evidence_level > 0);
         const keywords = getHardRejectKeywords(direction, rules);
-        if (!payment || !direction.experiment_plan || direction.prohibited_single_upstream || keywords.length) {
+        const plan = direction.experiment_plan;
+        const paymentTest = plan && /付费|付款|下单|预购|订金|定金|支付|\b(?:pay|paid|payment|purchase|preorder|deposit)\b/i.test(plan.pass_criteria);
+        if (!payment || !plan || (item.grade === 'B' && !paymentTest) || direction.prohibited_single_upstream || keywords.length) {
           db.finishSignalCluster(week, item.anchor, 'filtered'); continue;
         }
-        const opportunity = { ...direction, ...payment, origin_type: 'system', source_type: 'unknown', score_version: 2,
+        const { need, pain_intensity, pain_evidence_quote, frequency, current_workaround, why_hard, unknowns, verdict } = direction;
+        const opportunity = { ...direction, ...payment, origin_type: 'system', source_type: 'unknown', score_version: 3,
+          overall_score: item.score, target_user: item.role, pain_point: need,
+          demand_brief: { grade: item.grade, need, pain_intensity, pain_evidence_quote, frequency, current_workaround, why_hard, unknowns, verdict },
           ai_endpoint_index: endpoint.index, ai_provider: endpoint.provider, ai_model: endpoint.model,
           ai_base_url_host: endpoint.baseURLHost, ai_thinking_type: endpoint.thinkingType };
-        opportunity.overall_score = calculateOpportunityScore(opportunity);
         const { opportunityId } = await saveOpportunityWithVector(opportunity);
-        db.finishSignalCluster(week, item.anchor, 'accepted', opportunityId, evidence);
+        db.finishSignalCluster(week, item.anchor, 'accepted', opportunityId, [...evidence, ...sellers], verdict);
       } catch (err) {
         db.finishSignalCluster(week, item.anchor, 'failed');
         console.error('[聚类综合]', err.name);

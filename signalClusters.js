@@ -1,6 +1,16 @@
 const { cosineSimilarity } = require('./vectorizer');
 const DAY = 86400000;
-const isPaymentSignal = ({ type }) => type === 'spend' || type === 'paid_request';
+const isBuyer = ({ side }) => side == null || side === 'buyer';
+const isPaymentSignal = (row) => isBuyer(row) && ['spend', 'paid_request'].includes(row.type);
+const severityOf = (row) => [0, 1, 2, 3].includes(row.severity) ? row.severity : 0;
+
+function gradeDemand(signals, { minPosts, minSources }) {
+  if (!signals.length || !signals.every(isBuyer)) return null;
+  const posts = new Set(signals.map((row) => row.post_id)).size;
+  const sources = new Set(signals.map((row) => row.source_id).filter((id) => id != null)).size;
+  return signals.some(isPaymentSignal) ? (posts >= minPosts && sources >= minSources ? 'A' : null)
+    : posts >= 3 && signals.reduce((sum, row) => sum + severityOf(row), 0) / signals.length >= 2 ? 'B' : null;
+}
 
 function clusterOptions(config, now = Date.now()) {
   return { similarity: Math.max(0, Math.min(1, config.SIGNAL_CLUSTER_SIMILARITY)),
@@ -15,7 +25,7 @@ function weekKey(now = Date.now()) {
 
 function clusterSignals(signals, { similarity, minPosts, minSources, now = Date.now() }) {
   const groups = [];
-  for (const signal of [...signals].sort((a, b) => a.id - b.id)) {
+  for (const signal of signals.filter(isBuyer).sort((a, b) => a.id - b.id)) {
     let best = null, bestScore = -Infinity;
     for (const group of groups) {
       const score = cosineSimilarity(group.vector, signal.vector);
@@ -26,7 +36,15 @@ function clusterSignals(signals, { similarity, minPosts, minSources, now = Date.
       best.vector = best.vector.map((n, i) => n + (signal.vector[i] - n) / best.signals.length);
     } else groups.push({ vector: signal.vector, signals: [signal] });
   }
-  return groups.map(({ signals: members }) => {
+  for (const seller of signals.filter((row) => row.side === 'seller')) {
+    let best, bestScore = -Infinity;
+    for (const group of groups) {
+      const score = cosineSimilarity(group.vector, seller.vector);
+      if (score >= similarity && score > bestScore) { best = group; bestScore = score; }
+    }
+    if (best) (best.sellers ??= []).push(seller.id);
+  }
+  return groups.map(({ signals: members, sellers = [] }) => {
     const posts = new Set(members.map((item) => item.post_id));
     const countPosts = (predicate) => new Set(members.filter(predicate).map((item) => item.post_id)).size;
     const sources = new Map();
@@ -43,19 +61,22 @@ function clusterSignals(signals, { similarity, minPosts, minSources, now = Date.
     for (const item of members) if (item.alternative === 'mature') partial.delete(item.post_id);
     const alternatives = (mature + partial.size * 0.5) / posts.size;
     const seed = members[0];
+    const severity = members.reduce((sum, row) => sum + severityOf(row), 0) / members.length;
+    const grade = gradeDemand(members, { minPosts, minSources });
     return {
       anchor: seed.id, role: seed.role, task: seed.task, evidence_count: members.length, post_count: posts.size,
       sources: [...sources.values()].map(({ posts, ...source }) => ({ ...source, post_count: posts.size })),
-      recent, spend, dissatisfaction, alternatives,
-      score: Number((3 * Math.log2(1 + posts.size) + 2 * Math.log2(1 + sources.size) + 3 * recent + 2 * Math.log2(1 + spend) + Math.log2(1 + dissatisfaction) - 3 * alternatives).toFixed(2)),
-      eligible: posts.size >= minPosts && sources.size >= minSources,
+      recent, spend, dissatisfaction, alternatives, severity, grade,
+      score: Number((3 * Math.log2(1 + posts.size) + 2 * Math.log2(1 + sources.size) + 3 * recent + 2 * Math.log2(1 + members.filter(isPaymentSignal).length) + 2 * severity + Math.log2(1 + dissatisfaction) - 3 * alternatives).toFixed(2)),
+      eligible: grade !== null,
+      seller_signal_ids: sellers,
       signal_ids: members.map((item) => item.id),
     };
   }).sort((a, b) => b.score - a.score || a.anchor - b.anchor);
 }
 
 function selectEvidence(members, limit = 20) {
-  const ordered = [...members].sort((a, b) => Number(isPaymentSignal(b)) - Number(isPaymentSignal(a)) || a.id - b.id);
+  const ordered = members.filter(isBuyer).sort((a, b) => Number(isPaymentSignal(b)) - Number(isPaymentSignal(a)) || severityOf(b) - severityOf(a) || a.id - b.id);
   const result = [], posts = new Set(), ids = new Set();
   for (const item of ordered) if (!posts.has(item.post_id) && result.length < limit) {
     result.push(item); posts.add(item.post_id); ids.add(item.id);
@@ -63,4 +84,4 @@ function selectEvidence(members, limit = 20) {
   return [...result, ...ordered.filter((item) => !ids.has(item.id))].slice(0, limit);
 }
 
-module.exports = { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, isPaymentSignal };
+module.exports = { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, isPaymentSignal, gradeDemand };

@@ -1268,6 +1268,10 @@ function initDb() {
     db.exec('ALTER TABLE post_signal_extractions ADD COLUMN run_id INTEGER REFERENCES signal_extraction_runs(id) ON DELETE SET NULL');
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_post_signal_extractions_run ON post_signal_extractions(run_id)');
+  const signalColumns = new Set(db.pragma('table_info(post_signals)').map(({ name }) => name));
+  for (const [name, definition] of [['side', "TEXT NOT NULL DEFAULT 'buyer'"], ['severity', 'INTEGER NOT NULL DEFAULT 0'], ['tried', "TEXT NOT NULL DEFAULT ''"]]) {
+    if (!signalColumns.has(name)) db.exec(`ALTER TABLE post_signals ADD COLUMN ${name} ${definition}`);
+  }
   db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
@@ -1644,6 +1648,7 @@ function initDb() {
     ['speed_to_money', 'INTEGER'],
     ['overall_score', 'REAL'],
     ['score_version', 'INTEGER'],
+    ['demand_brief', 'TEXT'],
     ['payment_evidence_level', 'INTEGER'],
     ['payment_evidence_quote', 'TEXT'],
     ['risk_points', 'TEXT'],
@@ -2846,6 +2851,7 @@ function addOpportunity(opportunity) {
         speed_to_money,
         overall_score,
         score_version, payment_evidence_level, payment_evidence_quote,
+        demand_brief,
         risk_points,
         next_validation_steps,
         experiment_plan,
@@ -2884,6 +2890,7 @@ function addOpportunity(opportunity) {
         @speed_to_money,
         @overall_score,
         @score_version, @payment_evidence_level, @payment_evidence_quote,
+        @demand_brief,
         @risk_points,
         @next_validation_steps,
         @experiment_plan,
@@ -2924,6 +2931,7 @@ function addOpportunity(opportunity) {
     speed_to_money: nullableClampedScore(opportunity.speed_to_money),
     overall_score: nullableNumber(opportunity.overall_score),
     score_version: opportunity.score_version ?? null,
+    demand_brief: opportunity.demand_brief ? JSON.stringify(opportunity.demand_brief) : null,
     payment_evidence_level: opportunity.payment_evidence_level ?? null,
     payment_evidence_quote: opportunity.payment_evidence_quote ?? null,
     risk_points: String(opportunity.risk_points || ''),
@@ -2958,14 +2966,16 @@ function addOpportunityVector(opportunityId, vectorArray, model = 'Xenova/paraph
     .run(opportunityId, JSON.stringify(vectorArray), model);
 }
 
-function getAllOpportunityVectors() {
+function getAllOpportunityVectors(scoreVersion, demandGrade) {
   const rows = db
     .prepare(`
       SELECT opportunity_id, vector
-      FROM opportunity_vectors
+      FROM opportunity_vectors JOIN opportunities ON opportunities.id = opportunity_id
+      WHERE (score_version IS 3) = ?
+        AND (? IS NULL OR json_extract(demand_brief, '$.grade') = ?)
       ORDER BY opportunity_id ASC
     `)
-    .all();
+    .all(Number(scoreVersion === 3), demandGrade ?? null, demandGrade ?? null);
 
   return rows
     .map((row) => {
@@ -3005,6 +3015,7 @@ function parseOpportunity(row) {
 
   return {
     ...row,
+    demand_brief: row.demand_brief ? JSON.parse(row.demand_brief) : null,
     existing_alternatives: row.existing_alternatives || '',
     where_to_find: row.where_to_find || '',
     required_skills: parseJsonArray(row.required_skills),
@@ -3027,7 +3038,7 @@ function getOpportunities(filters = {}) {
     limit: safePageSize,
     offset,
   };
-  const hasCurrentScore = '(score_version IS 2 AND COALESCE(payment_evidence_level, 0) IN (1, 2))';
+  const hasCurrentScore = '(score_version IS 3 OR (score_version IS 2 AND COALESCE(payment_evidence_level, 0) IN (1, 2)))';
   if (filters.scoreScope === 'current') where.push(hasCurrentScore);
   if (filters.scoreScope === 'history') where.push(`NOT ${hasCurrentScore}`);
 
@@ -3089,6 +3100,7 @@ function getOpportunities(filters = {}) {
         speed_to_money,
         overall_score,
         score_version, payment_evidence_level, payment_evidence_quote,
+        demand_brief,
         risk_points,
         next_validation_steps,
         experiment_plan,
@@ -3105,7 +3117,7 @@ function getOpportunities(filters = {}) {
         SUBSTR(COALESCE(rejection_reason, ''), 1, 120) AS rejection_reason_preview
       FROM opportunities
       ${whereSql}
-      ORDER BY (score_version = 2) DESC, overall_score DESC, created_at DESC, id DESC
+      ORDER BY (score_version IS 3 OR score_version IS 2) DESC, overall_score DESC, created_at DESC, id DESC
       LIMIT @limit OFFSET @offset
     `)
     .all(params);
@@ -3325,8 +3337,11 @@ function getOpportunityDetail(id) {
   if (!opportunity) return opportunity;
   const product_posts = db.prepare(`${opportunityEvidencePosts}
     SELECT p.id, p.url, p.title
-    FROM linked_posts lp JOIN posts p ON p.id = lp.post_id JOIN sources s ON s.id = p.source_id
-    WHERE s.source_type = 'product' ORDER BY p.crawled_at DESC, p.id DESC
+    FROM linked_posts lp JOIN posts p ON p.id = lp.post_id LEFT JOIN sources s ON s.id = p.source_id
+    WHERE s.source_type = 'product' OR EXISTS (
+      SELECT 1 FROM opportunity_signals os JOIN post_signals ps ON ps.id = os.signal_id
+      WHERE os.opportunity_id = @opportunityId AND ps.post_id = p.id AND ps.side = 'seller'
+    ) ORDER BY p.crawled_at DESC, p.id DESC
   `).all({ opportunityId: id });
   return { ...opportunity, ...getOpportunityEvidenceCounts(id), product_posts, discovered_by_apis: getOpportunityDiscoveryApis(id) };
 }
@@ -3394,7 +3409,9 @@ function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
         p.source_id,
         s.name AS source_name,
         s.url AS source_url,
-        s.source_type
+        s.source_type,
+        EXISTS (SELECT 1 FROM opportunity_signals os JOIN post_signals ps ON ps.id = os.signal_id
+          WHERE os.opportunity_id = @opportunityId AND ps.post_id = p.id AND ps.side = 'seller') AS has_seller
       FROM linked_posts lp
       JOIN posts p ON p.id = lp.post_id
       LEFT JOIN sources s ON s.id = p.source_id
@@ -3412,21 +3429,22 @@ function getOpportunityPosts(opportunityId, page = 1, pageSize = 20) {
       SELECT quote, CASE type WHEN 'spend' THEN 1 WHEN 'paid_request' THEN 1
         WHEN 'pain' THEN 2 WHEN 'tool_dissatisfaction' THEN 2 WHEN 'workaround' THEN 2 ELSE 3 END AS priority,
         s.id AS sort_id
-      FROM post_signals s WHERE post_id = @postId
+      FROM post_signals s WHERE post_id = @postId AND side = @side
       UNION ALL
       SELECT json_extract(CASE WHEN json_valid(direction_json) THEN direction_json END, '$.payment_evidence_quote'), 0, id
       FROM post_ai_opportunity_results
-      WHERE opportunity_id = @opportunityId AND post_id = @postId AND result_status = 'accepted'
+      WHERE @side = 'buyer' AND opportunity_id = @opportunityId AND post_id = @postId AND result_status = 'accepted'
         AND json_extract(CASE WHEN json_valid(direction_json) THEN direction_json END, '$.payment_evidence_level') IN (1, 2)
     ) WHERE typeof(quote) = 'text' AND trim(quote) <> ''
     GROUP BY quote ORDER BY MIN(priority), MIN(sort_id) LIMIT 2
   `);
   for (const post of items) {
-    post.evidence_quotes = evidenceStmt.all({ opportunityId, postId: post.id }).map(({ quote }) => {
+    const side = post.has_seller || post.source_type === 'product' ? 'seller' : 'buyer';
+    post.evidence_quotes = evidenceStmt.all({ opportunityId, postId: post.id, side }).map(({ quote }) => {
       const chars = Array.from(quote);
       return chars.length > 180 ? `${chars.slice(0, 179).join('')}…` : quote;
     });
-    post.evidence_role = post.source_type === 'product' ? 'product'
+    post.evidence_role = side === 'seller' ? 'product'
       : post.evidence_quotes.length ? 'demand' : null;
   }
   return {
@@ -4433,8 +4451,8 @@ function getLatestSignalExtractionRun() {
 function savePostSignals(postId, { model, discarded, signals }, runId = null) {
   return db.transaction(() => {
     if (!db.prepare('INSERT OR IGNORE INTO post_signal_extractions (post_id, model, discarded, run_id) VALUES (?, ?, ?, ?)').run(postId, model, discarded, runId).changes) return false;
-    const insert = db.prepare('INSERT INTO post_signals (post_id, type, role, task, quote, alternative) VALUES (?, ?, ?, ?, ?, ?)');
-    for (const row of signals) insert.run(postId, row.type, row.role, row.task, row.quote, row.alternative);
+    const insert = db.prepare('INSERT INTO post_signals (post_id, type, role, task, quote, alternative, side, severity, tried) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const row of signals) insert.run(postId, row.type, row.role, row.task, row.quote, row.alternative, row.side ?? 'buyer', row.severity ?? 0, row.tried ?? '');
     return true;
   }).immediate();
 }
@@ -4446,7 +4464,7 @@ function getSignalCorpus(since) {
 }
 
 function getSignalsByIds(ids) {
-  return db.prepare(`SELECT s.id, s.post_id, s.type, s.quote, p.title, p.url, p.source_id, src.name AS source_name
+  return db.prepare(`SELECT s.id, s.post_id, s.type, s.role, s.task, s.quote, s.side, s.severity, s.tried, p.title, p.url, p.source_id, src.name AS source_name
     FROM post_signals s JOIN posts p ON p.id = s.post_id LEFT JOIN sources src ON src.id = p.source_id
     WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY s.id`).all(JSON.stringify(ids));
 }
@@ -4457,7 +4475,8 @@ function saveSignalVector(id, vector) {
 
 function saveSignalClusters(week, clusters) {
   const upsert = db.prepare(`INSERT INTO signal_clusters (week, anchor, snapshot) VALUES (?, ?, ?)
-    ON CONFLICT(week, anchor) DO UPDATE SET snapshot = excluded.snapshot WHERE signal_clusters.review IS NULL AND signal_clusters.result IS NULL`);
+    ON CONFLICT(week, anchor) DO UPDATE SET snapshot = excluded.snapshot WHERE signal_clusters.result IS NULL
+      AND (signal_clusters.review IS NULL OR json_type(signal_clusters.snapshot, '$.grade') IS NULL)`);
   db.transaction(() => {
     const history = db.prepare(`SELECT c.week, c.anchor, c.snapshot, c.review, c.reviewed_at, original.review AS previous_review
       FROM signal_clusters c LEFT JOIN signal_clusters original
@@ -4529,9 +4548,10 @@ function countSignalClusterAttempts(week) {
   return db.prepare('SELECT COUNT(*) AS count FROM signal_clusters WHERE week = ? AND result IS NOT NULL').get(week).count;
 }
 
-function finishSignalCluster(week, anchor, result, opportunityId = null, signals = []) {
+function finishSignalCluster(week, anchor, result, opportunityId = null, signals = [], verdict = null) {
   db.transaction(() => {
-    db.prepare('UPDATE signal_clusters SET result = ?, opportunity_id = ? WHERE week = ? AND anchor = ?').run(result, opportunityId, week, anchor);
+    db.prepare("UPDATE signal_clusters SET result = ?, opportunity_id = ?, snapshot = json_set(snapshot, '$.verdict', json(?)) WHERE week = ? AND anchor = ?")
+      .run(result, opportunityId, JSON.stringify(verdict), week, anchor);
     if (!opportunityId) return;
     const insert = db.prepare('INSERT OR IGNORE INTO opportunity_signals VALUES (?, ?)');
     for (const row of signals) {
@@ -4542,7 +4562,7 @@ function finishSignalCluster(week, anchor, result, opportunityId = null, signals
 }
 
 function getOpportunitySignals(id) {
-  return db.prepare(`SELECT s.id, s.type, s.role, s.task, s.quote, p.id AS post_id, p.url, p.title
+  return db.prepare(`SELECT s.id, s.type, s.role, s.task, s.quote, s.side, s.severity, s.tried, p.id AS post_id, p.url, p.title
     FROM opportunity_signals os JOIN post_signals s ON s.id = os.signal_id JOIN posts p ON p.id = s.post_id
     WHERE os.opportunity_id = ? ORDER BY s.id`).all(id);
 }

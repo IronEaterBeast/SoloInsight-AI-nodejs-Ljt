@@ -6,26 +6,62 @@ process.env.LEGACY_POST_OPPORTUNITIES = 'false';
 const ai = require('../ai');
 const vectorizer = require('../vectorizer');
 const { validateSignals } = require('../signalExtractor');
-const { weekKey } = require('../signalClusters');
+const { weekKey, clusterSignals, gradeDemand } = require('../signalClusters');
 const db = require('../db');
 assert.equal(require('../config').LEGACY_POST_OPPORTUNITIES, false);
 
 assert.equal(weekKey(Date.parse('2026-11-22T16:00:00Z')), Date.parse('2026-11-22T16:00:00Z'));
 const signal = { type: 'spend', role: 'merchant', task: 'reconcile', quote: 'We paid $500' };
 assert.equal(validateSignals({ signals: [signal, { ...signal, quote: 'invented' }] }, '<p>We paid $500</p>').discarded, 1);
+const buyer = { type: 'pain', role: '网店店主', task: '核对平台账单', quote: 'We tried Excel', side: 'buyer', severity: 2, tried: 'Excel' };
+assert.deepEqual(validateSignals({ signals: [buyer] }, buyer.quote, { strict: true }).signals[0], { ...buyer, alternative: 'unknown' });
+assert.equal(validateSignals({ signals: [{ ...buyer, role: 'seller' }, { ...buyer, severity: 4 }, signal] }, buyer.quote, { strict: true }).discarded, 3);
+assert.equal(validateSignals({ signals: [{ ...buyer, tried: 'invented' }] }, buyer.quote).signals[0].tried, '');
+assert.equal(validateSignals({ signals: [signal] }, signal.quote).signals[0].severity, 0);
+const options = { minPosts: 3, minSources: 2, similarity: 0.8 };
+const strong = [1, 2, 3].map((id) => ({ ...buyer, id, post_id: id, source_id: 1, vector: [1, 0], crawled_at: Date.now() }));
+const seller = { ...strong[0], side: 'seller', type: 'spend', id: 4, post_id: 4, source_id: 2 };
+assert.equal(gradeDemand(strong, options), 'B');
+assert.equal(gradeDemand(strong.slice(1), options), null);
+assert.equal(gradeDemand([...strong.slice(1), { ...strong[0], severity: 1 }], options), null);
+assert.equal(gradeDemand([...strong, seller], options), null);
+assert.deepEqual(clusterSignals([seller], options), []);
+const [buyerCluster] = clusterSignals([...strong, seller], options);
+assert.deepEqual([buyerCluster.grade, buyerCluster.post_count, buyerCluster.spend, buyerCluster.sources.length, buyerCluster.seller_signal_ids], ['B', 3, 0, 1, [4]]);
+assert.equal(clusterSignals(strong, options)[0].score, buyerCluster.score);
+const weak = strong.slice(0, 2).map((row) => ({ ...row, severity: 1 }));
+assert.equal(clusterSignals([...weak, seller], options)[0].grade, null);
+assert.equal(gradeDemand([{ ...strong[0], type: 'spend', source_id: 2 }, ...strong.slice(1)], options), 'A');
+
+const plan = { hypothesis: 'Buyer pays', action: 'Offer one paid pilot', pass_criteria: 'One paid order', stop_condition: 'No orders', days: 1, budget: 0 };
+const clusterAnswer = { need: '网店店主需要核对平台账单', pain_intensity: 4, pain_evidence_quote: 'We paid $500',
+  unknowns: ['a', 'b', 'c', 'd'], verdict: { decision: 'validate', reason: '反复出现' }, experiment_plan: plan };
+const normalized = ai.normalizeClusterAnalysis({ ...clusterAnswer, need: '需'.repeat(65), why_hard: '难'.repeat(65), solo_score: 10 });
+assert.equal(normalized.need.length, 60);
+assert.equal(normalized.why_hard.length, 60);
+assert.equal(normalized.frequency, '原文未提及');
+assert.deepEqual(normalized.unknowns, ['a', 'b', 'c']);
+assert.equal(normalized.solo_score, undefined);
+assert.equal(ai.normalizeClusterAnalysis({ ...clusterAnswer, pain_intensity: 6 }), null);
+assert.equal(ai.clusterMessages('fixture', [buyer], 'B').length, 2);
+assert.match(ai.clusterMessages('fixture', [buyer], 'B')[0].content, /需求分析师/);
 vectorizer.encode = async (text) => text.includes('unrelated') ? [0, 0, 0, 1] : text.includes('packing') ? [0, 0, 1, 0] : text.includes('shipping') ? [0, 1, 0, 0] : [1, 0, 0, 0];
 require('../signalExtractor').signalEndpoint = () => ({ id: 'fixture', model: 'mock', index: 0 });
 let calls = 0;
 ai.analyzePost = async (title, content, rejected, sourceType, abort, callback, endpoint, flags) => {
   calls++;
   try {
-    assert.match(title, /reconcile|shipping/);
-    assert.match(content, /We paid \$500/);
+    assert.match(title, /reconcile|shipping|packing/);
+    assert.ok(content.some((row) => row.quote === 'We paid $500'));
     assert.equal(endpoint, 'fixture');
     assert.equal(flags.cluster, true);
   } catch (err) { console.error(err); throw err; }
-  return { analysis: { directions: [{ title: 'Reconciliation', payment_evidence_level: 2, payment_evidence_quote: title.includes('shipping') ? 'Tool is awkward' : 'We paid $500',
-    experiment_plan: { hypothesis: 'Buyer pays', action: 'Offer one pilot', pass_criteria: 'One order', stop_condition: 'No orders', days: 1, budget: 0 } }] } };
+  if (title.includes('packing')) {
+    assert.equal(flags.grade, 'B');
+    assert.ok(content.some((row) => row.side === 'seller'));
+  }
+  return { analysis: ai.normalizeClusterAnalysis({ ...clusterAnswer, need: title,
+    payment_evidence_level: 2, payment_evidence_quote: title.includes('shipping') ? 'Tool is awkward' : 'We paid $500' }) };
 };
 
 async function main() {
@@ -33,11 +69,13 @@ async function main() {
   const sources = [db.addSource('A', 'https://fixture.test/a'), db.addSource('B', 'https://fixture.test/b')];
   for (const [index, task] of ['reconcile', 'reconcile', 'reconcile', 'unrelated', 'packing', 'packing', 'packing', 'shipping', 'shipping', 'shipping'].entries()) {
     const post = db.addPost(sources[index % 2].id, `https://fixture.test/posts/${index}`, task, 0, 'signals_extracted', false);
-    const signals = [{ ...signal, task, type: task === 'packing' ? 'pain' : 'spend', alternative: 'unknown' }];
+    const signals = [{ ...signal, task, type: task === 'packing' ? 'pain' : 'spend', severity: task === 'packing' ? 2 : 0, alternative: 'unknown' }];
     if (!index || index === 7) signals.push({ ...signals[0], type: 'tool_dissatisfaction', quote: 'Tool is awkward' });
     assert.ok(db.savePostSignals(post.id, { model: 'mock', discarded: 0, signals }));
     assert.equal(db.savePostSignals(post.id, { model: 'mock', discarded: 0, signals }), false);
   }
+  const listing = db.addPost(sources[0].id, 'https://fixture.test/posts/seller', 'seller listing', 0, 'signals_extracted', false);
+  db.savePostSignals(listing.id, { model: 'mock', discarded: 0, signals: [{ ...seller, role: 'merchant', task: 'packing', quote: 'Our packing product is $50', alternative: 'unknown' }] });
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
@@ -74,14 +112,24 @@ async function main() {
     assert.equal(top.sources.length, 2);
     assert.equal(top.eligible, true);
     assert.equal(second.eligible, true);
+    assert.equal(second.grade, 'B');
     assert.equal(other.eligible, false);
     assert.equal(calls, 0);
     const { items: synthesized } = await json('/signal-clusters/synthesize', {});
     const [accepted] = synthesized;
     assert.equal(accepted.result, 'accepted');
     await json('/signal-clusters/synthesize', {});
-    assert.equal(calls, 2);
-    assert.equal(synthesized.find((row) => row.task === 'packing').result, null);
+    assert.equal(calls, 3);
+    const bCluster = synthesized.find((row) => row.task === 'packing');
+    assert.equal(bCluster.result, 'accepted');
+    const bOpportunity = await json(`/opportunities/${bCluster.opportunity_id}`);
+    assert.equal(bOpportunity.demand_brief.grade, 'B');
+    assert.equal(bOpportunity.payment_evidence_level, 0);
+    assert.equal(bOpportunity.payment_evidence_quote, '');
+    assert.equal(bOpportunity.overall_score, bCluster.score);
+    assert.equal(bOpportunity.solo_score, null);
+    assert.equal(bOpportunity.product_posts[0].id, listing.id);
+    assert.ok((await json('/opportunities?scoreScope=current')).items.some(({ id }) => id === bOpportunity.id));
     assert.equal(synthesized.find((row) => row.task === 'shipping').result, 'filtered');
     assert.equal((await json(`/opportunities/${accepted.opportunity_id}/signals`)).length, 5);
     const reviewed = await json(`/signal-clusters/${week}/${top.anchor}/review`, { review: 'confirmed' });
