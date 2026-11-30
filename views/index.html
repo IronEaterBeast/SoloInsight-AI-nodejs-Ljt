@@ -1287,6 +1287,32 @@
     #panel-opportunity-inbox.active #opportunityDetail { border:1px solid var(--line); border-inline-start:1px solid var(--line); padding:12px; max-height:42%; flex:none; }
     #panel-opportunity-inbox.active #opportunityDetailBody { overflow:auto; min-height:0; }
     @media (max-width:720px) { #panel-opportunity-inbox.active .inbox-meta { gap:4px 8px; } }
+
+    /* V2EX-inspired inbox styling and modal-only detail view */
+    #panel-opportunity-inbox.active { background:#f1f1f1; color:#333; font-family:Arial,Helvetica,sans-serif; }
+    #panel-opportunity-inbox.active .home-toolbar, #panel-opportunity-inbox.active .inbox-segments,
+    #panel-opportunity-inbox.active .opportunity-advanced-filters { background:#fff; border:1px solid #e2e2e2; border-radius:3px; }
+    #panel-opportunity-inbox.active .home-toolbar { padding:10px 12px; }
+    #panel-opportunity-inbox.active .home-toolbar h2 { font-family:Arial,Helvetica,sans-serif; font-size:16px; font-weight:500; color:#333; }
+    #panel-opportunity-inbox.active .inbox-segments { padding:8px; gap:5px; }
+    #panel-opportunity-inbox.active .inbox-segments button { border:0; background:transparent; color:#778087; font-size:13px; padding:5px 9px; }
+    #panel-opportunity-inbox.active .inbox-segments button[aria-pressed="true"] { background:#e5e5e5; color:#333; border-radius:3px; }
+    #panel-opportunity-inbox.active .inbox-row { background:#fff; border:0; border-bottom:1px solid #e8e8e8; padding:10px 12px; gap:5px; }
+    #panel-opportunity-inbox.active .inbox-row:hover { background:#fafafa; }
+    #panel-opportunity-inbox.active .inbox-title { color:#000; font-family:Arial,Helvetica,sans-serif; font-weight:400; font-size:14px; }
+    #panel-opportunity-inbox.active .inbox-title:hover { color:#778087; text-decoration:underline; }
+    #panel-opportunity-inbox.active .inbox-title[aria-current="true"] { color:#000; }
+    #panel-opportunity-inbox.active .inbox-meta { color:#999; font-size:11px; }
+    #panel-opportunity-inbox.active .inbox-reference { border:0; padding:0; color:#999; }
+    #panel-opportunity-inbox.active .inbox-row-actions button { border:1px solid #ddd; background:#fff; color:#666; border-radius:3px; }
+    #panel-opportunity-inbox.active .inbox-row-actions button:hover { background:#f5f5f5; }
+    #panel-opportunity-inbox.active .inbox-workspace { display:flex; flex-direction:column; }
+    #panel-opportunity-inbox.active #opportunityDetail { display:none !important; }
+    #panel-opportunity-inbox.active .inbox-list-column { background:#fff; border:1px solid #e2e2e2; border-radius:3px; }
+    #panel-opportunity-inbox.active .pagination { padding:8px 10px; }
+    #panel-opportunity-inbox.active .pagination button { border-radius:3px; }
+    #comparisonOpportunityModal .modal { font-family:Arial,Helvetica,sans-serif; }
+    #comparisonOpportunityModal .decision-brief h2, #comparisonOpportunityModal h3 { font-family:Arial,Helvetica,sans-serif; }
 </style>
 </head>
 <body>
@@ -7049,7 +7075,7 @@ uniqueLinks`;
     $('#opportunityList').addEventListener('click', (event) => {
       const row = event.target.closest('.inbox-row');
       if (row && (!event.target.closest('button, a') || event.target.closest('.inbox-title'))) {
-        loadOpportunityDetail(Number(row.dataset.opportunityId));
+        openComparisonOpportunityModal(Number(row.dataset.opportunityId));
       }
     });
     $('#closeHomeQueueBtn').addEventListener('click', closeHomeQueue);
