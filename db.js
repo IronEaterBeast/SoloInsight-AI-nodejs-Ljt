@@ -2391,6 +2391,16 @@ function updateSourceCrawlSettings(id, analyzeLimit, observationDelayHours, disc
     .run(analyzeLimit, observationDelayHours, discoverPageLimit, id);
 }
 
+const updateBatchSourceCrawlSettings = db.transaction((updates) => {
+  let count = 0;
+  for (const { id, analyzeLimit, observationDelayHours, discoverPageLimit } of updates) {
+    const result = updateSourceCrawlSettings(id, analyzeLimit, observationDelayHours, discoverPageLimit);
+    if (result.changes !== 1) throw new Error(`规则组 ${id} 不存在，已撤销批量修改。`);
+    count += result.changes;
+  }
+  return count;
+});
+
 function updateSourceDiscoveryTime(id) {
   return db
     .prepare('UPDATE sources SET last_discovered_at = ? WHERE id = ?')
@@ -5792,6 +5802,7 @@ module.exports = {
   toggleSource,
   updateSourceMaxPages,
   updateSourceCrawlSettings,
+  updateBatchSourceCrawlSettings,
   updateSourceDiscoveryTime,
   updateSourceAnalyzeTime,
   updateSourceAnalyzeStats,

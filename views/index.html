@@ -1100,6 +1100,11 @@
     .opportunity-advanced-filters { flex-basis: 100%; margin: 4px 0; }
     .opportunity-advanced-filters summary { cursor: pointer; color: var(--muted); padding: 8px 2px; }
     .advanced-filter-fields { display:flex; gap:10px; flex-wrap:wrap; padding:8px 0; }
+    .crawl-control-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0; }
+    .crawl-control-row label { display:inline-flex; align-items:center; gap:6px; }
+    .crawl-control-row input[type=number] { width:100px; }
+    #crawlPowerPanel:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px; }
+
     .daily-workflow {
       margin-bottom: 18px;
       padding: 18px;
@@ -1297,6 +1302,11 @@
       <button class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
     </nav>
 
+    <div id="crawlPowerPanel" class="help-box" hidden>
+      <span id="crawlPowerMessage" role="status"></span>
+      <button type="button" id="cancelCrawlPowerBtn" class="danger" hidden>取消电源动作</button>
+    </div>
+
     <section id="panel-opportunities" class="panel active">
     <div class="home-metrics" aria-label="首页指标">
       <button type="button" class="secondary" onclick="jumpToInbox('pending')">待筛选机会<strong id="dailyPendingCount">—</strong></button>
@@ -1312,6 +1322,7 @@
           <button type="button" id="dailyRunCycleBtn" class="secondary">执行一轮工作流</button>
         </div>
       </div>
+      <div id="homeCrawlNotificationStatus" class="meta" role="status" hidden></div>
       <details id="homeTaskProgress" class="daily-task-progress">
         <summary>任务进度与日志 · <strong id="dailyTaskStatus">当前空闲</strong></summary>
         <div class="daily-task-progress-header">
@@ -1457,11 +1468,22 @@
     <section id="panel-manage" class="panel">
       <div class="section">
         <h2>采集触发</h2>
-        <button id="discoverAllBtn">发现全部</button>
-        <button id="analyzeAllBtn">分析全部到期帖子</button>
-        <button id="stopCrawlBtn" class="danger" disabled>停止任务</button>
-        <button id="clearCrawlLogBtn" class="secondary">清空信息框</button>
-        <span id="crawlTaskStatus" class="status-chip">当前空闲</span>
+        <div class="crawl-control-row">
+          <button id="discoverAllBtn">发现全部</button>
+          <button id="analyzeAllBtn">分析全部到期帖子</button>
+          <button id="crawlCycleBtn" class="secondary">执行一轮工作流</button>
+          <label>完成后 <select id="crawlCompletionAction" disabled>
+            <option value="none">不操作</option><option value="hibernate">休眠</option><option value="sleep">睡眠</option>
+          </select></label>
+          <button id="stopCrawlBtn" class="danger" disabled>停止任务</button>
+          <button id="clearCrawlLogBtn" class="secondary">清空信息框</button>
+          <span id="crawlTaskStatus" class="status-chip">当前空闲</span>
+        </div>
+        <div class="crawl-control-row">
+          <button id="enableCrawlNotificationsBtn" type="button" class="secondary">启用完成通知</button>
+          <span id="crawlNotificationStatus" class="meta" role="status"></span>
+          <span id="crawlActionStatus" class="meta" role="status"></span>
+        </div>
         <div id="signalExtractionSummary" class="help-box" role="status" style="margin-top: 14px;">正在读取最近一次信号提取汇总…</div>
         <div id="preflightPanel" class="notice" style="display: none; margin-top: 14px;"></div>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
@@ -1478,6 +1500,21 @@
           </div>
         </div>
         <div id="sourceNotice" class="notice"></div>
+        <form id="batchCrawlSettings" class="help-box">
+          <div class="crawl-control-row">
+            <button type="button" id="selectAllProfilesBtn" class="secondary">全选</button>
+            <button type="button" id="invertProfilesBtn" class="secondary">反选</button>
+            <button type="button" id="clearProfilesBtn" class="secondary">清除选择</button>
+            <span id="batchProfileCount" role="status">已选 0 项</span>
+          </div>
+          <div class="crawl-control-row">
+            <label>发现上限 <input name="discoverPageLimit" type="number" min="0" placeholder="不修改"></label>
+            <label>分析总上限 <input name="analyzeLimit" type="number" min="0" placeholder="不修改"></label>
+            <label>复查小时 <input name="observationDelayHours" type="number" min="0" step="any" placeholder="不修改"></label>
+            <button type="submit" id="applyBatchCrawlSettingsBtn" disabled>应用到选中项</button>
+          </div>
+          <span id="batchCrawlSettingsStatus" class="meta" role="status">留空的字段保持原值。</span>
+        </form>
         <div id="sourceList" class="compact-stack" style="margin-top: 14px;"></div>
       </div>
 
@@ -2444,6 +2481,7 @@
       document.querySelectorAll('.panel').forEach((item) => item.classList.toggle('active', item.id === `panel-${tab}`));
 
       if (tab === 'opportunities') {
+        renderCrawlNotificationStatus();
         loadDailyWorkflowSummary();
         renderOpportunityMode();
         loadActiveExperiments();
@@ -2457,6 +2495,8 @@
       }
       if (tab === 'manage') {
         loadSignalExtractionSummary();
+        refreshCrawlCompletion();
+        renderCrawlNotificationStatus();
         loadSources().catch((err) => showSourceNotice(`加载采集源失败：${err.message}`, 'error'));
         loadHardRejectRules().catch((err) => showSourceNotice(`加载硬过滤关键词失败：${err.message}`, 'error'));
       }
@@ -2762,7 +2802,7 @@
       if (cancelBtn) cancelBtn.disabled = true;
       await api(`/api/preflight/${taskId}/${action}`, { method: 'POST' });
       appendLog(action === 'continue' ? '已确认继续任务' : '已取消任务');
-      hidePreflightPanel();
+      if (state.preflightTaskId === taskId) hidePreflightPanel();
     }
 
     function showRadarPreflightPanel(payload) {
@@ -6046,6 +6086,7 @@ uniqueLinks`;
       return `<div class="profile-row ${selected ? 'selected' : ''}">
         <div class="profile-summary-bar">
           <div class="summary-main">
+            <input type="checkbox" data-batch-profile="${source.id}" aria-label="选择规则组：${escapeHtml(source.name)}" ${selectedBatchProfiles.has(source.id) ? 'checked' : ''}>
             <span class="summary-title">${escapeHtml(source.name)}</span>
             <span class="status-chip ${source.is_active ? 'success' : 'warning'}">${source.is_active ? '启用中' : '已禁用'}</span>
             <span class="metric-chip"><span>类型</span><strong>${escapeHtml(source.source_type || 'auto')}</strong></span>
@@ -6060,7 +6101,7 @@ uniqueLinks`;
             <button type="button" class="secondary" onclick="openPageManagerModal(${source.id})">页面管理</button>
             <button onclick="discoverProfile(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>发现</button>
             <button onclick="analyzeProfile(${source.id}, this)" ${state.crawling ? 'disabled' : ''}>分析</button>
-            <button type="button" class="secondary" onclick="openProfileSettingsModal(${source.id})">设置</button>
+            <button type="button" class="secondary" onclick="openProfileSettingsModal(${source.id})" ${crawlSettingsLocked() ? 'disabled' : ''}>设置</button>
             <button type="button" class="secondary" onclick="openSourceUrlsModal(${source.id})">查看 URL</button>
             <button class="danger" onclick="openClearSourceDataModal(${source.id})" ${state.crawling ? 'disabled' : ''}>清空数据</button>
             <button class="danger" onclick="deleteSource(${source.id})" ${state.crawling ? 'disabled' : ''}>删除</button>
@@ -6077,10 +6118,67 @@ uniqueLinks`;
       </div>`;
     }
 
+    const selectedBatchProfiles = new Set();
+    let batchSettingsSaving = false;
+
+    function crawlSettingsLocked() {
+      return state.crawling || crawlCompletionState?.running;
+    }
+
+    function renderBatchSelection() {
+      const ids = new Set(state.crawlSites.flatMap((site) => (site.profiles || []).map((profile) => profile.id)));
+      for (const id of selectedBatchProfiles) if (!ids.has(id)) selectedBatchProfiles.delete(id);
+      $('#batchProfileCount').textContent = `已选 ${selectedBatchProfiles.size} 项`;
+      $('#applyBatchCrawlSettingsBtn').disabled = !selectedBatchProfiles.size || batchSettingsSaving || crawlSettingsLocked();
+      $('#profileSettingsSubmitBtn').disabled = Boolean(crawlSettingsLocked());
+    }
+
+    function changeBatchSelection(mode) {
+      if (mode === 'clear') selectedBatchProfiles.clear();
+      else for (const site of state.crawlSites) {
+        for (const { id } of site.profiles || []) {
+          if (mode === 'invert' && selectedBatchProfiles.has(id)) selectedBatchProfiles.delete(id);
+          else selectedBatchProfiles.add(id);
+        }
+      }
+      for (const checkbox of document.querySelectorAll('[data-batch-profile]')) {
+        checkbox.checked = selectedBatchProfiles.has(Number(checkbox.dataset.batchProfile));
+      }
+      renderBatchSelection();
+    }
+
+    async function applyBatchCrawlSettings(event) {
+      event.preventDefault();
+      if (crawlSettingsLocked() || !selectedBatchProfiles.size || batchSettingsSaving) return;
+      const form = event.currentTarget;
+      const status = $('#batchCrawlSettingsStatus');
+      const settings = Object.fromEntries([...new FormData(form)].filter(([, value]) => value !== ''));
+      if (!Object.keys(settings).length) {
+        status.textContent = '请至少填写一项采集设置。';
+        return;
+      }
+      batchSettingsSaving = true;
+      renderBatchSelection();
+      try {
+        const { count } = await api('/api/crawl-profiles/crawl-settings/batch', {
+          method: 'POST', body: JSON.stringify({ ids: [...selectedBatchProfiles], ...settings }),
+        });
+        status.textContent = `已更新 ${count} 个规则组。`;
+        form.reset();
+        await loadSources();
+      } catch (err) {
+        status.textContent = `批量设置未完成：${err.message}`;
+      } finally {
+        batchSettingsSaving = false;
+        renderBatchSelection();
+      }
+    }
+
     function renderSources() {
       $('#sourceList').innerHTML = state.crawlSites.length
         ? state.crawlSites.map((site) => renderSiteCard(site)).join('')
         : '<div class="empty">暂无网站。</div>';
+      renderBatchSelection();
     }
 
     async function selectSource(id) {
@@ -6142,6 +6240,7 @@ uniqueLinks`;
     }
 
     function openProfileSettingsModal(profileId) {
+      if (crawlSettingsLocked()) return;
       const profile = state.sources.find((item) => Number(item.id) === Number(profileId));
       if (!profile) return;
       state.profileSettingsId = Number(profileId);
@@ -6855,8 +6954,153 @@ uniqueLinks`;
       await loadSources();
     }
 
+    const crawlPowerHeaders = { 'X-Crawl-Power': 'local' };
+    const powerActionNames = { hibernate: '休眠', sleep: '睡眠' };
+    let crawlCompletionState;
+    let crawlCompletionUpdating = false;
+    let completionRevision = 0;
+    let crawlNotificationRegistration;
+    let notificationPermissionRequest;
+
+    function renderCrawlNotificationStatus(message) {
+      const supported = 'Notification' in window && 'serviceWorker' in navigator;
+      const permission = supported ? Notification.permission : 'unsupported';
+      $('#enableCrawlNotificationsBtn').disabled = permission !== 'default' || Boolean(notificationPermissionRequest);
+      const text = message || ({
+        granted: '浏览器完成通知已授权。',
+        denied: '浏览器通知权限被拒绝。请在 Chrome 地址栏的站点设置中允许通知；任务结果仍可在页面查看。',
+        default: '尚未授权浏览器通知，启动任务或点击「启用完成通知」时将申请权限。',
+        unsupported: '当前页面不能使用浏览器通知，请用 Chrome 打开本机采集管理页。',
+      })[permission];
+      $('#crawlNotificationStatus').textContent = text;
+      const homeStatus = $('#homeCrawlNotificationStatus');
+      homeStatus.hidden = !message && permission !== 'denied';
+      homeStatus.textContent = text;
+    }
+
+    function requestCrawlNotificationPermission() {
+      renderCrawlNotificationStatus();
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) return Promise.resolve(false);
+      if (notificationPermissionRequest) return notificationPermissionRequest;
+      if (Notification.permission === 'denied') return Promise.resolve(false);
+      if (Notification.permission === 'granted') return Promise.resolve(true);
+      notificationPermissionRequest = Notification.requestPermission()
+        .then((permission) => permission === 'granted')
+        .catch(() => false)
+        .finally(() => {
+          notificationPermissionRequest = null;
+          renderCrawlNotificationStatus();
+        });
+      renderCrawlNotificationStatus('等待 Chrome 通知授权…');
+      return notificationPermissionRequest;
+    }
+
+    async function notifyCrawlResult(permission, summary, power) {
+      try {
+        if (!summary || !await permission) return;
+        crawlNotificationRegistration ??= navigator.serviceWorker.register('/crawl-notifications-sw.js')
+          .then(() => navigator.serviceWorker.ready)
+          .catch((err) => { crawlNotificationRegistration = null; throw err; });
+        const registration = await crawlNotificationRegistration;
+        const result = { success: '成功', failed: '失败', partial: '部分失败', canceled: '已取消' }[summary.status];
+        const quantity = summary.discovered == null ? '处理数量未确认'
+          : `新增观察 ${summary.discovered} 条，已分析 ${summary.analyzed} 条${summary.failed ? `，失败 ${summary.failed} 条` : ''}`;
+        const body = `${quantity} · 耗时 ${(summary.durationMs / 1000).toFixed(1)} 秒`;
+        const pending = power?.status === 'pending' && power.deadline > Date.now();
+        await registration.showNotification(`${summary.title}：${result}`, {
+          body: pending ? `${body}。${Math.ceil((power.deadline - Date.now()) / 1000)} 秒后${powerActionNames[power.action]}（${new Date(power.deadline).toLocaleTimeString()}），可取消。` : body,
+          requireInteraction: true,
+          data: pending ? { powerId: power.id } : {},
+          actions: pending ? [{ action: 'cancel', title: '取消电源动作' }] : [],
+        });
+      } catch (err) {
+        renderCrawlNotificationStatus(`完成通知显示失败：${err.message}。请在页面查看任务结果。`);
+      }
+    }
+
+    function renderCrawlPowerPanel() {
+      const power = crawlCompletionState?.power;
+      $('#crawlPowerPanel').hidden = !power;
+      const cancel = $('#cancelCrawlPowerBtn');
+      cancel.hidden = power?.status !== 'pending';
+      if (!power) return;
+      const remaining = Math.max(0, Math.ceil((power.deadline - Date.now()) / 1000));
+      const message = power.status === 'pending' ? `${remaining} 秒后${powerActionNames[power.action]}。` : power.message;
+      if ($('#crawlPowerMessage').textContent !== message) $('#crawlPowerMessage').textContent = message;
+    }
+
+    function acceptCrawlCompletion(snapshot) {
+      const wasRunning = crawlCompletionState?.running;
+      crawlCompletionState = snapshot;
+      if (!crawlCompletionUpdating) {
+        $('#crawlCompletionAction').value = snapshot.action;
+        $('#crawlCompletionAction').disabled = false;
+      }
+      if (wasRunning !== snapshot.running && !state.crawling) renderSources();
+      else renderBatchSelection();
+      renderCrawlPowerPanel();
+    }
+
+    async function refreshCrawlCompletion() {
+      const revision = completionRevision;
+      if (crawlCompletionUpdating) return;
+      try {
+        const response = await fetch('/api/crawl/completion', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const snapshot = await response.json();
+        if (revision === completionRevision && !crawlCompletionUpdating) acceptCrawlCompletion(snapshot);
+      } catch {
+        if (!crawlCompletionState) $('#crawlActionStatus').textContent = '未能读取完成后动作，正在重试。';
+      }
+    }
+
+    async function saveCrawlCompletionAction(event) {
+      const select = event.currentTarget;
+      crawlCompletionUpdating = true;
+      completionRevision++;
+      select.disabled = true;
+      const status = $('#crawlActionStatus');
+      try {
+        const snapshot = await api('/api/crawl/completion', {
+          method: 'PUT', headers: { ...crawlPowerHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: select.value }),
+        });
+        crawlCompletionUpdating = false;
+        acceptCrawlCompletion(snapshot);
+        status.textContent = '已保存，下次结束时按已保存的选择执行。';
+      } catch (err) {
+        status.textContent = `保存完成后动作失败：${err.message}`;
+        if (crawlCompletionState) select.value = crawlCompletionState.action;
+      } finally {
+        crawlCompletionUpdating = false;
+        select.disabled = false;
+      }
+    }
+
+    async function cancelCrawlPower() {
+      const power = crawlCompletionState?.power;
+      if (power?.status !== 'pending') return;
+      const button = $('#cancelCrawlPowerBtn');
+      button.disabled = true;
+      completionRevision++;
+      try {
+        acceptCrawlCompletion(await api(`/api/crawl/completion/${encodeURIComponent(power.id)}/cancel`, {
+          method: 'POST', headers: crawlPowerHeaders,
+        }));
+      } catch (err) {
+        $('#crawlPowerMessage').textContent = `取消请求未确认：${err.message}`;
+        void refreshCrawlCompletion();
+      } finally {
+        button.disabled = false;
+      }
+    }
+
     async function postSse(url, button, options = {}) {
       if (state.crawling) return false;
+      const permission = requestCrawlNotificationPermission();
+      const title = url.endsWith('/discover') ? '发现帖子' : url.endsWith('/analyze') ? '分析到期帖子' : '一轮工作流';
+      const startedAt = Date.now();
+      let gotSummary = false;
       state.crawling = true;
       state.crawlAbortController = new AbortController();
       let taskSucceeded = false;
@@ -6871,6 +7115,7 @@ uniqueLinks`;
       try {
         const response = await fetch(url, {
           method: 'POST',
+          headers: crawlPowerHeaders,
           signal: state.crawlAbortController.signal,
         });
         if (!response.ok || !response.body) {
@@ -6903,12 +7148,22 @@ uniqueLinks`;
               hidePreflightPanel();
               $('#stopCrawlBtn').disabled = true;
               appendCrawlDoneSummary(payload.stats);
-              taskSucceeded = !payload.stats?.canceled && !payload.stats?.error;
+              gotSummary = true;
+              if (payload.completion) {
+                completionRevision++;
+                acceptCrawlCompletion(payload.completion);
+              }
+              void notifyCrawlResult(permission, payload.summary, payload.completion?.power);
+              taskSucceeded = payload.summary?.status === 'success';
               setCrawlTaskStatus(taskSucceeded ? '任务已完成' : '任务结束，存在异常', taskSucceeded ? 'success' : 'danger');
             }
           }
         }
+        if (!gotSummary) throw new Error('采集连接中断，未收到完成结果');
       } catch (err) {
+        if (!gotSummary) void notifyCrawlResult(permission, {
+          title, status: err.name === 'AbortError' ? 'canceled' : 'failed', durationMs: Date.now() - startedAt,
+        });
         if (err.name === 'AbortError') {
           appendLog('任务已被手动停止');
           setCrawlTaskStatus('任务已停止', 'danger');
@@ -6919,6 +7174,8 @@ uniqueLinks`;
       } finally {
         hidePreflightPanel();
         state.crawling = false;
+        renderBatchSelection();
+        void refreshCrawlCompletion();
         state.crawlAbortController = null;
         const dailyStopButton = $('#dailyStopTaskBtn');
         if (dailyStopButton) dailyStopButton.disabled = true;
@@ -6939,32 +7196,8 @@ uniqueLinks`;
       return postSse(`/api/crawl/all/${action}`, button, { ...options, fromHome: true });
     }
 
-    async function runDailyWorkflowCycle(button) {
-      if (state.crawling || button.disabled) return;
-      button.disabled = true;
-      try {
-        appendLog('开始执行一轮工作流：先发现新帖子，再分析已经到期的内容。');
-        appendLog('第一阶段：发现新帖子。');
-        const options = { preserveDailyLog: true, keepButtonDisabled: true };
-        const discovered = await runHomeCrawl('discover', button, options);
-        if (!discovered) {
-          appendLog('发现阶段未正常完成，本轮工作流已停止。');
-          return;
-        }
-
-        const dueCount = Number($('#dailyDueCount')?.textContent || 0);
-        if (dueCount <= 0) {
-          appendLog('发现阶段完成；当前没有到期待分析内容，本轮结束。');
-          return;
-        }
-
-        appendLog('第二阶段：分析到期内容（当前 ' + dueCount + ' 条）。');
-        const analyzed = await runHomeCrawl('analyze', button, options);
-        appendLog(analyzed ? '本轮工作流完成。' : '分析阶段未正常完成，本轮工作流已停止。');
-      } finally {
-        button.disabled = false;
-        await loadDailyWorkflowSummary();
-      }
+    function runDailyWorkflowCycle(button) {
+      return postSse('/api/crawl/all/cycle', button, { fromHome: button.id === 'dailyRunCycleBtn' });
     }
 
     function stopCurrentCrawl() {
@@ -7516,7 +7749,7 @@ uniqueLinks`;
 
     $('#profileSettingsForm').addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!state.profileSettingsId) return;
+      if (!state.profileSettingsId || crawlSettingsLocked()) return;
       const form = event.currentTarget;
       const submitBtn = $('#profileSettingsSubmitBtn');
       const values = {
@@ -7532,7 +7765,7 @@ uniqueLinks`;
       } catch (err) {
         showSourceNotice(`规则组设置保存失败：${err.message}`, 'error');
       } finally {
-        submitBtn.disabled = false;
+        submitBtn.disabled = Boolean(crawlSettingsLocked());
         submitBtn.textContent = '保存设置';
       }
     });
@@ -7737,6 +7970,39 @@ uniqueLinks`;
         : '<div class="empty">请输入要测试的 URL。</div>';
     });
 
+    $('#batchCrawlSettings').addEventListener('submit', applyBatchCrawlSettings);
+    $('#selectAllProfilesBtn').addEventListener('click', () => changeBatchSelection('all'));
+    $('#invertProfilesBtn').addEventListener('click', () => changeBatchSelection('invert'));
+    $('#clearProfilesBtn').addEventListener('click', () => changeBatchSelection('clear'));
+    $('#sourceList').addEventListener('change', (event) => {
+      const checkbox = event.target.closest('[data-batch-profile]');
+      if (!checkbox) return;
+      const id = Number(checkbox.dataset.batchProfile);
+      if (checkbox.checked) selectedBatchProfiles.add(id);
+      else selectedBatchProfiles.delete(id);
+      renderBatchSelection();
+    });
+    $('#enableCrawlNotificationsBtn').addEventListener('click', requestCrawlNotificationPermission);
+    $('#crawlCompletionAction').addEventListener('change', saveCrawlCompletionAction);
+    $('#cancelCrawlPowerBtn').addEventListener('click', cancelCrawlPower);
+    $('#crawlCycleBtn').addEventListener('click', (event) => runDailyWorkflowCycle(event.currentTarget));
+    navigator.serviceWorker?.addEventListener('message', (event) => {
+      if (event.data?.type === 'open-crawl-management') setActiveTab('manage');
+      if (event.data?.type === 'crawl-power-changed') void refreshCrawlCompletion();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        void refreshCrawlCompletion();
+        renderCrawlNotificationStatus();
+      }
+    });
+    setInterval(() => {
+      if (state.activeTab === 'manage' || ['pending', 'executing'].includes(crawlCompletionState?.power?.status)) {
+        void refreshCrawlCompletion();
+      }
+      renderCrawlPowerPanel();
+    }, 1000);
+    void refreshCrawlCompletion();
     $('#discoverAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/discover', event.currentTarget));
     $('#analyzeAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/analyze', event.currentTarget));
     $('#stopCrawlBtn').addEventListener('click', stopCurrentCrawl);

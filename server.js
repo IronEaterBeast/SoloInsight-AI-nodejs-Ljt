@@ -24,9 +24,19 @@ const { signalEndpoint } = require('./signalExtractor');
 const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, gradeDemand } = require('./signalClusters');
 const { requestDemandBrief, evaluateDemandBrief } = require('./demandBrief');
 const { intakeSinglePost } = require('./singlePostIntake');
+const { createCrawlCompletion, executeWindowsPowerAction, validAction } = require('./crawlCompletion');
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 
 const app = express();
+app.locals.executePowerAction = executeWindowsPowerAction;
+const crawlCompletion = createCrawlCompletion({ execute: (action) => app.locals.executePowerAction(action) });
+
+function isLocalPowerRequest(req) {
+  // Require the app's same-origin request header and a loopback host and peer.
+  return req.get('X-Crawl-Power') === 'local'
+    && /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(req.hostname)
+    && /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress);
+}
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -141,7 +151,7 @@ function setupSse(req, res) {
     },
   };
 
-  req.on('close', () => {
+  res.once('close', () => {
     if (res.writableEnded) return;
     task.canceled = true;
     task.abortController.abort();
@@ -1370,7 +1380,7 @@ function createPreflightTask(options = {}) {
         .catch((err) => console.error('[Preflight] 自动清理失败:', err));
     }, timeoutMs);
   }
-  return { id, promise };
+  return { id, promise, resolveDecision };
 }
 
 async function openPreflightPages(session, entries, task) {
@@ -1477,6 +1487,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     opportunities: 0,
     hardRejected: 0,
     skipped: 0,
+    failed: 0,
   };
 
   if (articleLimit === 0) {
@@ -1527,6 +1538,8 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
       post = await withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时');
       task?.throwIfCanceled();
     } catch (err) {
+      task?.throwIfCanceled();
+      stats.failed++;
       stats.skipped += 1;
       db.markObservedUrlRetry(url, err.message);
       sendLog(res, `文章页采集失败：${err.message}`);
@@ -1534,6 +1547,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     }
 
     if (!post.rawContent) {
+      stats.failed++;
       stats.skipped += 1;
       db.markObservedUrlRetry(url, '内容为空');
       sendLog(res, '内容为空，跳过');
@@ -1544,6 +1558,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     sendLog(res, '正在清洗正文...');
     const content = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
     if (!content) {
+      stats.failed++;
       stats.skipped += 1;
       const result = db.markObservedUrlCleanEmpty(
         url,
@@ -1570,6 +1585,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     db.markUrlsSeen([url], source.id, crawlPage?.id || null);
     db.markSeenUrlPost(url, postRecord.id);
     db.markObservedUrlDone(url);
+    if (['extraction_failed', 'brief_unavailable', 'failed'].includes(result.status)) stats.failed++;
     if (['already_attempted', 'extraction_failed'].includes(result.status)) stats.skipped++;
     else stats.processed++;
     if (result.keywords?.length) stats.hardRejected++;
@@ -1613,6 +1629,7 @@ function buildPreflightEntries(runEntries = [], mode = 'discover') {
     if (!source) return null;
 
     if (mode === 'analyze') {
+      if (Number(source.max_pages ?? 3) <= 0) return null;
       for (const entry of profileEntries) {
         const page = entry.page;
         const dueUrl = db.getDueObservedUrls(
@@ -1653,8 +1670,7 @@ function buildPreflightEntries(runEntries = [], mode = 'discover') {
   }).filter(Boolean);
 }
 
-async function runEntriesDiscover(runEntries, sessionPage, res, task) {
-  const allStats = [];
+async function runEntriesDiscover(runEntries, sessionPage, res, task, allStats) {
   for (const entry of runEntries) {
     task.throwIfCanceled();
     sendLog(res, `开始发现帖子：${entry.source.name} / ${entry.page.name}`);
@@ -1664,8 +1680,7 @@ async function runEntriesDiscover(runEntries, sessionPage, res, task) {
   return allStats;
 }
 
-async function runEntriesAnalyze(runEntries, sessionPage, res, task) {
-  const allStats = [];
+async function runEntriesAnalyze(runEntries, sessionPage, res, task, allStats) {
   const remainingByProfileId = new Map();
   for (const entry of runEntries) {
     const profileId = Number(entry.source.id);
@@ -1725,113 +1740,115 @@ function finishSignalExtractionRun(task) {
   }
 }
 
-async function executeCrawlEntries(req, res, runEntries, mode) {
-  const task = setupSse(req, res);
-  if (!Array.isArray(runEntries) || runEntries.length === 0) {
-    sendLog(res, '没有可执行的入口页，跳过任务');
-    sendSse(res, { type: 'done', stats: { sources: [] } });
-    res.end();
-    return;
-  }
-  let session = null;
-  const allStats = [];
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
-  try {
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-    await runPreflight(session, buildPreflightEntries(runEntries, mode), res, task);
-    if (mode === 'analyze') {
-      task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
-    }
-    const stats = mode === 'discover'
-      ? await runEntriesDiscover(runEntries, session.page, res, task)
-      : await runEntriesAnalyze(runEntries, session.page, res, task);
-    allStats.push(...stats);
-    finishSignalExtractionRun(task);
-    await closeBrowserSession(session);
-    session = null;
-    appendRuntimeLog(`${mode === 'discover' ? '发现帖子' : '分析到期帖子'}完成：${JSON.stringify({ sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { sources: allStats } });
-    res.end();
-  } catch (err) {
-    finishSignalExtractionRun(task);
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
-      res.end();
-      return;
-    }
-    console.error(`[${mode}] 失败:`, err);
-    sendLog(res, `${mode === 'discover' ? '发现帖子' : '分析到期帖子'}失败：${err.message}`);
-    appendRuntimeLog(`${mode === 'discover' ? '发现帖子' : '分析到期帖子'}完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
-    res.end();
-  } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
-    }
+const crawlModeNames = {
+  discover: '发现帖子', analyze: '分析到期帖子', combined: '组合采集', cycle: '一轮工作流',
+};
+
+function summarizeCrawl(mode, stats, startedAt) {
+  const entries = stats.sources.flatMap((entry) => entry.mode === 'combined' ? [entry.discover, entry.analyze] : [entry]);
+  const count = (field) => entries.reduce((total, entry) => total + (entry[field] || 0), 0);
+  const failed = count('failed');
+  return {
+    title: crawlModeNames[mode],
+    status: stats.canceled ? 'canceled' : stats.error ? 'failed' : failed ? 'partial' : 'success',
+    discovered: count('observedAdded'),
+    analyzed: count('processed'),
+    failed,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+async function runCombinedEntries(runEntries, page, res, task, allStats) {
+  const remainingByProfileId = new Map();
+  for (const entry of runEntries) {
+    task.throwIfCanceled();
+    sendLog(res, `开始采集：${entry.source.name} / ${entry.page.name}`);
+    const profileId = Number(entry.source.id);
+    const remaining = remainingByProfileId.get(profileId) ?? Math.max(0, Math.floor(Number(entry.source.max_pages ?? 3) || 0));
+    const stats = await processSource(entry.source, entry.page, page, res, task, remaining);
+    remainingByProfileId.set(profileId, Math.max(0, remaining - Number(stats.analyze?.queuedUrls || 0)));
+    allStats.push(stats);
   }
 }
 
-async function executeCombinedCrawlEntries(req, res, runEntries) {
+async function executeCrawlEntries(req, res, runEntries, mode) {
+  if (!crawlCompletion.start()) return res.status(409).send('已有采集任务或电源命令正在运行。');
+  const startedAt = Date.now();
   const task = setupSse(req, res);
-  if (!Array.isArray(runEntries) || runEntries.length === 0) {
-    sendLog(res, '没有可执行的入口页，跳过任务');
-    sendSse(res, { type: 'done', stats: { sources: [] } });
-    res.end();
-    return;
-  }
-  let session = null;
-  const allStats = [];
-  const unbindSessionCancel = bindSessionCancel(task, () => session);
+  const stats = { sources: [] };
+  let session;
+  const unbind = bindSessionCancel(task, () => session);
+  const startExtraction = () => { task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 }; };
   try {
-    session = await launchBrowserSession();
-    sendLog(res, '已连接Chrome');
-    await runPreflight(session, buildPreflightEntries(runEntries, 'discover'), res, task);
-    task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
-    const remainingByProfileId = new Map();
-    for (const entry of runEntries) {
-      const profileId = Number(entry.source.id);
-      if (!remainingByProfileId.has(profileId)) {
-        remainingByProfileId.set(profileId, Math.max(0, Math.floor(Number(entry.source.max_pages ?? 3) || 0)));
+    if (!runEntries.length) {
+      sendLog(res, '没有可执行的入口页，跳过任务');
+    } else {
+      session = await launchBrowserSession();
+      sendLog(res, '已连接Chrome');
+      await runPreflight(session, buildPreflightEntries(runEntries, mode), res, task);
+      if (mode === 'combined') {
+        startExtraction();
+        await runCombinedEntries(runEntries, session.page, res, task, stats.sources);
+      } else if (mode === 'analyze') {
+        startExtraction();
+        await runEntriesAnalyze(runEntries, session.page, res, task, stats.sources);
+      } else {
+        await runEntriesDiscover(runEntries, session.page, res, task, stats.sources);
+        if (mode === 'cycle') {
+          const dueEntries = buildPreflightEntries(runEntries, 'analyze');
+          if (dueEntries.length) {
+            sendLog(res, '发现阶段完成，开始分析到期帖子');
+            await runPreflight(session, dueEntries, res, task);
+            startExtraction();
+            await runEntriesAnalyze(runEntries, session.page, res, task, stats.sources);
+          } else {
+            sendLog(res, '发现阶段完成，当前没有到期待分析内容');
+          }
+        }
       }
     }
-    for (const entry of runEntries) {
-      task.throwIfCanceled();
-      sendLog(res, `开始采集：${entry.source.name} / ${entry.page.name}`);
-      const profileId = Number(entry.source.id);
-      const remaining = remainingByProfileId.get(profileId) ?? 0;
-      const stats = await processSource(entry.source, entry.page, session.page, res, task, remaining);
-      remainingByProfileId.set(profileId, Math.max(0, remaining - Number(stats.analyze?.queuedUrls || 0)));
-      allStats.push(stats);
-    }
-    finishSignalExtractionRun(task);
-    await closeBrowserSession(session);
-    session = null;
-    appendRuntimeLog(`采集完成：${JSON.stringify({ sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { sources: allStats } });
-    res.end();
   } catch (err) {
-    finishSignalExtractionRun(task);
-    if (err instanceof TaskCanceledError || task.canceled) {
-      sendLog(res, err.message);
-      sendSse(res, { type: 'done', stats: { canceled: true, sources: allStats } });
-      res.end();
-      return;
-    }
-    console.error('[combined crawl] 失败:', err);
-    sendLog(res, `采集失败：${err.message}`);
-    appendRuntimeLog(`采集完成：${JSON.stringify({ error: err.message, sources: allStats })}`);
-    sendSse(res, { type: 'done', stats: { error: err.message, sources: allStats } });
-    res.end();
+    if (err instanceof TaskCanceledError || task.canceled) stats.canceled = true;
+    else stats.error = err.message;
+    sendLog(res, stats.canceled ? '任务已取消' : `${crawlModeNames[mode]}失败：${err.message}`);
   } finally {
-    unbindSessionCancel?.();
-    if (session) {
-      await closeBrowserSession(session).catch((err) => console.error('[Chrome] 关闭失败:', err));
+    unbind();
+    try {
+      finishSignalExtractionRun(task);
+    } catch (err) {
+      stats.error ??= err.message;
+      sendLog(res, `保存信号提取汇总失败：${err.message}`);
     }
+    if (session) await closeBrowserSession(session).catch((err) => {
+      stats.error ??= err.message;
+      sendLog(res, `关闭采集会话失败：${err.message}`);
+    });
+    if (task.canceled || res.destroyed) stats.canceled = true;
+    const summary = summarizeCrawl(mode, stats, startedAt);
+    const completion = crawlCompletion.finish(summary, runEntries.length > 0 && isLocalPowerRequest(req));
+    appendRuntimeLog(`${summary.title}结束：${JSON.stringify(stats)}`);
+    sendSse(res, { type: 'done', stats, summary, completion });
+    res.end();
   }
 }
+
+app.get('/crawl-notifications-sw.js', (req, res) => {
+  res.sendFile(path.join(__dirname, 'views', 'crawl-notifications-sw.js'));
+});
+
+app.get('/api/crawl/completion', (req, res) => res.json(crawlCompletion.snapshot()));
+
+app.put('/api/crawl/completion', (req, res) => {
+  if (!isLocalPowerRequest(req)) return res.status(403).json({ error: '请在本机采集管理页设置完成后动作。' });
+  if (!validAction(req.body.action)) return badRequest(res, '无效的完成后动作');
+  res.json(crawlCompletion.setAction(req.body.action));
+});
+
+app.post('/api/crawl/completion/:id/cancel', (req, res) => {
+  if (!isLocalPowerRequest(req)) return res.status(403).json({ error: '请在本机取消电源动作。' });
+  if (!crawlCompletion.cancel(req.params.id)) return res.status(409).json({ error: '该倒计时已结束或已取消。' });
+  res.json(crawlCompletion.snapshot());
+});
 
 app.get(['/', /^\/opportunities\/[1-9]\d*\/?$/], (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'index.html'));
@@ -3265,7 +3282,7 @@ app.post('/api/sources/:id/toggle', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/sources/:id/max-pages', (req, res) => {
+app.post('/api/sources/:id/max-pages', requireIdleCrawl, (req, res) => {
   let maxPages;
   try {
     maxPages = normalizeMaxPages(req.body.maxPages, 3);
@@ -3277,19 +3294,47 @@ app.post('/api/sources/:id/max-pages', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/sources/:id/crawl-settings', (req, res) => {
-  let analyzeLimit;
-  let observationDelayHours;
-  let discoverPageLimit;
+function normalizeCrawlSettings(body, current = {}) {
+  return {
+    analyzeLimit: normalizeMaxPages(body.analyzeLimit ?? body.maxPages, current.max_pages ?? 3),
+    observationDelayHours: normalizeObservationDelayHours(body.observationDelayHours, current.observation_delay_hours ?? 24),
+    discoverPageLimit: normalizeDiscoverPageLimit(body.discoverPageLimit, current.discover_page_limit ?? 1),
+  };
+}
+
+function requireIdleCrawl(req, res, next) {
+  if (crawlCompletion.snapshot().running) return res.status(409).json({ error: '采集任务进行中，暂不能修改采集设置。' });
+  next();
+}
+
+app.post('/api/crawl-profiles/crawl-settings/batch', requireIdleCrawl, (req, res) => {
+  const { ids, ...input } = req.body;
+  if (!Array.isArray(ids) || !ids.length || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
+    return badRequest(res, '请选择有效的规则组。');
+  }
+  if (![input.analyzeLimit ?? input.maxPages, input.observationDelayHours, input.discoverPageLimit]
+    .some((value) => value != null && value !== '')) return badRequest(res, '请至少填写一项采集设置。');
+  const updates = [];
+  for (const id of new Set(ids)) {
+    const source = db.getSourceById(id);
+    if (!source) return res.status(404).json({ error: `规则组 ${id} 不存在，未修改任何设置。` });
+    try {
+      updates.push({ id, ...normalizeCrawlSettings(input, source) });
+    } catch (err) {
+      return badRequest(res, err.message);
+    }
+  }
+  res.json({ ok: true, count: db.updateBatchSourceCrawlSettings(updates) });
+});
+
+app.post('/api/sources/:id/crawl-settings', requireIdleCrawl, (req, res) => {
+  let settings;
   try {
-    analyzeLimit = normalizeMaxPages(req.body.analyzeLimit ?? req.body.maxPages, 3);
-    observationDelayHours = normalizeObservationDelayHours(req.body.observationDelayHours, 24);
-    discoverPageLimit = normalizeDiscoverPageLimit(req.body.discoverPageLimit, 1);
+    settings = normalizeCrawlSettings(req.body);
   } catch (err) {
     return badRequest(res, err.message);
   }
-
-  db.updateSourceCrawlSettings(req.params.id, analyzeLimit, observationDelayHours, discoverPageLimit);
+  db.updateSourceCrawlSettings(req.params.id, settings.analyzeLimit, settings.observationDelayHours, settings.discoverPageLimit);
   res.json({ ok: true });
 });
 
@@ -3814,7 +3859,7 @@ app.post('/api/crawl/source/:sourceId', asyncHandler(async (req, res) => {
     return res.status(404).send('source_not_found');
   }
   const entries = buildPageRunEntriesForProfile(source);
-  await executeCombinedCrawlEntries(req, res, entries);
+  await executeCrawlEntries(req, res, entries, 'combined');
 }));
 
 app.post('/api/crawl/source/:sourceId/discover', asyncHandler(async (req, res) => {
@@ -3834,7 +3879,11 @@ app.post('/api/crawl/source/:sourceId/analyze', asyncHandler(async (req, res) =>
 }));
 
 app.post('/api/crawl/all', asyncHandler(async (req, res) => {
-  await executeCombinedCrawlEntries(req, res, getAllActivePageEntries());
+  await executeCrawlEntries(req, res, getAllActivePageEntries(), 'combined');
+}));
+
+app.post('/api/crawl/all/cycle', asyncHandler(async (req, res) => {
+  await executeCrawlEntries(req, res, getAllActivePageEntries(), 'cycle');
 }));
 
 app.post('/api/crawl/all/discover', asyncHandler(async (req, res) => {

@@ -209,6 +209,12 @@ http://localhost:4000
 
 采集过程中可以切换到其他 tab；只要不刷新或关闭页面，采集任务会继续执行，回到“采集管理”后能看到日志继续更新。
 
+“采集管理”的“执行一轮工作流”先发现新帖子，再分析到期帖子，分别保留需要的人工确认。首次点击采集按钮或“启用完成通知”时可授权 Chrome 通知。发现、分析和整轮工作流结束时各显示一条持久通知，包含结果、数量和耗时。权限被拒绝时可在 Chrome 的站点设置中重新授权，任务结果也会显示在采集日志中。
+
+触发按钮旁的“完成后”默认为“不操作”，在本机页面可选择“休眠”或“睡眠”。选项由服务端保存在内存中，刷新页面可恢复，重启服务后恢复默认。任务结束时按已保存的选择处理，成功后先倒计时 60 秒，可从页面或通知取消。失败、部分失败、取消或无可执行入口时跳过电源动作。开始新任务也会取消上一轮尚未执行的倒计时。
+
+规则组支持勾选、全选、反选和清除。选择范围包括折叠网站下的规则组。批量栏可设置发现上限、分析总上限和复查小时，留空的字段保留原值。应用后列表立即刷新，采集进行期间暂停单个和批量设置。
+
 ## 后续使用
 
 日常使用一般按这个节奏：
@@ -594,6 +600,7 @@ speed * 0.13 +
 | POST | `/api/sources/:id/toggle` | 启用/禁用采集源 |
 | POST | `/api/sources/:id/max-pages` | 更新采集源分析帖子上限（兼容旧接口） |
 | POST | `/api/sources/:id/crawl-settings` | 更新采集源发现帖子上限、分析帖子上限和复查小时数 |
+| POST | `/api/crawl-profiles/crawl-settings/batch` | 按 `ids` 批量更新选填的 `discoverPageLimit`、`analyzeLimit` 和 `observationDelayHours`，返回 `count` |
 | DELETE | `/api/sources/:id/collected-data` | 清空某个采集源已采集的数据 |
 | DELETE | `/api/database/reset` | 重置数据库，需传 `confirm: true` 和 `phrase: "RESET DATABASE"` |
 | GET | `/api/sources/:id/collected-urls` | 分页查看某个采集源采集到的 URL |
@@ -625,6 +632,9 @@ speed * 0.13 +
 | POST | `/api/crawl/source/:sourceId/discover` | 对指定源执行发现帖子，写入观察池 |
 | POST | `/api/crawl/source/:sourceId/analyze` | 对指定源执行分析到期帖子 |
 | POST | `/api/crawl/all` | 对所有启用源连续执行发现帖子和分析到期帖子，SSE 实时日志 |
+| POST | `/api/crawl/all/cycle` | 先发现全部，再分析到期帖子，整轮返回一次 SSE 完成摘要 |
+| GET / PUT | `/api/crawl/completion` | 读取完成后设置和倒计时，或更新 `action`（`none` / `hibernate` / `sleep`） |
+| POST | `/api/crawl/completion/:id/cancel` | 取消指定的电源倒计时 |
 | POST | `/api/crawl/all/discover` | 对所有启用源执行发现帖子 |
 | POST | `/api/crawl/all/analyze` | 对所有启用源执行分析到期帖子 |
 | GET | `/api/opportunities` | 分页获取机会情报及 `similar_post_count`；`scoreScope=current` 包含 A/B 级单帖与聚类简报及有付费证据的 V2 机会，`scoreScope=history` 为其他记录，不传则不限制 |
