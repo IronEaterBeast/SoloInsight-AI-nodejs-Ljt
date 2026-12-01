@@ -24,6 +24,7 @@ const { signalEndpoint } = require('./signalExtractor');
 const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, gradeDemand } = require('./signalClusters');
 const { requestDemandBrief, evaluateDemandBrief } = require('./demandBrief');
 const { intakeSinglePost } = require('./singlePostIntake');
+const { randomUUID } = require('node:crypto');
 const { createCrawlCompletion, executeWindowsPowerAction, validAction } = require('./crawlCompletion');
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 
@@ -139,7 +140,8 @@ function setupSse(req, res) {
   res.flushHeaders?.();
 
   const task = {
-    canceled: false,
+    cancelReason: null,
+    get canceled() { return this.cancelReason !== null; },
     abortController: new AbortController(),
     cancelHandlers: new Set(),
     throwIfCanceled() {
@@ -149,18 +151,22 @@ function setupSse(req, res) {
       this.cancelHandlers.add(handler);
       return () => this.cancelHandlers.delete(handler);
     },
+    cancel(reason) {
+      if (this.canceled) return;
+      this.cancelReason = reason;
+      this.abortController.abort();
+      for (const handler of this.cancelHandlers) {
+        Promise.resolve()
+          .then(handler)
+          .catch((err) => console.error('[任务取消] 清理失败:', err));
+      }
+    },
   };
 
   res.once('close', () => {
     if (res.writableEnded) return;
-    task.canceled = true;
-    task.abortController.abort();
     appendRuntimeLog('SSE连接已关闭，取消后端采集任务');
-    for (const handler of task.cancelHandlers) {
-      Promise.resolve()
-        .then(handler)
-        .catch((err) => console.error('[任务取消] 清理失败:', err));
-    }
+    task.cancel('disconnect');
   });
 
   return task;
@@ -1435,6 +1441,7 @@ async function runPreflight(session, entries, res, task) {
   preflightTasks.delete(preflightTask.id);
   task?.throwIfCanceled();
   if (decision !== 'continue') {
+    task?.cancel('manual');
     throw new TaskCanceledError();
   }
   sendLog(res, '人工确认完成，继续执行采集任务');
@@ -1747,7 +1754,7 @@ const crawlModeNames = {
 function summarizeCrawl(mode, stats, startedAt) {
   const entries = stats.sources.flatMap((entry) => entry.mode === 'combined' ? [entry.discover, entry.analyze] : [entry]);
   const count = (field) => entries.reduce((total, entry) => total + (entry[field] || 0), 0);
-  const failed = count('failed');
+  const failed = count('failed') + (stats.error ? 1 : 0);
   return {
     title: crawlModeNames[mode],
     status: stats.canceled ? 'canceled' : stats.error ? 'failed' : failed ? 'partial' : 'success',
@@ -1771,10 +1778,14 @@ async function runCombinedEntries(runEntries, page, res, task, allStats) {
   }
 }
 
+let activeCrawlTask;
+
 async function executeCrawlEntries(req, res, runEntries, mode) {
   if (!crawlCompletion.start()) return res.status(409).send('已有采集任务或电源命令正在运行。');
   const startedAt = Date.now();
   const task = setupSse(req, res);
+  activeCrawlTask = { id: randomUUID(), task };
+  sendSse(res, { type: 'started', taskId: activeCrawlTask.id });
   const stats = { sources: [] };
   let session;
   const unbind = bindSessionCancel(task, () => session);
@@ -1808,9 +1819,12 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
       }
     }
   } catch (err) {
-    if (err instanceof TaskCanceledError || task.canceled) stats.canceled = true;
-    else stats.error = err.message;
-    sendLog(res, stats.canceled ? '任务已取消' : `${crawlModeNames[mode]}失败：${err.message}`);
+    if (task.cancelReason === 'manual') {
+      sendLog(res, '任务已取消');
+    } else {
+      stats.error = task.cancelReason === 'disconnect' ? '采集连接中断' : err.message;
+      sendLog(res, `${crawlModeNames[mode]}失败：${stats.error}`);
+    }
   } finally {
     unbind();
     try {
@@ -1823,14 +1837,25 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
       stats.error ??= err.message;
       sendLog(res, `关闭采集会话失败：${err.message}`);
     });
-    if (task.canceled || res.destroyed) stats.canceled = true;
+    activeCrawlTask = null;
+    stats.canceled = task.cancelReason === 'manual';
+    if (!stats.canceled && (task.cancelReason === 'disconnect' || res.destroyed)) {
+      stats.error ??= '采集连接中断';
+    }
     const summary = summarizeCrawl(mode, stats, startedAt);
-    const completion = crawlCompletion.finish(summary, runEntries.length > 0 && isLocalPowerRequest(req));
+    const completion = crawlCompletion.finish(summary, isLocalPowerRequest(req));
     appendRuntimeLog(`${summary.title}结束：${JSON.stringify(stats)}`);
     sendSse(res, { type: 'done', stats, summary, completion });
     res.end();
   }
 }
+
+app.post('/api/crawl/tasks/:id/cancel', (req, res) => {
+  if (req.get('X-Crawl-Power') !== 'local') return res.sendStatus(403);
+  if (activeCrawlTask?.id !== req.params.id) return res.status(409).json({ error: '采集任务已结束。' });
+  activeCrawlTask.task.cancel('manual');
+  res.json({ ok: true });
+});
 
 app.get('/crawl-notifications-sw.js', (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'crawl-notifications-sw.js'));

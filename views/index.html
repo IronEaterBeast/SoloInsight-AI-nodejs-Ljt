@@ -2226,7 +2226,7 @@
       urlReplaceRules: [],
       cleanRules: [],
       crawling: false,
-      crawlAbortController: null,
+      crawlTaskId: null,
       preflightTaskId: null,
       clearTargetSource: null,
       discoverTestSource: null,
@@ -2344,7 +2344,7 @@
         dailyStatus.dataset.state = type;
       }
       const dailyStopButton = $('#dailyStopTaskBtn');
-      if (dailyStopButton) dailyStopButton.disabled = !state.crawling;
+      if (dailyStopButton) dailyStopButton.disabled = !state.crawlTaskId;
     }
 
     function escapeHtml(value) {
@@ -6956,6 +6956,7 @@ uniqueLinks`;
 
     const crawlPowerHeaders = { 'X-Crawl-Power': 'local' };
     const powerActionNames = { hibernate: '休眠', sleep: '睡眠' };
+    const crawlResultNames = { success: '成功', failed: '失败', partial: '部分失败', canceled: '已取消' };
     let crawlCompletionState;
     let crawlCompletionUpdating = false;
     let completionRevision = 0;
@@ -7002,9 +7003,9 @@ uniqueLinks`;
           .then(() => navigator.serviceWorker.ready)
           .catch((err) => { crawlNotificationRegistration = null; throw err; });
         const registration = await crawlNotificationRegistration;
-        const result = { success: '成功', failed: '失败', partial: '部分失败', canceled: '已取消' }[summary.status];
+        const result = crawlResultNames[summary.status];
         const quantity = summary.discovered == null ? '处理数量未确认'
-          : `新增观察 ${summary.discovered} 条，已分析 ${summary.analyzed} 条${summary.failed ? `，失败 ${summary.failed} 条` : ''}`;
+          : `新增观察 ${summary.discovered} 条，已分析 ${summary.analyzed} 条，失败 ${summary.failed} 项`;
         const body = `${quantity} · 耗时 ${(summary.durationMs / 1000).toFixed(1)} 秒`;
         const pending = power?.status === 'pending' && power.deadline > Date.now();
         await registration.showNotification(`${summary.title}：${result}`, {
@@ -7025,7 +7026,9 @@ uniqueLinks`;
       cancel.hidden = power?.status !== 'pending';
       if (!power) return;
       const remaining = Math.max(0, Math.ceil((power.deadline - Date.now()) / 1000));
-      const message = power.status === 'pending' ? `${remaining} 秒后${powerActionNames[power.action]}。` : power.message;
+      const message = power.status === 'pending'
+        ? `本次结果：${crawlResultNames[power.result]}，失败 ${power.failed} 项。${remaining} 秒后${powerActionNames[power.action]}。`
+        : power.message;
       if ($('#crawlPowerMessage').textContent !== message) $('#crawlPowerMessage').textContent = message;
     }
 
@@ -7102,12 +7105,10 @@ uniqueLinks`;
       const startedAt = Date.now();
       let gotSummary = false;
       state.crawling = true;
-      state.crawlAbortController = new AbortController();
       let taskSucceeded = false;
       const dailyLog = $('#dailyTaskLog');
       if (dailyLog && !options.preserveDailyLog) dailyLog.innerHTML = '';
       button.disabled = true;
-      $('#stopCrawlBtn').disabled = false;
       setCrawlTaskStatus('任务运行中', 'warning');
       renderSources();
       appendLog(`开始请求：${url}`);
@@ -7116,7 +7117,6 @@ uniqueLinks`;
         const response = await fetch(url, {
           method: 'POST',
           headers: crawlPowerHeaders,
-          signal: state.crawlAbortController.signal,
         });
         if (!response.ok || !response.body) {
           throw new Error(await response.text() || `HTTP ${response.status}`);
@@ -7135,6 +7135,11 @@ uniqueLinks`;
             const line = chunk.split('\n').find((item) => item.startsWith('data: '));
             if (!line) continue;
             const payload = JSON.parse(line.slice(6));
+            if (payload.type === 'started') {
+              state.crawlTaskId = payload.taskId;
+              $('#stopCrawlBtn').disabled = false;
+              $('#dailyStopTaskBtn').disabled = false;
+            }
             if (payload.type === 'log') appendLog(payload.message);
             if (payload.type === 'paused_preflight') {
               showPreflightPanel(payload);
@@ -7146,6 +7151,7 @@ uniqueLinks`;
             if (payload.type === 'ai_content') appendAiContentLog(payload);
             if (payload.type === 'done') {
               hidePreflightPanel();
+              state.crawlTaskId = null;
               $('#stopCrawlBtn').disabled = true;
               appendCrawlDoneSummary(payload.stats);
               gotSummary = true;
@@ -7155,28 +7161,25 @@ uniqueLinks`;
               }
               void notifyCrawlResult(permission, payload.summary, payload.completion?.power);
               taskSucceeded = payload.summary?.status === 'success';
-              setCrawlTaskStatus(taskSucceeded ? '任务已完成' : '任务结束，存在异常', taskSucceeded ? 'success' : 'danger');
+              const statusText = taskSucceeded ? '任务已完成'
+                : payload.summary?.status === 'canceled' ? '任务已停止' : '任务结束，存在异常';
+              setCrawlTaskStatus(statusText, taskSucceeded ? 'success' : 'danger');
             }
           }
         }
         if (!gotSummary) throw new Error('采集连接中断，未收到完成结果');
       } catch (err) {
         if (!gotSummary) void notifyCrawlResult(permission, {
-          title, status: err.name === 'AbortError' ? 'canceled' : 'failed', durationMs: Date.now() - startedAt,
+          title, status: 'failed', durationMs: Date.now() - startedAt,
         });
-        if (err.name === 'AbortError') {
-          appendLog('任务已被手动停止');
-          setCrawlTaskStatus('任务已停止', 'danger');
-        } else {
-          appendLog(`请求失败：${err.message}`);
-          setCrawlTaskStatus('任务失败', 'danger');
-        }
+        appendLog(`请求失败：${err.message}`);
+        setCrawlTaskStatus('任务失败', 'danger');
       } finally {
         hidePreflightPanel();
         state.crawling = false;
         renderBatchSelection();
         void refreshCrawlCompletion();
-        state.crawlAbortController = null;
+        state.crawlTaskId = null;
         const dailyStopButton = $('#dailyStopTaskBtn');
         if (dailyStopButton) dailyStopButton.disabled = true;
         if (!options.keepButtonDisabled) button.disabled = false;
@@ -7200,9 +7203,16 @@ uniqueLinks`;
       return postSse('/api/crawl/all/cycle', button, { fromHome: button.id === 'dailyRunCycleBtn' });
     }
 
-    function stopCurrentCrawl() {
-      if (!state.crawling || !state.crawlAbortController) return;
-      state.crawlAbortController.abort();
+    async function stopCurrentCrawl() {
+      const id = state.crawlTaskId;
+      if (!id) return;
+      try {
+        await api(`/api/crawl/tasks/${encodeURIComponent(id)}/cancel`, {
+          method: 'POST', headers: crawlPowerHeaders,
+        });
+      } catch (err) {
+        if (state.crawlTaskId === id) appendLog(`停止任务失败：${err.message}`);
+      }
     }
 
     function clearCrawlLog() {

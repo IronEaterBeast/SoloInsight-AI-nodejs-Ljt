@@ -14,7 +14,7 @@ function fixture(execute) {
   return { completion, calls, timer: () => timer };
 }
 
-const success = { status: 'success' };
+const success = { status: 'success', failed: 0 };
 
 test('uses the selection at successful completion and runs only after 60 seconds', async () => {
   const { completion, calls, timer } = fixture();
@@ -25,6 +25,8 @@ test('uses the selection at successful completion and runs only after 60 seconds
   completion.setAction('sleep');
   const { power } = completion.finish(success);
   assert.equal(power.action, 'sleep');
+  assert.equal(power.result, 'success');
+  assert.equal(power.failed, 0);
   assert.equal(power.deadline, 60_500);
   assert.equal(timer().delay, 60_000);
   assert.deepEqual(calls, []);
@@ -54,13 +56,29 @@ test('cancels only the matching countdown and invalidates stale callbacks', asyn
   assert.deepEqual(calls, []);
 });
 
-test('no action for errors, cancellation, partial failure, or ineligible requests', () => {
-  const { completion, timer } = fixture();
-  completion.setAction('sleep');
-  for (const status of ['failed', 'canceled', 'partial']) {
+for (const [status, failed, action] of [['failed', 1, 'hibernate'], ['partial', 2, 'sleep']]) {
+  test(`schedules and runs the selected action for ${status}`, async () => {
+    const { completion, calls, timer } = fixture();
+    completion.setAction(action);
     completion.start();
-    assert.equal(completion.finish({ status }).power, null);
-  }
+    const { power } = completion.finish({ status, failed });
+    assert.equal(power.status, 'pending');
+    assert.equal(power.result, status);
+    assert.equal(power.failed, failed);
+    assert.equal(timer().delay, 60_000);
+    assert.deepEqual(calls, []);
+    await timer().callback();
+    assert.deepEqual(calls, [action]);
+  });
+}
+
+test('no action for manual cancellation, ineligible requests, or no selection', () => {
+  const { completion, timer } = fixture();
+  completion.start();
+  assert.equal(completion.finish(success).power, null);
+  completion.setAction('sleep');
+  completion.start();
+  assert.equal(completion.finish({ status: 'canceled', failed: 0 }).power, null);
   completion.start();
   assert.equal(completion.finish(success, false).power, null);
   assert.equal(timer(), undefined);

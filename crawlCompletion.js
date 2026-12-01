@@ -53,8 +53,11 @@ function createCrawlCompletion({ execute = executeWindowsPowerAction, delayMs = 
     finish(summary, allowPower = true) {
       if (!running) return snapshot();
       running = false;
-      if (!allowPower || summary.status !== 'success' || action === 'none') return snapshot();
-      const pending = { id: randomUUID(), action, status: 'pending', deadline: now() + delayMs };
+      if (!allowPower || summary.status === 'canceled' || action === 'none') return snapshot();
+      const pending = {
+        id: randomUUID(), action, status: 'pending', deadline: now() + delayMs,
+        result: summary.status, failed: summary.failed,
+      };
       power = pending;
       timer = schedule(async () => {
         if (power !== pending) return;

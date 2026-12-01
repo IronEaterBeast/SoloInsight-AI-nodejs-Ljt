@@ -112,12 +112,12 @@ test('采集管理批量设置、完成后动作与组合工作流', { timeout: 
     assert.equal((await request(`/api/sources/${first.id}/crawl-settings`, 'POST', { analyzeLimit: 10 })).status, 409);
     await saveAction('sleep');
     await preflight.getByRole('button', { name: '确认继续' }).click();
-    await page.getByText(/秒后睡眠/).waitFor();
+    await page.locator('#crawlPowerMessage').filter({ hasText: /本次结果：成功，失败 0 项。\d+ 秒后睡眠/ }).waitFor();
     await page.waitForFunction(() => window.testNotifications.length === 1);
     const [{ title, options }] = await page.evaluate(() => window.testNotifications);
     assert.equal(title, '一轮工作流：成功');
     assert.equal(options.requireInteraction, true);
-    assert.match(options.body, /新增观察 \d+ 条，已分析 0 条.*耗时 .*秒.*后睡眠/);
+    assert.match(options.body, /新增观察 \d+ 条，已分析 0 条，失败 0 项.*耗时 .*秒.*后睡眠/);
     assert.deepEqual(options.actions, [{ action: 'cancel', title: '取消电源动作' }]);
     await page.getByRole('button', { name: '取消电源动作' }).click();
     await page.getByText('已取消本次电源动作。', { exact: true }).waitFor();
@@ -145,8 +145,46 @@ test('采集管理批量设置、完成后动作与组合工作流', { timeout: 
     await preflight.getByRole('button', { name: '确认继续' }).click();
     await preflight.getByRole('link', { name: `${base}/#due` }).waitFor();
     await preflight.getByRole('button', { name: '确认继续' }).click();
-    await page.waitForFunction(() => window.testNotifications.some(({ title }) => title === '一轮工作流：部分失败'));
-    assert.equal((await readCompletion()).power.id, canceledPowerId);
+    const expectCountdown = async (status, result, failed) => {
+      const title = `一轮工作流：${result}`;
+      await page.waitForFunction((title) => window.testNotifications.some((item) => item.title === title), title);
+      const { power } = await readCompletion();
+      assert.equal(power.status, 'pending');
+      assert.equal(power.result, status);
+      assert.equal(power.failed, failed);
+      await page.locator('#crawlPowerMessage').filter({ hasText: `本次结果：${result}，失败 ${failed} 项。` }).waitFor();
+      const options = await page.evaluate((title) => window.testNotifications.find((item) => item.title === title).options, title);
+      assert.match(options.body, new RegExp(`失败 ${failed} 项.*秒后睡眠`));
+      assert.deepEqual(options.actions, [{ action: 'cancel', title: '取消电源动作' }]);
+      assert.equal(options.data.powerId, power.id);
+      return power.id;
+    };
+    const partialPowerId = await expectCountdown('partial', '部分失败', 2);
+
+    const launchBrowser = crawler.launchBrowser;
+    crawler.launchBrowser = async () => { throw new Error('fixture browser failure'); };
+    await cycle.click();
+    const failedPowerId = await expectCountdown('failed', '失败', 1);
+    assert.notEqual(failedPowerId, partialPowerId);
+    assert.equal((await request(`/api/crawl/completion/${partialPowerId}/cancel`, 'POST', undefined, powerHeader)).status, 409);
+
+    crawler.launchBrowser = launchBrowser;
+    const controller = new AbortController();
+    const stream = await fetch(`${base}/api/crawl/all/cycle`, { method: 'POST', headers: powerHeader, signal: controller.signal });
+    const reader = stream.body.getReader();
+    let events = '';
+    while (!events.includes('paused_preflight')) {
+      const { value, done } = await reader.read();
+      assert.equal(done, false);
+      events += new TextDecoder().decode(value);
+    }
+    controller.abort();
+    await page.waitForFunction(async (id) => {
+      const { power, running } = await (await fetch('/api/crawl/completion')).json();
+      return !running && power.id !== id && power.result === 'failed' && power.failed === 1;
+    }, failedPowerId);
+    await page.getByRole('button', { name: '取消电源动作' }).click();
+    await page.getByText('已取消本次电源动作。', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(executed, []);
   } finally {
