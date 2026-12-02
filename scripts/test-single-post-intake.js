@@ -2,9 +2,11 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 process.env.DB_PATH = ':memory:';
 delete process.env.OPPORTUNITY_BLACKLIST_SIMILARITY;
+require('../vectorizer').encode = async () => { throw new Error('fixture model unavailable'); };
 const app = require('../server');
 const db = require('../db');
 const { intakeSinglePost } = require('../singlePostIntake');
+const { createBlacklistEntry } = require('../opportunityBlacklist');
 const { validateSignals } = require('../signalExtractor');
 const { normalizeClusterAnalysis } = require('../ai');
 const { DAY, weekKey } = require('../signalClusters');
@@ -198,7 +200,7 @@ async function main() {
       const post = add(sourceC, name);
       const candidateInput = hasDigest ? inputWithDigest(post, [pain], digest) : input(post, [pain]);
       const result = await intakeSinglePost({ ...candidateInput,
-        embed: async (text) => text === [pain.role, pain.task].join('\n') ? signalVector : opportunityVector });
+        embed: async (text) => text === pain.task ? null : text === [pain.role, pain.task].join('\n') ? signalVector : opportunityVector });
       return { result, post };
     };
     // Cosine with the indexed buyer anchor [1, 0] is exactly 4/5.
@@ -227,6 +229,20 @@ async function main() {
     assert.ok(entry.last_hit_at >= entry.blocked_at);
     assert.equal(entry.enabled, 1);
     assert.equal(entry.signal_vectors, undefined);
+    assert.equal(entry.legacy_matching, 1);
+    const hits = await get(`/opportunity-blacklist/${id}/hits`);
+    assert.deepEqual(await get('/opportunity-blacklist/hits'), hits);
+    assert.equal(hits.length, 2);
+    for (const [hit, { post }, stage] of [[hits[0], afterBrief, 'after_brief'], [hits[1], atThreshold, 'before_brief']]) {
+      assert.equal(hit.post_id, post.id);
+      assert.equal(hit.post_title, post.title);
+      assert.equal(hit.post_url, post.url);
+      assert.equal(hit.opportunity_id, id);
+      assert.equal(hit.blacklist_title, entry.title);
+      assert.equal(hit.stage, stage);
+      assert.equal(hit.similarity, 0.8);
+      assert.ok(hit.hit_at >= entry.blocked_at && hit.hit_at <= entry.last_hit_at);
+    }
     const summary = summarizeCrawl('cycle', { sources: [
       { mode: 'combined', discover: { observedAdded: 2 }, analyze: { processed: 2, blacklistBlocked: 1 } },
       { mode: 'analyze', processed: 2, blacklistBlocked: 1 },
@@ -253,8 +269,15 @@ async function main() {
         await page.locator('#opportunityDetailBody').getByRole('button', { name: '拉黑此类', exact: true }).click();
         assert.equal(await page.locator('#opportunityRejectBlacklist').isChecked(), true);
         await page.locator('#cancelOpportunityRejectBtn').click();
-        await page.getByRole('tab', { name: '黑名单', exact: true }).click();
-        await page.getByRole('button', { name: '撤销', exact: true }).click();
+        await page.goto(`${base}/#manage`);
+        await page.evaluate(() => appendCrawlDoneSummary({ sources: [{ mode: 'analyze', processed: 2, blacklistBlocked: 2 }] }));
+        await page.getByRole('link', { name: '黑名单拦截 2 条' }).click();
+        const recent = page.locator('#recentBlacklistHits');
+        assert.equal(await recent.getByRole('link', { name: afterBrief.post.title }).getAttribute('href'), new URL(afterBrief.post.url).href);
+        const entryDetails = page.locator(`details[data-blacklist-id="${id}"]`);
+        await entryDetails.locator('summary').click();
+        await entryDetails.getByRole('link', { name: atThreshold.post.title }).waitFor();
+        await entryDetails.getByRole('button', { name: '撤销此黑名单条目' }).first().click();
         await page.getByText('已撤销', { exact: true }).waitFor();
       } finally { await browser.close(); }
     } else {
@@ -266,6 +289,35 @@ async function main() {
     assert.equal(briefs, briefsBefore + 4);
     assert.equal((await blacklistRows())[0].hit_count, 2);
     assert.equal((await detail()).label, 'rejected');
+
+    // Seed the old row shape, then upgrade it from its saved signal without changing historical vectors.
+    const legacyId = crossKind.result.opportunityId;
+    assert.ok(db.blacklistOpportunity(legacyId, 'fixture', 'reach', [[1, 0]], [1, 0]));
+    const originalAnchors = db.getBlacklistBuyerSignals(legacyId);
+    const different = { ...paid, task: '给商品图片批量去背景' };
+    const paraphrase = { ...pain, task: '核查电商平台结算明细' };
+    const encoded = [];
+    const taskEmbed = async (text) => {
+      encoded.push(text);
+      if (text === different.task) return [0, 1];
+      if (text === paraphrase.task) return [9, 2];
+      return [1, 0];
+    };
+    const unrelated = await intakeSinglePost(input(add(sourceC, '同角色不同主任务'), [pain, different], { embed: taskEmbed }));
+    assert.equal(unrelated.status, 'accepted');
+    assert.ok(encoded.includes(pain.task) && encoded.includes(different.task));
+    assert.deepEqual(db.getBlacklistBuyerSignals(legacyId), originalAnchors);
+    assert.equal((await blacklistRows()).find((row) => row.opportunity_id === legacyId).legacy_matching, 0);
+    assert.deepEqual(await get(`/opportunity-blacklist/${legacyId}/hits`), []);
+    const equivalent = await intakeSinglePost(input(add(sourceC, '同需求不同表述'), [paraphrase], { embed: taskEmbed }));
+    assert.equal(equivalent.status, 'blacklisted');
+    assert.ok(encoded.includes(paraphrase.task));
+    assert.equal((await get(`/opportunity-blacklist/${legacyId}/hits`))[0].stage, 'before_brief');
+    assert.ok(db.revokeOpportunityBlacklist(legacyId));
+    assert.equal(await createBlacklistEntry(db.getOpportunityById(id), 'fixture', 'reach', taskEmbed), null);
+    assert.equal((await blacklistRows()).find((row) => row.opportunity_id === id).legacy_matching, 0);
+    const newEntryMatch = await intakeSinglePost(input(add(sourceC, '新版条目匹配'), [paraphrase], { embed: taskEmbed }));
+    assert.equal(newEntryMatch.status, 'blacklisted');
   } finally { server.close(); }
   console.log('Single-post intake, blacklist, dynamic feed and live reference assertions passed.');
 }

@@ -1902,6 +1902,10 @@
     <section id="panel-opportunity-blacklist" class="panel">
       <div class="section-head"><h2>黑名单</h2></div>
       <p class="meta">撤销后停止拦截，原机会保留“不适合”标签。</p>
+      <details id="recentBlacklistHits" class="section" ontoggle="loadBlacklistHitDetails(this)">
+        <summary>最近拦截明细</summary>
+        <div aria-live="polite"></div>
+      </details>
       <div id="opportunityBlacklistList" aria-live="polite"></div>
     </section>
 
@@ -2698,10 +2702,11 @@
           </div>
         `).join('')
         : '<div class="crawl-summary-item"><div class="crawl-summary-item-meta">没有可执行的入口页。</div></div>';
+      const blockedCount = formatCrawlNumber(sumCrawlStats(entries, 'blacklistBlocked'));
       const item = document.createElement('div');
       item.className = 'crawl-summary-log';
       item.innerHTML = `
-        <div class="crawl-summary-title">[${escapeHtml(time)}] ${escapeHtml(title)} · 黑名单拦截 ${formatCrawlNumber(sumCrawlStats(entries, 'blacklistBlocked'))} 条</div>
+        <div class="crawl-summary-title">[${escapeHtml(time)}] ${escapeHtml(title)} · <a href="/#opportunity-blacklist" onclick="openRecentBlacklistHits(); return false">黑名单拦截 ${blockedCount} 条</a></div>
         <div class="crawl-summary-grid">${metrics.map(([label, value]) => renderCrawlMetric(label, value)).join('')}</div>
         <div class="crawl-summary-items">${itemRows}</div>
         <details>
@@ -5890,13 +5895,53 @@ uniqueLinks`;
       }
     }
 
+    function openRecentBlacklistHits() {
+      setActiveTab('opportunity-blacklist');
+      const details = $('#recentBlacklistHits');
+      details.open = true;
+      details.scrollIntoView({ block: 'start' });
+      details.querySelector('summary').focus({ preventScroll: true });
+    }
+
+    function blacklistPostLink(hit) {
+      const label = escapeHtml(hit.post_title || `帖子 #${hit.post_id}`);
+      let url;
+      try { url = new URL(hit.post_url); } catch { return label; }
+      if (!['http:', 'https:'].includes(url.protocol)) return label;
+      return `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+
+    async function loadBlacklistHitDetails(details) {
+      if (!details.open) return;
+      const id = details.dataset.blacklistId;
+      const body = details.lastElementChild;
+      body.textContent = '正在加载…';
+      try {
+        const hits = await api(`/api/opportunity-blacklist${id ? `/${id}` : ''}/hits`);
+        body.innerHTML = hits.length ? `<ul>${hits.map((hit) => `<li>
+          ${blacklistPostLink(hit)}${id ? '' : ` · 命中 ${escapeHtml(hit.blacklist_title)}`}
+          <span class="meta"> · ${hit.stage === 'before_brief' ? '简报前' : '简报后'} · 相似度 ${hit.similarity.toFixed(3)} · ${escapeHtml(formatDbTime(hit.hit_at))}</span>
+          ${hit.enabled ? `<button type="button" class="secondary" onclick="revokeOpportunityBlacklist(${hit.opportunity_id}, this)">撤销此黑名单条目</button>` : ' · 已撤销'}
+          </li>`).join('')}</ul>` : '<p class="meta">暂无拦截明细</p>';
+      } catch (err) {
+        body.textContent = `加载拦截明细失败：${err.message}`;
+      }
+    }
+
     async function loadOpportunityBlacklist() {
+      const recent = $('#recentBlacklistHits');
+      if (recent.open) loadBlacklistHitDetails(recent);
       const list = $('#opportunityBlacklistList');
+      const expanded = new Set([...list.querySelectorAll('details[open]')].map((item) => item.dataset.blacklistId));
       list.textContent = '正在加载…';
       try {
         const rows = await api('/api/opportunity-blacklist');
         list.innerHTML = rows.length ? `<table><thead><tr><th>标题</th><th>拉黑时间</th><th>拦截次数</th><th>最近拦截</th><th>操作</th></tr></thead>
-          <tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.title)}</td><td>${escapeHtml(formatDbTime(row.blocked_at))}</td>
+          <tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.title)}
+            ${row.legacy_matching ? '<div class="meta">沿用旧版匹配（任务向量未生成）</div>' : ''}
+            <details data-blacklist-id="${row.opportunity_id}" ${expanded.has(String(row.opportunity_id)) ? 'open' : ''} ontoggle="loadBlacklistHitDetails(this)">
+              <summary>拦截明细</summary><div aria-live="polite"></div>
+            </details></td><td>${escapeHtml(formatDbTime(row.blocked_at))}</td>
             <td>${formatCrawlNumber(row.hit_count)}</td><td>${escapeHtml(formatDbTime(row.last_hit_at))}</td>
             <td>${row.enabled ? `<button type="button" class="secondary" onclick="revokeOpportunityBlacklist(${row.opportunity_id}, this)">撤销</button>` : '已撤销'}</td></tr>`).join('')}</tbody></table>`
           : '<p class="meta">暂无拉黑记录</p>';

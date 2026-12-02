@@ -1091,8 +1091,21 @@ function initDb() {
       hit_count INTEGER NOT NULL DEFAULT 0,
       last_hit_at INTEGER,
       signal_vectors TEXT NOT NULL,
-      opportunity_vector TEXT
+      opportunity_vector TEXT,
+      task_vector_v1 TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS opportunity_blacklist_hits (
+      id INTEGER PRIMARY KEY,
+      opportunity_id INTEGER NOT NULL REFERENCES opportunity_blacklist(opportunity_id) ON DELETE CASCADE,
+      post_id INTEGER NOT NULL,
+      post_title TEXT NOT NULL,
+      post_url TEXT NOT NULL,
+      stage TEXT NOT NULL CHECK(stage IN ('before_brief', 'after_brief')),
+      similarity REAL NOT NULL,
+      hit_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_blacklist_hits_entry ON opportunity_blacklist_hits(opportunity_id, id DESC);
 
     CREATE TABLE IF NOT EXISTS hard_reject_rules (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1288,6 +1301,9 @@ function initDb() {
       signal_id INTEGER NOT NULL REFERENCES post_signals(id) ON DELETE CASCADE, PRIMARY KEY(opportunity_id, signal_id)
     );
   `);
+  if (!db.pragma('table_info(opportunity_blacklist)').some(({ name }) => name === 'task_vector_v1')) {
+    db.exec('ALTER TABLE opportunity_blacklist ADD COLUMN task_vector_v1 TEXT');
+  }
   if (!db.pragma('table_info(post_signal_extractions)').some(({ name }) => name === 'run_id')) {
     db.exec('ALTER TABLE post_signal_extractions ADD COLUMN run_id INTEGER REFERENCES signal_extraction_runs(id) ON DELETE SET NULL');
   }
@@ -2479,6 +2495,7 @@ function resetDatabase() {
       'opportunity_validation_logs',
       'opportunity_experiments',
       'opportunity_vectors',
+      'opportunity_blacklist_hits',
       'opportunity_blacklist',
       'signal_clusters',
       'signal_extraction_runs',
@@ -3045,38 +3062,50 @@ function getOpportunityVector(id) {
 }
 
 function getBlacklistBuyerSignals(id) {
-  return db.prepare(`SELECT s.id, s.role, s.task, s.tried, COALESCE(v.vector, s.vector) AS vector
-    FROM opportunity_signals os JOIN post_signals s ON s.id = os.signal_id
+  return db.prepare(`WITH cluster_anchors AS (
+    SELECT anchor FROM signal_clusters WHERE opportunity_id = @id
+  ), candidates AS (
+    SELECT signal_id FROM opportunity_signals WHERE opportunity_id = @id
+    UNION SELECT anchor FROM cluster_anchors
+  )
+  SELECT s.id, s.post_id, s.type, s.side, s.severity, s.role, s.task, s.tried,
+    s.id IN (SELECT anchor FROM cluster_anchors) AS cluster_anchor,
+    COALESCE(v.vector, s.vector) AS vector
+    FROM candidates c JOIN post_signals s ON s.id = c.signal_id
     LEFT JOIN signal_reference_vectors v ON v.signal_id = s.id
-    WHERE os.opportunity_id = ? AND s.side = 'buyer' ORDER BY s.id`).all(id).map(decodeSignalVector);
+    WHERE s.side = 'buyer' ORDER BY s.id`).all({ id }).map(decodeSignalVector);
 }
 
-function blacklistOpportunity(id, reason, tag, signalVectors, opportunityVector) {
+function blacklistOpportunity(id, reason, tag, signalVectors, opportunityVector, taskVector = null) {
   return db.transaction(() => {
     const opportunity = db.prepare('SELECT title FROM opportunities WHERE id = ?').get(id);
     if (!opportunity) return false;
     updateOpportunityLabel(id, 'rejected', reason, tag);
     db.prepare(`INSERT INTO opportunity_blacklist
-      (opportunity_id, title, blocked_at, signal_vectors, opportunity_vector) VALUES (?, ?, ?, ?, ?)
+      (opportunity_id, title, blocked_at, signal_vectors, opportunity_vector, task_vector_v1) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(opportunity_id) DO UPDATE SET title = excluded.title,
         blocked_at = CASE WHEN enabled = 0 THEN excluded.blocked_at ELSE blocked_at END,
-        enabled = 1, signal_vectors = excluded.signal_vectors, opportunity_vector = excluded.opportunity_vector`)
-      .run(id, opportunity.title, Date.now(), JSON.stringify(signalVectors), opportunityVector ? JSON.stringify(opportunityVector) : null);
+        enabled = 1,
+        signal_vectors = CASE WHEN excluded.signal_vectors = '[]' THEN signal_vectors ELSE excluded.signal_vectors END,
+        opportunity_vector = COALESCE(excluded.opportunity_vector, opportunity_vector),
+        task_vector_v1 = COALESCE(excluded.task_vector_v1, task_vector_v1)`)
+      .run(id, opportunity.title, Date.now(), JSON.stringify(signalVectors),
+        opportunityVector ? JSON.stringify(opportunityVector) : null, taskVector ? JSON.stringify(taskVector) : null);
     return true;
   }).immediate();
 }
 
 function listOpportunityBlacklist() {
-  return db.prepare(`SELECT opportunity_id, title, blocked_at, enabled, hit_count, last_hit_at
+  return db.prepare(`SELECT opportunity_id, title, blocked_at, enabled, hit_count, last_hit_at, task_vector_v1 IS NULL AS legacy_matching
     FROM opportunity_blacklist ORDER BY enabled DESC, blocked_at DESC, opportunity_id DESC`).all();
 }
 
-function hasActiveOpportunityBlacklist() {
-  return Boolean(db.prepare('SELECT 1 FROM opportunity_blacklist WHERE enabled = 1 LIMIT 1').get());
+function hasActiveLegacyOpportunityBlacklist() {
+  return Boolean(db.prepare('SELECT 1 FROM opportunity_blacklist WHERE enabled = 1 AND task_vector_v1 IS NULL LIMIT 1').get());
 }
 
 function getActiveOpportunityBlacklist() {
-  return db.prepare(`SELECT opportunity_id, signal_vectors, opportunity_vector
+  return db.prepare(`SELECT opportunity_id, blocked_at, signal_vectors, opportunity_vector, task_vector_v1
     FROM opportunity_blacklist WHERE enabled = 1 ORDER BY opportunity_id`).all();
 }
 
@@ -3084,9 +3113,34 @@ function revokeOpportunityBlacklist(id) {
   return db.prepare('UPDATE opportunity_blacklist SET enabled = 0 WHERE opportunity_id = ?').run(id).changes > 0;
 }
 
-function recordOpportunityBlacklistHit(id) {
-  return db.prepare(`UPDATE opportunity_blacklist SET hit_count = hit_count + 1, last_hit_at = ?
-    WHERE opportunity_id = ? AND enabled = 1`).run(Date.now(), id).changes > 0;
+function saveBlacklistTaskVector(entry, vector) {
+  db.prepare(`UPDATE opportunity_blacklist SET task_vector_v1 = ? WHERE opportunity_id = ? AND enabled = 1
+    AND task_vector_v1 IS NULL AND blocked_at = ? AND signal_vectors = ? AND opportunity_vector IS ?`)
+    .run(JSON.stringify(vector), entry.opportunity_id, entry.blocked_at, entry.signal_vectors, entry.opportunity_vector);
+}
+
+const BLACKLIST_HIT_RETENTION = 1000;
+
+function listOpportunityBlacklistHits(opportunityId = null) {
+  const where = opportunityId == null ? '' : 'WHERE h.opportunity_id = ?';
+  return db.prepare(`SELECT h.*, b.title AS blacklist_title, b.enabled FROM opportunity_blacklist_hits h
+    JOIN opportunity_blacklist b ON b.opportunity_id = h.opportunity_id ${where} ORDER BY h.id DESC LIMIT 20`)
+    .all(...(opportunityId == null ? [] : [opportunityId]));
+}
+
+function recordOpportunityBlacklistHit({ opportunityId, similarity }, post, stage) {
+  return db.transaction(() => {
+    const now = Date.now();
+    const result = db.prepare(`UPDATE opportunity_blacklist SET hit_count = hit_count + 1, last_hit_at = ?
+      WHERE opportunity_id = ? AND enabled = 1`).run(now, opportunityId);
+    if (!result.changes) return false;
+    db.prepare(`INSERT INTO opportunity_blacklist_hits (opportunity_id, post_id, post_title, post_url, stage, similarity, hit_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(opportunityId, post.id, post.title ?? '', post.url, stage, similarity, now);
+    db.prepare(`DELETE FROM opportunity_blacklist_hits WHERE id <= (
+      SELECT id FROM opportunity_blacklist_hits ORDER BY id DESC LIMIT 1 OFFSET ?
+    )`).run(BLACKLIST_HIT_RETENTION);
+    return true;
+  }).immediate();
 }
 
 function getAllOpportunityVectors(scoreVersion, demandGrade) {
@@ -5880,7 +5934,7 @@ module.exports = {
   listPostDigests,
   updatePostDigestStatus,
   addOpportunityVector, getOpportunityVector, getBlacklistBuyerSignals, blacklistOpportunity,
-  listOpportunityBlacklist, hasActiveOpportunityBlacklist, getActiveOpportunityBlacklist,
+  listOpportunityBlacklist, listOpportunityBlacklistHits, hasActiveLegacyOpportunityBlacklist, getActiveOpportunityBlacklist, saveBlacklistTaskVector,
   revokeOpportunityBlacklist, recordOpportunityBlacklistHit,
   getAllOpportunityVectors,
   getOpportunities,

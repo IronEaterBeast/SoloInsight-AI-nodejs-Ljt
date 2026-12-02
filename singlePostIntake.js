@@ -3,8 +3,8 @@ const { extractSignals } = require('./signalExtractor');
 const { isPaymentSignal } = require('./signalClusters');
 const { indexSignal } = require('./signalReferences');
 const { encode, buildOpportunityVectorText } = require('./vectorizer');
-const { recordBlacklistMatch } = require('./opportunityBlacklist');
-const { isStrongBuyer, requestDemandBrief, evaluateDemandBrief } = require('./demandBrief');
+const { selectBriefTrigger, matchBlacklistBeforeBrief, matchBlacklistAfterBrief } = require('./opportunityBlacklist');
+const { requestDemandBrief, evaluateDemandBrief } = require('./demandBrief');
 
 async function intakeSinglePost({ post, content, endpoint, briefEndpoint, rules, sourceType, task,
   log = () => {}, extract = extractSignals, requestBrief = requestDemandBrief, embed = encode }) {
@@ -49,20 +49,19 @@ async function processPostSignals({ post, briefEndpoint, rules, sourceType, task
     catch (err) { log(`本地信号向量暂不可用：${err.name}；不影响单帖判定。`); break; }
   }
 
-  const trigger = evidence.find(isPaymentSignal) || evidence.find(isStrongBuyer);
+  const trigger = selectBriefTrigger(evidence);
   if (!trigger) {
     log(evidence.some((row) => row.side === 'buyer')
       ? '买方信号强度均低于 2 且无付费信号，跳过需求简报。' : '无买方信号，跳过需求简报。');
     return { status: 'weak' };
   }
   task?.throwIfCanceled();
-  const buyerVectors = evidence.filter((row) => row.side === 'buyer').map((row) => row.vector);
   const recordBlocked = () => {
     db.updatePostAnalysisStatus(post.id, 'blacklisted', false);
     log('未入收件箱，跳过原因：黑名单。');
     return { status: 'blacklisted', reason: '黑名单' };
   };
-  if (recordBlacklistMatch('signal', buyerVectors)) return recordBlocked();
+  if (await matchBlacklistBeforeBrief({ post, trigger, evidence, embed, task })) return recordBlocked();
   if (!briefEndpoint) {
     log('需求简报端点不可用，未调用简报 AI。');
     return { status: 'brief_unavailable' };
@@ -84,11 +83,11 @@ async function processPostSignals({ post, briefEndpoint, rules, sourceType, task
     return result;
   }
   let vector;
-  if (db.hasActiveOpportunityBlacklist()) {
+  if (db.hasActiveLegacyOpportunityBlacklist()) {
     try { vector = await embed(buildOpportunityVectorText(result.opportunity)); }
     catch (err) { log(`本地机会向量暂不可用：${err.name}。`); }
     task?.throwIfCanceled();
-    if (recordBlacklistMatch('opportunity', [vector])) return recordBlocked();
+    if (matchBlacklistAfterBrief(post, vector)) return recordBlocked();
   }
   const opportunityId = db.addSinglePostOpportunity(result.opportunity, evidence, vector);
   log(`单帖简报已入收件箱：${result.opportunity.demand_brief.grade} 级，机会 #${opportunityId}。`);

@@ -25,7 +25,7 @@ const { signalEndpoint } = require('./signalExtractor');
 const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, gradeDemand } = require('./signalClusters');
 const { requestDemandBrief, evaluateDemandBrief } = require('./demandBrief');
 const { intakeSinglePost } = require('./singlePostIntake');
-const { createBlacklistEntry, recordBlacklistMatch } = require('./opportunityBlacklist');
+const { createBlacklistEntry, matchBlacklistBeforeBrief, matchBlacklistAfterBrief } = require('./opportunityBlacklist');
 const { randomUUID } = require('node:crypto');
 const { createCrawlCompletion, executeWindowsPowerAction, validAction, summarizeCrawl, crawlModeNames } = require('./crawlCompletion');
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
@@ -1053,7 +1053,7 @@ function buildManualOpportunityPayload(body = {}) {
 async function saveOpportunityWithVector(opportunity, options = {}) {
   const {
     allowMerge = true,
-    checkBlacklist = false,
+    blacklistPost = null,
     task = null,
     log = null,
   } = options;
@@ -1081,7 +1081,7 @@ async function saveOpportunityWithVector(opportunity, options = {}) {
     log?.(`机会向量处理失败，将按新机会入库：${err.message}`);
   }
 
-  if (checkBlacklist && recordBlacklistMatch('opportunity', [vector])) return { blacklisted: true };
+  if (blacklistPost && matchBlacklistAfterBrief(blacklistPost, vector)) return { blacklisted: true };
 
   if (allowMerge && similarOpportunityId) {
     opportunityId = similarOpportunityId;
@@ -4121,7 +4121,9 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
       const members = db.getSignalsByIds(item.signal_ids, { includeVectors: true });
       if (members.length !== item.signal_ids.length || gradeDemand(members, grading) !== item.grade || !db.claimSignalCluster(week, item.anchor)) continue;
       try {
-        if (recordBlacklistMatch('signal', members.filter((row) => row.side === 'buyer').map((row) => row.vector))) {
+        const trigger = members.find((row) => row.id === item.anchor);
+        const post = { id: trigger.post_id, title: trigger.title, url: trigger.url };
+        if (await matchBlacklistBeforeBrief({ post, trigger, evidence: members })) {
           db.finishSignalCluster(week, item.anchor, 'blacklisted');
           continue;
         }
@@ -4133,7 +4135,7 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
         if (!result.opportunity) {
           db.finishSignalCluster(week, item.anchor, result.status, null, [], result.verdict); continue;
         }
-        const { opportunityId, blacklisted } = await saveOpportunityWithVector(result.opportunity, { checkBlacklist: true });
+        const { opportunityId, blacklisted } = await saveOpportunityWithVector(result.opportunity, { blacklistPost: post });
         if (blacklisted) {
           db.finishSignalCluster(week, item.anchor, 'blacklisted', null, [], result.verdict);
           continue;
@@ -4214,6 +4216,14 @@ app.get('/api/opportunities/:id', (req, res) => {
 });
 
 app.get('/api/opportunity-blacklist', (req, res) => res.json(db.listOpportunityBlacklist()));
+
+app.get('/api/opportunity-blacklist/hits', (req, res) => res.json(db.listOpportunityBlacklistHits()));
+
+app.get('/api/opportunity-blacklist/:id/hits', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id');
+  return res.json(db.listOpportunityBlacklistHits(id));
+});
 
 app.post('/api/opportunity-blacklist/:id/revoke', (req, res) => {
   const id = Number(req.params.id);
