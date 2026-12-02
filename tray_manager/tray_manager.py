@@ -216,8 +216,6 @@ def open_manage_page(icon=None, item=None) -> None:
 
 def quit_app(icon: pystray.Icon, item=None) -> None:
     del item
-    stop_npm_service()
-    kill_old_server_on_port_4000()
     icon.stop()
 
 
@@ -245,7 +243,12 @@ def main() -> None:
         build_menu(),
     )
     start_npm_service()
-    icon_instance.run()
+    try:
+        icon_instance.run()
+    finally:
+        # Stop the owned service after the tray message loop has exited.
+        icon_instance = None
+        stop_npm_service()
 
 
 if __name__ == "__main__":
