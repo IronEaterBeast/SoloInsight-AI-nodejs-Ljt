@@ -1294,6 +1294,7 @@
       <button class="tab active" data-tab="opportunities" role="tab" aria-selected="true">首页</button>
       <button class="tab" id="opportunityInboxTab" data-tab="opportunity-inbox" role="tab" aria-selected="false" aria-controls="panel-opportunity-inbox">机会收件箱</button>
       <button class="tab" id="postDigestsTab" data-tab="post-digests" role="tab" aria-selected="false" aria-controls="panel-post-digests">动态</button>
+      <button class="tab" data-tab="opportunity-blacklist" role="tab" aria-selected="false" aria-controls="panel-opportunity-blacklist">黑名单</button>
       <button class="tab" data-tab="signal-clusters" role="tab" aria-selected="false">本周聚类</button>
       <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
@@ -1892,10 +1893,16 @@
       </div>
       <div class="section">
         <h2>数据库设置</h2>
-        <p class="meta">重置数据库会清空采集源、规则、观察池、已见 URL、帖子、机会情报、帖子机会关联、拒绝记录和硬过滤关键词；表结构会保留。</p>
+        <p class="meta">重置数据库会清空采集源、规则、观察池、已见 URL、帖子、机会情报、帖子机会关联、拒绝记录、机会黑名单和硬过滤关键词；表结构会保留。</p>
         <button id="openResetDatabaseBtn" class="danger">重置数据库</button>
         <div id="settingsNotice" class="notice"></div>
       </div>
+    </section>
+
+    <section id="panel-opportunity-blacklist" class="panel">
+      <div class="section-head"><h2>黑名单</h2></div>
+      <p class="meta">撤销后停止拦截，原机会保留“不适合”标签。</p>
+      <div id="opportunityBlacklistList" aria-live="polite"></div>
     </section>
 
     <section id="panel-signal-clusters" class="panel">
@@ -2149,6 +2156,7 @@
         <option value="reach">获客困难</option><option value="delivery">交付成本高</option>
         <option value="upstream">上游风险</option>
       </select></label>
+      <label id="opportunityRejectBlacklistLabel"><input type="checkbox" id="opportunityRejectBlacklist"> 同时拉黑此类</label>
       <div class="actions" style="margin-top: 14px; justify-content: flex-end;">
         <button id="confirmOpportunityRejectBtn" class="danger">保存</button>
         <button id="cancelOpportunityRejectBtn" class="secondary">取消</button>
@@ -2510,6 +2518,7 @@
       }
       if (tab === 'post-digests') loadPostDigests();
       if (tab === 'signal-clusters') loadSignalClusters();
+      if (tab === 'opportunity-blacklist') loadOpportunityBlacklist();
       if (tab === 'radar') {
         loadRadarProjects().catch((err) => showRadarNotice(`加载雷达项目失败：${err.message}`, 'error'));
       }
@@ -2642,6 +2651,7 @@
           `新机会 ${formatCrawlNumber(entry.created)}`,
           `合并 ${formatCrawlNumber(entry.merged)}`,
           `硬过滤 ${formatCrawlNumber(entry.hardRejected)}`,
+          `黑名单拦截 ${formatCrawlNumber(entry.blacklistBlocked)} 条`,
         ].join(' | ');
       }
       return [
@@ -2691,7 +2701,7 @@
       const item = document.createElement('div');
       item.className = 'crawl-summary-log';
       item.innerHTML = `
-        <div class="crawl-summary-title">[${escapeHtml(time)}] ${escapeHtml(title)}</div>
+        <div class="crawl-summary-title">[${escapeHtml(time)}] ${escapeHtml(title)} · 黑名单拦截 ${formatCrawlNumber(sumCrawlStats(entries, 'blacklistBlocked'))} 条</div>
         <div class="crawl-summary-grid">${metrics.map(([label, value]) => renderCrawlMetric(label, value)).join('')}</div>
         <div class="crawl-summary-items">${itemRows}</div>
         <details>
@@ -5169,7 +5179,8 @@ uniqueLinks`;
                 ? `<button class="${className}" onclick="openRejectOpportunityModal(${id}, '${itemLabel}')">${escapeHtml(text)}</button>`
                 : `<button class="${className}" onclick="setOpportunityLabel(${id}, '${itemLabel}').catch(err => showOpportunityNotice(err.message, 'error'))">${escapeHtml(text)}</button>`).join('')}
               <button class="secondary" onclick="addValidationCheckin(${id})">记录验证进展</button>
-              ${opportunity.rejection_reason ? `<button class="secondary" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
+              <button class="secondary" onclick="openRejectOpportunityModal(${id}, 'rejected', true)">拉黑此类</button>
+            ${(opportunity.rejection_reason || opportunity.rejection_tag) ? `<button class="secondary" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
             </div></details>
           </div>
         </section>
@@ -5398,6 +5409,7 @@ uniqueLinks`;
         !experimentStatus && `<button type="button" class="secondary text-action" onclick="beginExperiment(${id})">转实验</button>`,
         label !== 'later' && `<button type="button" class="secondary text-action" onclick="markOpportunityLater(${id})">稍后</button>`,
         !['rejected', 'ai_rejected'].includes(label) && `<button type="button" class="secondary text-action" onclick="openRejectOpportunityModal(${id}, 'rejected')">不适合</button>`,
+        `<button type="button" class="secondary text-action" onclick="openRejectOpportunityModal(${id}, 'rejected', true)">拉黑此类</button>`,
       ].filter(Boolean).join('');
     }
 
@@ -5544,7 +5556,7 @@ uniqueLinks`;
           <details class="decision-more"><summary>更多操作</summary><div class="topic-meta">
             ${extraLabels.filter(([key]) => key !== label).map(([key, text]) => `<button class="secondary text-action" data-opportunity-label="${key}">${text}</button>`).join('')}
             <button class="secondary text-action" onclick="addValidationCheckin(${id})">记录验证进展</button>
-            ${opportunity.rejection_reason ? `<button class="secondary text-action" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
+            ${(opportunity.rejection_reason || opportunity.rejection_tag) ? `<button class="secondary text-action" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
           </div></details>
           <details class="ai-inference" ontoggle="if (this.open) loadValidationLogs(${id}, this.querySelector('.validation-log-list'))">
             <summary>AI 推测，未经验证 · 补充信息</summary>
@@ -5862,10 +5874,10 @@ uniqueLinks`;
       $('#nextOpportunityPostsBtn').disabled = data.page >= data.totalPages;
     }
 
-    async function setOpportunityLabel(id, label, reason = '', reasonTag = 'other') {
+    async function setOpportunityLabel(id, label, reason = '', reasonTag = 'other', blacklist = false) {
       await api(`/api/opportunities/${id}/label`, {
         method: 'POST',
-        body: JSON.stringify({ label, reason, reasonTag }),
+        body: JSON.stringify({ label, reason, reasonTag, blacklist }),
       });
       if (opportunityDetailId === id && ['later', 'rejected'].includes(label)) invalidateInboxSnapshot();
       else await loadOpportunities(state.opportunityPage);
@@ -5878,15 +5890,45 @@ uniqueLinks`;
       }
     }
 
-    function openRejectOpportunityModal(id, label) {
+    async function loadOpportunityBlacklist() {
+      const list = $('#opportunityBlacklistList');
+      list.textContent = '正在加载…';
+      try {
+        const rows = await api('/api/opportunity-blacklist');
+        list.innerHTML = rows.length ? `<table><thead><tr><th>标题</th><th>拉黑时间</th><th>拦截次数</th><th>最近拦截</th><th>操作</th></tr></thead>
+          <tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.title)}</td><td>${escapeHtml(formatDbTime(row.blocked_at))}</td>
+            <td>${formatCrawlNumber(row.hit_count)}</td><td>${escapeHtml(formatDbTime(row.last_hit_at))}</td>
+            <td>${row.enabled ? `<button type="button" class="secondary" onclick="revokeOpportunityBlacklist(${row.opportunity_id}, this)">撤销</button>` : '已撤销'}</td></tr>`).join('')}</tbody></table>`
+          : '<p class="meta">暂无拉黑记录</p>';
+        enhanceTables(list);
+      } catch (err) {
+        list.innerHTML = renderRetryState(`加载黑名单失败：${err.message}`, 'loadOpportunityBlacklist()');
+      }
+    }
+
+    async function revokeOpportunityBlacklist(id, button) {
+      button.disabled = true;
+      try {
+        await api(`/api/opportunity-blacklist/${id}/revoke`, { method: 'POST' });
+        await loadOpportunityBlacklist();
+      } catch (err) {
+        button.disabled = false;
+        alert(`撤销失败：${err.message}`);
+      }
+    }
+
+    function openRejectOpportunityModal(id, label, blacklist = false) {
       state.rejectOpportunityTarget = { id, label };
       state.rejectModalMode = 'edit';
-      $('#opportunityRejectTitle').textContent = `保存${opportunityLabelText[label] || '不合适'}理由`;
+      $('#opportunityRejectTitle').textContent = blacklist ? '拉黑此类' : `保存${opportunityLabelText[label] || '不合适'}理由`;
       $('#opportunityRejectSummary').textContent = `机会 #${id}：请填写${opportunityLabelText[label] || '不合适'}理由（支持多段文字）。`;
       $('#opportunityRejectReason').value = '';
       $('#opportunityRejectReason').readOnly = false;
       $('#opportunityRejectTagLabel').hidden = false;
+      $('#opportunityRejectBlacklistLabel').hidden = label !== 'rejected';
+      $('#opportunityRejectBlacklist').checked = blacklist;
       $('#opportunityRejectTag').value = 'other';
+      $('#opportunityRejectTag').disabled = false;
       $('#confirmOpportunityRejectBtn').textContent = '保存';
       $('#confirmOpportunityRejectBtn').disabled = false;
       $('#confirmOpportunityRejectBtn').style.display = '';
@@ -5903,6 +5945,7 @@ uniqueLinks`;
       $('#opportunityRejectReason').value = '';
       $('#opportunityRejectReason').readOnly = true;
       $('#opportunityRejectTagLabel').hidden = true;
+      $('#opportunityRejectBlacklistLabel').hidden = true;
       $('#confirmOpportunityRejectBtn').style.display = 'none';
       $('#cancelOpportunityRejectBtn').textContent = '关闭';
       $('#opportunityRejectModal').classList.add('active');
@@ -5911,6 +5954,12 @@ uniqueLinks`;
         const opportunity = await api(`/api/opportunities/${id}`);
         $('#opportunityRejectSummary').textContent = `机会 #${id}：以下是已保存的不合适理由。`;
         $('#opportunityRejectReason').value = String(opportunity.rejection_reason || '');
+        if (opportunity.rejection_tag) {
+          $('#opportunityRejectTagLabel').hidden = false;
+          const tag = $('#opportunityRejectTag');
+          tag.value = opportunity.rejection_tag;
+          tag.disabled = true;
+        }
       } catch (err) {
         $('#opportunityRejectSummary').textContent = `机会 #${id}：加载失败`;
         $('#opportunityRejectReason').value = `加载失败：${err.message}`;
@@ -5936,11 +5985,12 @@ uniqueLinks`;
       button.textContent = '保存中...';
       try {
         const { id, label } = state.rejectOpportunityTarget;
-        await setOpportunityLabel(id, label, reason, $('#opportunityRejectTag').value);
+        await setOpportunityLabel(id, label, reason, $('#opportunityRejectTag').value, $('#opportunityRejectBlacklist').checked);
         closeRejectOpportunityModal();
         if (id === opportunityDetailId && label === 'rejected') returnToInbox();
       } catch (err) {
-        showOpportunityNotice(`保存失败：${err.message}`, 'error');
+        const message = err.message.includes('blacklist_vectors_unavailable') ? '本地向量不可用。可取消勾选后仅保存不适合原因。' : err.message;
+        $('#opportunityRejectSummary').textContent = `保存失败：${message}`;
       } finally {
         button.disabled = false;
         button.textContent = '保存';
@@ -7005,7 +7055,7 @@ uniqueLinks`;
         const registration = await crawlNotificationRegistration;
         const result = crawlResultNames[summary.status];
         const quantity = summary.discovered == null ? '处理数量未确认'
-          : `新增观察 ${summary.discovered} 条，已分析 ${summary.analyzed} 条，失败 ${summary.failed} 项`;
+          : `新增观察 ${summary.discovered} 条，已分析 ${summary.analyzed} 条，失败 ${summary.failed} 项，黑名单拦截 ${summary.blacklistBlocked ?? 0} 条`;
         const body = `${quantity} · 耗时 ${(summary.durationMs / 1000).toFixed(1)} 秒`;
         const pending = power?.status === 'pending' && power.deadline > Date.now();
         await registration.showNotification(`${summary.title}：${result}`, {
@@ -7266,7 +7316,7 @@ uniqueLinks`;
         const data = await api(`/api/signal-clusters${action}`, action ? { method: 'POST', body: JSON.stringify(body || {}) } : {});
         status.textContent = `本周开始：${formatDbTime(data.week)}`;
         const reviewLabels = { confirmed: '确认需求', rejected: '不成立', later: '待复核' };
-        const resultLabels = { running: '处理中', failed: '综合失败', filtered: '已过滤', accepted: '已关联机会', no_opportunity: '未产出机会' };
+        const resultLabels = { running: '处理中', failed: '综合失败', filtered: '已过滤', blacklisted: '黑名单拦截', accepted: '已关联机会', no_opportunity: '未产出机会' };
         $('#signalClusterList').innerHTML = data.items.map((item) => `<article class="help-box">
           <strong>${escapeHtml(item.role)} · ${escapeHtml(item.task)}</strong>
           <div class="meta">${item.score} 分 · ${item.evidence_count} 条买方证据 · ${item.post_count} 篇买方帖子 · ${item.sources.length} 个来源 · ${item.grade === 'B' ? 'B 级：付费意愿待验证' : item.grade === 'A' ? 'A 级：有付费信号' : '未达到门槛'}</div>

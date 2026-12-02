@@ -1083,6 +1083,17 @@ function initDb() {
       FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS opportunity_blacklist (
+      opportunity_id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL,
+      blocked_at INTEGER NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      hit_count INTEGER NOT NULL DEFAULT 0,
+      last_hit_at INTEGER,
+      signal_vectors TEXT NOT NULL,
+      opportunity_vector TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS hard_reject_rules (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       keyword TEXT NOT NULL,
@@ -2468,6 +2479,7 @@ function resetDatabase() {
       'opportunity_validation_logs',
       'opportunity_experiments',
       'opportunity_vectors',
+      'opportunity_blacklist',
       'signal_clusters',
       'signal_extraction_runs',
       'ai_request_logs',
@@ -3027,6 +3039,56 @@ function addOpportunityVector(opportunityId, vectorArray, model = 'Xenova/paraph
     .run(opportunityId, JSON.stringify(vectorArray), model);
 }
 
+function getOpportunityVector(id) {
+  const row = db.prepare('SELECT vector FROM opportunity_vectors WHERE opportunity_id = ?').get(id);
+  return row ? decodeSignalVector(row).vector : null;
+}
+
+function getBlacklistBuyerSignals(id) {
+  return db.prepare(`SELECT s.id, s.role, s.task, s.tried, COALESCE(v.vector, s.vector) AS vector
+    FROM opportunity_signals os JOIN post_signals s ON s.id = os.signal_id
+    LEFT JOIN signal_reference_vectors v ON v.signal_id = s.id
+    WHERE os.opportunity_id = ? AND s.side = 'buyer' ORDER BY s.id`).all(id).map(decodeSignalVector);
+}
+
+function blacklistOpportunity(id, reason, tag, signalVectors, opportunityVector) {
+  return db.transaction(() => {
+    const opportunity = db.prepare('SELECT title FROM opportunities WHERE id = ?').get(id);
+    if (!opportunity) return false;
+    updateOpportunityLabel(id, 'rejected', reason, tag);
+    db.prepare(`INSERT INTO opportunity_blacklist
+      (opportunity_id, title, blocked_at, signal_vectors, opportunity_vector) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(opportunity_id) DO UPDATE SET title = excluded.title,
+        blocked_at = CASE WHEN enabled = 0 THEN excluded.blocked_at ELSE blocked_at END,
+        enabled = 1, signal_vectors = excluded.signal_vectors, opportunity_vector = excluded.opportunity_vector`)
+      .run(id, opportunity.title, Date.now(), JSON.stringify(signalVectors), opportunityVector ? JSON.stringify(opportunityVector) : null);
+    return true;
+  }).immediate();
+}
+
+function listOpportunityBlacklist() {
+  return db.prepare(`SELECT opportunity_id, title, blocked_at, enabled, hit_count, last_hit_at
+    FROM opportunity_blacklist ORDER BY enabled DESC, blocked_at DESC, opportunity_id DESC`).all();
+}
+
+function hasActiveOpportunityBlacklist() {
+  return Boolean(db.prepare('SELECT 1 FROM opportunity_blacklist WHERE enabled = 1 LIMIT 1').get());
+}
+
+function getActiveOpportunityBlacklist() {
+  return db.prepare(`SELECT opportunity_id, signal_vectors, opportunity_vector
+    FROM opportunity_blacklist WHERE enabled = 1 ORDER BY opportunity_id`).all();
+}
+
+function revokeOpportunityBlacklist(id) {
+  return db.prepare('UPDATE opportunity_blacklist SET enabled = 0 WHERE opportunity_id = ?').run(id).changes > 0;
+}
+
+function recordOpportunityBlacklistHit(id) {
+  return db.prepare(`UPDATE opportunity_blacklist SET hit_count = hit_count + 1, last_hit_at = ?
+    WHERE opportunity_id = ? AND enabled = 1`).run(Date.now(), id).changes > 0;
+}
+
 function getAllOpportunityVectors(scoreVersion, demandGrade) {
   const rows = db
     .prepare(`
@@ -3551,38 +3613,6 @@ function toggleHardRejectRule(id, isActive) {
 
 function deleteHardRejectRule(id) {
   return db.prepare('DELETE FROM hard_reject_rules WHERE id = ?').run(id);
-}
-
-function getRejectedSummary() {
-  const manual = db
-    .prepare(`
-      SELECT title, solution AS summary, rejection_reason AS reason,
-        COALESCE(rejection_tag, label) AS tag, COALESCE(rejected_at, created_at) AS rejected, id
-      FROM opportunities
-      WHERE label IN ('rejected', 'ai_rejected')
-      ORDER BY rejected DESC, id DESC LIMIT 10
-    `)
-    .all();
-  const hard = db
-    .prepare(`
-      SELECT
-        json_extract(direction_json, '$.title') AS title,
-        json_extract(direction_json, '$.solution') AS summary,
-        (SELECT group_concat(value, ', ') FROM json_each(CASE WHEN json_valid(matched_keywords) THEN matched_keywords ELSE '[]' END)
-         WHERE type = 'text' AND trim(value) <> '' AND value NOT IN ('no_payment_evidence', 'invalid_experiment_plan')) AS reason,
-        'hard_rejected' AS tag
-      FROM post_ai_opportunity_results
-      WHERE result_status = 'hard_rejected' AND reason IS NOT NULL
-      ORDER BY created_at DESC, id DESC LIMIT 5
-    `)
-    .all();
-
-  const field = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
-  return [...manual, ...hard]
-    .map((row) => [
-      field(row.tag, 14), field(row.title, 20), field(row.reason, 42), field(row.summary, 34),
-    ].filter(Boolean).join(' | '))
-    .join('\n');
 }
 
 function getExperimentStats() {
@@ -4558,10 +4588,13 @@ function saveSignalReferenceVector(id, vector) {
     .run(JSON.stringify(vector), id);
 }
 
-function getSignalsByIds(ids) {
-  return db.prepare(`SELECT s.id, s.post_id, s.type, s.role, s.task, s.quote, s.side, s.severity, s.tried, p.title, p.url, p.source_id, src.name AS source_name
+function getSignalsByIds(ids, { includeVectors = false } = {}) {
+  const rows = db.prepare(`SELECT s.id, s.post_id, s.type, s.role, s.task, s.quote, s.side, s.severity, s.tried, p.title, p.url, p.source_id, src.name AS source_name
+    ${includeVectors ? ', COALESCE(v.vector, s.vector) AS vector' : ''}
     FROM post_signals s JOIN posts p ON p.id = s.post_id LEFT JOIN sources src ON src.id = p.source_id
+    ${includeVectors ? 'LEFT JOIN signal_reference_vectors v ON v.signal_id = s.id' : ''}
     WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY s.id`).all(JSON.stringify(ids));
+  return includeVectors ? rows.map(decodeSignalVector) : rows;
 }
 
 function saveSignalVector(id, vector) {
@@ -4659,10 +4692,11 @@ function linkOpportunitySignals(opportunityId, signals) {
   }
 }
 
-function addSinglePostOpportunity(opportunity, signals) {
+function addSinglePostOpportunity(opportunity, signals, vector) {
   return db.transaction(() => {
     const opportunityId = addOpportunity(opportunity);
     linkOpportunitySignals(opportunityId, signals);
+    if (vector) addOpportunityVector(opportunityId, vector);
     updatePostAnalysisStatus(signals[0].post_id, 'signals_extracted', true);
     return opportunityId;
   }).immediate();
@@ -5845,7 +5879,9 @@ module.exports = {
   addPostDigest,
   listPostDigests,
   updatePostDigestStatus,
-  addOpportunityVector,
+  addOpportunityVector, getOpportunityVector, getBlacklistBuyerSignals, blacklistOpportunity,
+  listOpportunityBlacklist, hasActiveOpportunityBlacklist, getActiveOpportunityBlacklist,
+  revokeOpportunityBlacklist, recordOpportunityBlacklistHit,
   getAllOpportunityVectors,
   getOpportunities,
   getPostsComparison,
@@ -5866,7 +5902,6 @@ module.exports = {
   getActiveHardRejectRules,
   toggleHardRejectRule,
   deleteHardRejectRule,
-  getRejectedSummary,
   getStats,
   addUrlRule,
   getUrlRules,

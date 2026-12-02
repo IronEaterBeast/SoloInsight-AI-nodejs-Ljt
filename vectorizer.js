@@ -46,6 +46,23 @@ async function encode(text) {
   return Array.from(output.data);
 }
 
+function buildOpportunityVectorText(opportunity) {
+  return [
+    opportunity.title,
+    opportunity.summary,
+    opportunity.opportunity_type,
+    opportunity.target_user,
+    opportunity.pain_point,
+    opportunity.solution,
+    opportunity.why_now,
+    opportunity.business_model,
+    opportunity.manual_notes ? String(opportunity.manual_notes).slice(0, 3000) : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 8000);
+}
+
 function cosineSimilarity(vecA, vecB) {
   if (!Array.isArray(vecA) || !Array.isArray(vecB) || vecA.length !== vecB.length) {
     return 0;
@@ -92,5 +109,6 @@ module.exports = {
   loadModel,
   encode,
   cosineSimilarity,
+  buildOpportunityVectorText,
   findSimilarDirection,
 };

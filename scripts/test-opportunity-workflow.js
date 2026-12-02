@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 process.env.DB_PATH = ':memory:';
 const db = require('../db');
-const { normalizeAnalysis, rejectedExampleMessages } = require('../ai');
+const { normalizeAnalysis } = require('../ai');
 const { assessPaymentEvidence, calculateOpportunityScore, getHardRejectKeywords } = require('../opportunityRules');
 const { normalizeExperiment } = require('../opportunityExperiment');
 
@@ -42,8 +42,6 @@ assert.equal(calculateOpportunityScore({ payment_evidence_level: 2 }), 8);
 assert.equal(calculateOpportunityScore({ payment_evidence_level: 1 }), 5);
 assert.equal(calculateOpportunityScore({ payment_evidence_level: 0 }), null);
 
-assert.equal(db.getRejectedSummary(), '');
-assert.deepEqual(rejectedExampleMessages(''), []);
 assert.deepEqual(db.getExperimentStats(), []);
 const source = db.addSource('Demand fixture', 'http://localhost:3100/demand.html', 3, 'demand');
 const post = db.addPost(source.id, 'http://localhost:3100/demand.html?case=budget', 'Demand', 1, 'completed', false);
@@ -51,8 +49,8 @@ const analysisId = db.addPostAiAnalysis({ post_id: post.id, endpoint_id: 'fixtur
 db.addPostAiOpportunityResult({ analysis_id: analysisId, post_id: post.id, endpoint_id: 'fixture', result_status: 'hard_rejected', direction, matched_keywords: ['prohibited_single_upstream'] });
 const legacy = db.addOpportunity({ title: 'Legacy', overall_score: 9 });
 db.updateOpportunityLabel(legacy, 'rejected', 'No buyer', 'payment');
-assert.match(db.getRejectedSummary(), /payment.*Legacy.*No buyer/);
-assert.match(rejectedExampleMessages(db.getRejectedSummary())[0].content, /prohibited_single_upstream/);
+assert.equal(db.getOpportunityById(legacy).rejection_tag, 'payment');
+assert.equal(db.getOpportunityById(legacy).rejection_reason, 'No buyer');
 assert.equal(db.getOpportunityById(legacy).overall_score, 9);
 assert.equal(db.getOpportunityById(legacy).score_version, null);
 assert.equal(db.getOpportunityDetail(legacy).existing_alternatives, '');
@@ -97,20 +95,4 @@ for (const row of stats.filter((row) => row.key !== 'unknown')) {
 }
 assert.equal(stats.length, 4);
 
-for (let i = 0; i < 10; i++) {
-  const id = db.addOpportunity({ title: `Manual ${i}`, solution: 'S'.repeat(200) });
-  db.updateOpportunityLabel(id, 'rejected', 'R'.repeat(150), 'other');
-}
-function hardReject(title, matched_keywords) {
-  db.addPostAiOpportunityResult({ analysis_id: analysisId, post_id: post.id, endpoint_id: 'fixture', result_status: 'hard_rejected', direction: { title, solution: 'S'.repeat(200) }, matched_keywords });
-}
-for (let i = 0; i < 5; i++) hardReject(`Hard ${i}`, ['no_payment_evidence', '反代', 'invalid_experiment_plan']);
-for (let i = 0; i < 6; i++) hardReject(`Excluded ${i}`, ['no_payment_evidence', 'invalid_experiment_plan']);
-const summary = db.getRejectedSummary();
-assert.ok(summary.length <= 1800);
-const lines = summary.split('\n');
-assert.equal(lines.slice(0, 10).filter((line) => line.startsWith('other | Manual')).length, 10);
-assert.equal(lines.slice(10).filter((line) => /^hard_rejected \| Hard \d \| 反代/.test(line)).length, 5);
-assert.equal(lines.length, 15);
-assert.doesNotMatch(summary, /no_payment_evidence|invalid_experiment_plan|Excluded/);
 console.log('Opportunity workflow assertions passed.');

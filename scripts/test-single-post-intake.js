@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 process.env.DB_PATH = ':memory:';
+delete process.env.OPPORTUNITY_BLACKLIST_SIMILARITY;
 const app = require('../server');
 const db = require('../db');
 const { intakeSinglePost } = require('../singlePostIntake');
@@ -8,6 +9,7 @@ const { validateSignals } = require('../signalExtractor');
 const { normalizeClusterAnalysis } = require('../ai');
 const { DAY, weekKey } = require('../signalClusters');
 const { getSimilarDemandReferences } = require('../signalReferences');
+const { summarizeCrawl } = require('../crawlCompletion');
 
 const pain = { type: 'pain', side: 'buyer', role: '网店店主', task: '核对平台账单', severity: 2,
   quote: '每周都得花两小时核对平台账单。', alternative: 'unknown' };
@@ -143,15 +145,15 @@ async function main() {
           const page = await browser.newPage({ viewport: { width, height: 900 } });
           await page.goto(base);
           await page.locator('#opportunityInboxTab').click();
-          const row = page.locator(`[data-opportunity-id="${id}"]`);
-          await row.getByText('相似 2', { exact: true }).waitFor();
+          const row = page.locator('.inbox-row').filter({ has: page.locator(`[href="/opportunities/${id}"]`) });
+          await row.getByText('相似 2 篇', { exact: true }).waitFor();
           await row.locator('.inbox-title').click();
           const summary = page.locator('.demand-references summary');
           assert.match(await summary.textContent(), /此前 2 篇帖子 \/ 2 个来源.*其中 1 篇含付费表述/);
           await summary.click();
           assert.equal(await page.locator('.demand-references').getByRole('link', { name: paidPost.title }).getAttribute('href'), paidPost.url);
           await page.locator('#postDigestsTab').click();
-          const card = page.locator(`.digest-card[data-post-id="${digestPost.id}"]`);
+          const card = page.locator(`#digestList [data-post-id="${digestPost.id}"]`);
           assert.equal(await card.getByRole('link', { name: digestPost.title }).getAttribute('href'), digestPost.url);
           assert.equal(await card.locator('blockquote').textContent(), digest.quote);
           await card.getByRole('button', { name: '标为已读' }).click();
@@ -176,8 +178,96 @@ async function main() {
     db.addPostOpportunity(digestPost.id, id);
     assert.deepEqual((await digestList()).items, []);
     assert.equal((await setDigestStatus(digestPost.id, 'read')).status, 404);
+
+    db.addOpportunityVector(id, [0, 1]);
+    const labelRequest = (blacklist) => fetch(`${base}/api/opportunities/${id}/label`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'rejected', reason: '不做此类账单工具', reasonTag: 'reach', blacklist }),
+    });
+    const blacklistRows = () => get('/opportunity-blacklist');
+    assert.equal((await labelRequest(false)).status, 200);
+    assert.deepEqual(await blacklistRows(), []);
+    assert.equal((await labelRequest(true)).status, 200);
+    assert.equal((await detail()).label, 'rejected');
+    assert.equal((await detail()).rejection_reason, '不做此类账单工具');
+    assert.equal((await detail()).rejection_tag, 'reach');
+    const previousIds = (await inbox()).items.map((item) => item.id);
+    const briefsBefore = briefs;
+    const extractionsBefore = extractions;
+    const runCandidate = async (name, signalVector, opportunityVector, hasDigest = false) => {
+      const post = add(sourceC, name);
+      const candidateInput = hasDigest ? inputWithDigest(post, [pain], digest) : input(post, [pain]);
+      const result = await intakeSinglePost({ ...candidateInput,
+        embed: async (text) => text === [pain.role, pain.task].join('\n') ? signalVector : opportunityVector });
+      return { result, post };
+    };
+    // Cosine with the indexed buyer anchor [1, 0] is exactly 4/5.
+    const atThreshold = await runCandidate('正好达到阈值', [4, 3], [0, 1], true);
+    assert.deepEqual(atThreshold.result, { status: 'blacklisted', reason: '黑名单' });
+    assert.equal(briefs, briefsBefore);
+    assert.equal(extractions, extractionsBefore + 1);
+    assert.equal(db.getPostByUrl(atThreshold.post.url).analysis_status, 'blacklisted');
+    assert.deepEqual((await digestList()).items.map((item) => item.post_id), [atThreshold.post.id]);
+    assert.equal((await blacklistRows())[0].hit_count, 1);
+
+    // Swap the anchors across input kinds. A cross-kind comparison would block this post.
+    const crossKind = await runCandidate('两类向量分开比较', [0, 1], [1, 0]);
+    assert.equal(crossKind.result.status, 'accepted');
+    assert.equal((await blacklistRows())[0].hit_count, 1);
+    const belowThreshold = await runCandidate('低于阈值', [4, 3.01], [1, 0]);
+    assert.equal(belowThreshold.result.status, 'accepted');
+    const afterBrief = await runCandidate('简报后命中', [0, 1], [3, 4], true);
+    assert.equal(afterBrief.result.status, 'blacklisted');
+    assert.equal(briefs, briefsBefore + 3);
+    assert.deepEqual((await digestList()).items.map((item) => item.post_id).sort(), [atThreshold.post.id, afterBrief.post.id].sort());
+    const newIds = (await inbox()).items.map((item) => item.id).filter((id) => !previousIds.includes(id));
+    assert.deepEqual(new Set(newIds), new Set([crossKind.result.opportunityId, belowThreshold.result.opportunityId]));
+    const [entry] = await blacklistRows();
+    assert.equal(entry.hit_count, 2);
+    assert.ok(entry.last_hit_at >= entry.blocked_at);
+    assert.equal(entry.enabled, 1);
+    assert.equal(entry.signal_vectors, undefined);
+    const summary = summarizeCrawl('cycle', { sources: [
+      { mode: 'combined', discover: { observedAdded: 2 }, analyze: { processed: 2, blacklistBlocked: 1 } },
+      { mode: 'analyze', processed: 2, blacklistBlocked: 1 },
+    ] }, Date.now());
+    assert.equal(summary.blacklistBlocked, entry.hit_count);
+    assert.equal(summary.analyzed, 4);
+    assert.equal(summary.failed, 0);
+
+    if (process.argv.includes('--browser')) {
+      const { chromium } = require('playwright');
+      const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+      try {
+        const page = await browser.newPage();
+        await page.goto(base);
+        await page.locator('#opportunityInboxTab').click();
+        const row = page.locator('.inbox-row').filter({ has: page.locator(`[href="/opportunities/${crossKind.result.opportunityId}"]`) });
+        await row.getByRole('button', { name: '拉黑此类', exact: true }).click();
+        assert.equal(await page.locator('#opportunityRejectBlacklist').isChecked(), true);
+        await page.locator('#cancelOpportunityRejectBtn').click();
+        await row.getByRole('button', { name: '不适合', exact: true }).click();
+        assert.equal(await page.locator('#opportunityRejectBlacklist').isChecked(), false);
+        await page.locator('#cancelOpportunityRejectBtn').click();
+        await row.locator('.inbox-title').click();
+        await page.locator('#opportunityDetailBody').getByRole('button', { name: '拉黑此类', exact: true }).click();
+        assert.equal(await page.locator('#opportunityRejectBlacklist').isChecked(), true);
+        await page.locator('#cancelOpportunityRejectBtn').click();
+        await page.getByRole('tab', { name: '黑名单', exact: true }).click();
+        await page.getByRole('button', { name: '撤销', exact: true }).click();
+        await page.getByText('已撤销', { exact: true }).waitFor();
+      } finally { await browser.close(); }
+    } else {
+      assert.equal((await fetch(`${base}/api/opportunity-blacklist/${id}/revoke`, { method: 'POST' })).status, 200);
+    }
+    assert.equal((await blacklistRows())[0].enabled, 0);
+    const afterRevoke = await runCandidate('撤销后恢复', [1, 0], [0, 1]);
+    assert.equal(afterRevoke.result.status, 'accepted');
+    assert.equal(briefs, briefsBefore + 4);
+    assert.equal((await blacklistRows())[0].hit_count, 2);
+    assert.equal((await detail()).label, 'rejected');
   } finally { server.close(); }
-  console.log('Single-post intake, request limits, dynamic feed and live reference assertions passed.');
+  console.log('Single-post intake, blacklist, dynamic feed and live reference assertions passed.');
 }
 
 main().catch((err) => { console.error(err); process.exitCode = 1; });

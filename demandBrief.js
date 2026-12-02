@@ -5,10 +5,10 @@ const { isPaymentSignal } = require('./signalClusters');
 const isStrongBuyer = (row) => row.side === 'buyer' && row.severity >= 2;
 const noPayment = { payment_evidence_level: 0, payment_evidence_quote: '' };
 
-function requestDemandBrief({ title, evidence, rejectedSummary, grade, endpoint, signal, singlePost = false }) {
+function requestDemandBrief({ title, evidence, grade, endpoint, signal, singlePost = false }) {
   const content = evidence.map(({ post_id, type, side, role, task, severity, tried, quote }) =>
     ({ post_id, type, side, role, task, severity, tried, quote }));
-  return analyzePost(title, content, rejectedSummary, 'unknown', signal, undefined, endpoint.id, { cluster: true, grade, singlePost });
+  return analyzePost(title, content, 'unknown', signal, undefined, endpoint.id, { cluster: true, grade, singlePost });
 }
 
 function evaluateDemandBrief(direction, evidence, { grade, endpoint, rules, role, score, sourceType = 'unknown', singlePost = false }) {

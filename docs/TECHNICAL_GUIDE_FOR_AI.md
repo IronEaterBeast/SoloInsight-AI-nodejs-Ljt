@@ -575,7 +575,7 @@ business_model, traffic_channel, risk_points
 下面事项适合在新功能研究前先确认或作为单独修复任务处理：
 
 1. URL 流程测试与正式发现顺序不一致。正式发现及 `discover-test` 为“替换 -> 过滤”；`/api/sources/:sid/url-pipeline-test` 和对应 UI 当前为“过滤 -> 替换”。依赖该测试页面评估新 URL 规则时可能得到错误预期。
-2. `db.initDb()` 会删除旧的 `rejected_patterns` 表。拒绝原因实际存于 `opportunities.rejection_reason`，反馈摘要由标记为 `rejected` 或 `ai_rejected` 的机会生成；新增反馈能力不要重新依赖旧表。
+2. `db.initDb()` 会删除旧的 `rejected_patterns` 表。拒绝原因和标签实际存于 `opportunities.rejection_reason` 和 `opportunities.rejection_tag`。`opportunity_blacklist` 保存用户主动拉黑的条目及本地向量。
 3. 字段命名有历史负担。`max_pages` 目前是分析帖子条数上限，`discover_page_limit` 目前是发现 URL 新增条数上限；不要仅凭字段名增加分页功能。
 4. `posts` 不保存失败、无价值或仅被硬过滤的帖子，也不保存原始/清洗正文。研究审计、回放、重新分析或训练数据功能时，需先决定新的持久化模型和隐私边界。
 5. AI 内容会通过 SSE 展示并写入运行日志。研究隐私、脱敏、多用户或外部部署功能时，应优先重新评估日志策略。

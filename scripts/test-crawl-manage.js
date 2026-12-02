@@ -117,6 +117,7 @@ test('采集管理批量设置、完成后动作与组合工作流', { timeout: 
     const [{ title, options }] = await page.evaluate(() => window.testNotifications);
     assert.equal(title, '一轮工作流：成功');
     assert.equal(options.requireInteraction, true);
+    await page.locator('.crawl-summary-title').filter({ hasText: '黑名单拦截 0 条' }).waitFor();
     assert.match(options.body, /新增观察 \d+ 条，已分析 0 条，失败 0 项.*耗时 .*秒.*后睡眠/);
     assert.deepEqual(options.actions, [{ action: 'cancel', title: '取消电源动作' }]);
     await page.getByRole('button', { name: '取消电源动作' }).click();
@@ -181,7 +182,8 @@ test('采集管理批量设置、完成后动作与组合工作流', { timeout: 
     controller.abort();
     await page.waitForFunction(async (id) => {
       const { power, running } = await (await fetch('/api/crawl/completion')).json();
-      return !running && power.id !== id && power.result === 'failed' && power.failed === 1;
+      return !running && power.id !== id && power.result === 'failed' && power.failed === 1
+        && crawlCompletionState?.power?.id === power.id;
     }, failedPowerId);
     await page.getByRole('button', { name: '取消电源动作' }).click();
     await page.getByText('已取消本次电源动作。', { exact: true }).waitFor();

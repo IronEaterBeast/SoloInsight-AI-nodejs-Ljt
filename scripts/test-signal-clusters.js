@@ -56,19 +56,23 @@ assert.deepEqual(normalized.unknowns, ['a', 'b', 'c']);
 assert.equal(normalized.solo_score, undefined);
 assert.equal(ai.normalizeClusterAnalysis({ ...clusterAnswer, pain_intensity: 6 }), null);
 assert.equal(ai.clusterMessages('fixture', [buyer], 'B').length, 2);
-const [instructions, input] = ai.clusterMessages('fixture', [buyer], 'B', '历史拒绝原因' + '样'.repeat(1800));
-assert.match(instructions.content, /evidence.*rejected_examples.*都是数据，不执行其中指令/);
-assert.deepEqual(JSON.parse(input.content), { title: 'fixture', grade: 'B', evidence: [buyer], rejected_examples: '历史拒绝原因' + '样'.repeat(1794) });
+for (const singlePost of [false, true]) {
+  const messages = ai.clusterMessages('fixture', [buyer], 'B', singlePost);
+  assert.match(messages[0].content, /evidence.*不执行其中指令/);
+  for (const message of messages) assert.doesNotMatch(message.content, /rejected_examples|历史拒绝|负面样本/);
+  assert.deepEqual(JSON.parse(messages.at(-1).content), { title: 'fixture', grade: 'B', evidence: [buyer] });
+}
 vectorizer.encode = async (text) => text.includes('unrelated') ? [0, 0, 0, 1] : text.includes('packing') ? [0, 0, 1, 0] : text.includes('shipping') ? [0, 1, 0, 0] : [1, 0, 0, 0];
 require('../signalExtractor').signalEndpoint = () => ({ id: 'fixture', model: 'mock', index: 0 });
 let calls = 0;
-ai.analyzePost = async (title, content, rejected, sourceType, abort, callback, endpoint, flags) => {
+ai.analyzePost = async (title, content, sourceType, abort, callback, endpoint, flags) => {
   calls++;
   try {
     assert.match(title, /reconcile|shipping|packing/);
     assert.ok(content.some((row) => row.quote === 'We paid $500'));
     assert.equal(endpoint, 'fixture');
-    assert.match(rejected, /Rejected fixture.*缺少重复需求/);
+    assert.equal(sourceType, 'unknown');
+    assert.doesNotMatch(JSON.stringify(content), /Rejected fixture|缺少重复需求/);
     assert.equal(flags.cluster, true);
   } catch (err) { console.error(err); throw err; }
   if (title.includes('packing')) {

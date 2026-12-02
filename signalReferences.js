@@ -7,9 +7,11 @@ const maxDays = Number(process.env.SIGNAL_REFERENCE_MAX_DAYS);
 const referenceSince = (now = Date.now()) => Number.isFinite(maxDays) && maxDays > 0
   ? Math.max(0, now - maxDays * DAY) : 0;
 
+const buildSignalVectorText = (row) => [row.role, row.task, row.tried].filter(Boolean).join('\n');
+
 async function indexSignal(row, embed = encode) {
   if (row.vector) return row.vector;
-  const vector = await embed([row.role, row.task, row.tried].filter(Boolean).join('\n'));
+  const vector = await embed(buildSignalVectorText(row));
   db.saveSignalReferenceVector(row.id, vector);
   return vector;
 }
@@ -69,4 +71,4 @@ function getSimilarDemandReferences(ids, includeLinks = false) {
   return results;
 }
 
-module.exports = { indexSignal, indexHistoricalSignals, getSimilarDemandReferences };
+module.exports = { buildSignalVectorText, indexSignal, indexHistoricalSignals, getSimilarDemandReferences };

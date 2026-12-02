@@ -75,4 +75,23 @@ function createCrawlCompletion({ execute = executeWindowsPowerAction, delayMs = 
   };
 }
 
-module.exports = { createCrawlCompletion, executeWindowsPowerAction, validAction };
+const crawlModeNames = {
+  discover: '发现帖子', analyze: '分析到期帖子', combined: '组合采集', cycle: '一轮工作流',
+};
+
+function summarizeCrawl(mode, stats, startedAt) {
+  const entries = stats.sources.flatMap((entry) => entry.mode === 'combined' ? [entry.discover, entry.analyze] : [entry]);
+  const count = (field) => entries.reduce((total, entry) => total + (entry[field] || 0), 0);
+  const failed = count('failed') + (stats.error ? 1 : 0);
+  return {
+    title: crawlModeNames[mode],
+    status: stats.canceled ? 'canceled' : stats.error ? 'failed' : failed ? 'partial' : 'success',
+    discovered: count('observedAdded'),
+    analyzed: count('processed'),
+    blacklistBlocked: count('blacklistBlocked'),
+    failed,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+module.exports = { summarizeCrawl, crawlModeNames, createCrawlCompletion, executeWindowsPowerAction, validAction };

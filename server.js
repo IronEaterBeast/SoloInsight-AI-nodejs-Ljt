@@ -17,6 +17,7 @@ const {
 const {
   encode,
   findSimilarDirection,
+  buildOpportunityVectorText,
   isModelLoaded,
 } = require('./vectorizer');
 const crawler = require('./crawler');
@@ -24,8 +25,9 @@ const { signalEndpoint } = require('./signalExtractor');
 const { DAY, weekKey, clusterOptions, clusterSignals, selectEvidence, gradeDemand } = require('./signalClusters');
 const { requestDemandBrief, evaluateDemandBrief } = require('./demandBrief');
 const { intakeSinglePost } = require('./singlePostIntake');
+const { createBlacklistEntry, recordBlacklistMatch } = require('./opportunityBlacklist');
 const { randomUUID } = require('node:crypto');
-const { createCrawlCompletion, executeWindowsPowerAction, validAction } = require('./crawlCompletion');
+const { createCrawlCompletion, executeWindowsPowerAction, validAction, summarizeCrawl, crawlModeNames } = require('./crawlCompletion');
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 
 const app = express();
@@ -114,23 +116,6 @@ function sendAiContentLog(res, payload) {
     length: content.length,
     content,
   });
-}
-
-function buildOpportunityVectorText(opportunity) {
-  return [
-    opportunity.title,
-    opportunity.summary,
-    opportunity.opportunity_type,
-    opportunity.target_user,
-    opportunity.pain_point,
-    opportunity.solution,
-    opportunity.why_now,
-    opportunity.business_model,
-    opportunity.manual_notes ? String(opportunity.manual_notes).slice(0, 3000) : '',
-  ]
-    .filter(Boolean)
-    .join('\n')
-    .slice(0, 8000);
 }
 
 function setupSse(req, res) {
@@ -1068,6 +1053,7 @@ function buildManualOpportunityPayload(body = {}) {
 async function saveOpportunityWithVector(opportunity, options = {}) {
   const {
     allowMerge = true,
+    checkBlacklist = false,
     task = null,
     log = null,
   } = options;
@@ -1094,6 +1080,8 @@ async function saveOpportunityWithVector(opportunity, options = {}) {
   } catch (err) {
     log?.(`机会向量处理失败，将按新机会入库：${err.message}`);
   }
+
+  if (checkBlacklist && recordBlacklistMatch('opportunity', [vector])) return { blacklisted: true };
 
   if (allowMerge && similarOpportunityId) {
     opportunityId = similarOpportunityId;
@@ -1317,6 +1305,7 @@ async function discoverSourcePosts(source, crawlPage, page, res, task) {
     created: 0,
     opportunities: 0,
     hardRejected: 0,
+    blacklistBlocked: 0,
     skipped: 0,
   };
 
@@ -1493,6 +1482,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     created: 0,
     opportunities: 0,
     hardRejected: 0,
+    blacklistBlocked: 0,
     skipped: 0,
     failed: 0,
   };
@@ -1521,7 +1511,6 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     return stats;
   }
 
-  const rejectedSummary = db.getRejectedSummary();
 
   for (let i = 0; i < newUrls.length; i += 1) {
     task?.throwIfCanceled();
@@ -1588,13 +1577,14 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
     });
     const postRecord = existingPost || db.addPost(source.id, url, post.title, 0, 'pending', false);
     const result = await intakeSinglePost({ post: postRecord, content, endpoint, briefEndpoint, rules: hardRejectRules,
-      rejectedSummary, sourceType, task, log: (message) => sendLog(res, message) });
+      sourceType, task, log: (message) => sendLog(res, message) });
     db.markUrlsSeen([url], source.id, crawlPage?.id || null);
     db.markSeenUrlPost(url, postRecord.id);
     db.markObservedUrlDone(url);
     if (['extraction_failed', 'brief_unavailable', 'failed'].includes(result.status)) stats.failed++;
     if (['already_attempted', 'extraction_failed'].includes(result.status)) stats.skipped++;
     else stats.processed++;
+    if (result.status === 'blacklisted') stats.blacklistBlocked++;
     if (result.keywords?.length) stats.hardRejected++;
     if (result.status === 'accepted') {
       stats.valuable++;
@@ -1719,6 +1709,7 @@ async function runEntriesAnalyze(runEntries, sessionPage, res, task, allStats) {
         created: 0,
         opportunities: 0,
         hardRejected: 0,
+        blacklistBlocked: 0,
         skipped: 0,
       });
       continue;
@@ -1745,24 +1736,6 @@ function finishSignalExtractionRun(task) {
     db.finishSignalExtractionRun(id, failed);
     task.signalExtractionRun = null;
   }
-}
-
-const crawlModeNames = {
-  discover: '发现帖子', analyze: '分析到期帖子', combined: '组合采集', cycle: '一轮工作流',
-};
-
-function summarizeCrawl(mode, stats, startedAt) {
-  const entries = stats.sources.flatMap((entry) => entry.mode === 'combined' ? [entry.discover, entry.analyze] : [entry]);
-  const count = (field) => entries.reduce((total, entry) => total + (entry[field] || 0), 0);
-  const failed = count('failed') + (stats.error ? 1 : 0);
-  return {
-    title: crawlModeNames[mode],
-    status: stats.canceled ? 'canceled' : stats.error ? 'failed' : failed ? 'partial' : 'success',
-    discovered: count('observedAdded'),
-    analyzed: count('processed'),
-    failed,
-    durationMs: Date.now() - startedAt,
-  };
 }
 
 async function runCombinedEntries(runEntries, page, res, task, allStats) {
@@ -4144,20 +4117,27 @@ app.post('/api/signal-clusters/synthesize', async (req, res, next) => {
   clusterBusy = true;
   try {
     const rules = db.getActiveHardRejectRules();
-    const rejectedSummary = db.getRejectedSummary();
     for (const item of targets) {
-      const members = db.getSignalsByIds(item.signal_ids);
+      const members = db.getSignalsByIds(item.signal_ids, { includeVectors: true });
       if (members.length !== item.signal_ids.length || gradeDemand(members, grading) !== item.grade || !db.claimSignalCluster(week, item.anchor)) continue;
       try {
+        if (recordBlacklistMatch('signal', members.filter((row) => row.side === 'buyer').map((row) => row.vector))) {
+          db.finishSignalCluster(week, item.anchor, 'blacklisted');
+          continue;
+        }
         const evidence = selectEvidence(members);
         const sellers = db.getSignalsByIds(item.seller_signal_ids || []).filter((row) => row.side === 'seller').slice(0, 5);
         const { analysis } = await requestDemandBrief({ title: `${item.role}：${item.task}`, evidence: [...evidence, ...sellers],
-          rejectedSummary, grade: item.grade, endpoint });
+          grade: item.grade, endpoint });
         const result = evaluateDemandBrief(analysis, evidence, { grade: item.grade, endpoint, rules, role: item.role, score: item.score });
         if (!result.opportunity) {
           db.finishSignalCluster(week, item.anchor, result.status, null, [], result.verdict); continue;
         }
-        const { opportunityId } = await saveOpportunityWithVector(result.opportunity);
+        const { opportunityId, blacklisted } = await saveOpportunityWithVector(result.opportunity, { checkBlacklist: true });
+        if (blacklisted) {
+          db.finishSignalCluster(week, item.anchor, 'blacklisted', null, [], result.verdict);
+          continue;
+        }
         db.finishSignalCluster(week, item.anchor, 'accepted', opportunityId, [...evidence, ...sellers], result.verdict);
       } catch (err) {
         db.finishSignalCluster(week, item.anchor, 'failed');
@@ -4233,7 +4213,16 @@ app.get('/api/opportunities/:id', (req, res) => {
   res.json({ ...opportunity, similar_demand });
 });
 
-app.post('/api/opportunities/:id/label', (req, res) => {
+app.get('/api/opportunity-blacklist', (req, res) => res.json(db.listOpportunityBlacklist()));
+
+app.post('/api/opportunity-blacklist/:id/revoke', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id');
+  if (!db.revokeOpportunityBlacklist(id)) return res.status(404).json({ error: 'blacklist_entry_not_found' });
+  return res.json({ ok: true });
+});
+
+app.post('/api/opportunities/:id/label', async (req, res, next) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     return badRequest(res, 'invalid opportunity id');
@@ -4253,7 +4242,15 @@ app.post('/api/opportunities/:id/label', (req, res) => {
   const shouldSaveReason = label === 'rejected' || label === 'ai_rejected';
   const tag = String(req.body.reasonTag || 'other');
   if (shouldSaveReason && !['payment', 'reach', 'delivery', 'upstream', 'other'].includes(tag)) return badRequest(res, 'invalid reason tag');
-  db.updateOpportunityLabel(id, label, shouldSaveReason ? reason : undefined, tag);
+  if (req.body.blacklist === true) {
+    if (label !== 'rejected') return badRequest(res, 'invalid blacklist label');
+    try {
+      const error = await createBlacklistEntry(opportunity, reason, tag);
+      if (error) return res.status(error === 'opportunity_not_found' ? 404 : 503).json({ error });
+    } catch (err) { return next(err); }
+  } else {
+    db.updateOpportunityLabel(id, label, shouldSaveReason ? reason : undefined, tag);
+  }
 
   res.json({ ok: true });
 });
