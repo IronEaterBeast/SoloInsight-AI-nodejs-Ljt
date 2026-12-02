@@ -31,6 +31,8 @@ const { createCrawlCompletion, executeWindowsPowerAction, validAction, summarize
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 const { formatLogEvent, createCrawlTrace, failureSummary, ms, performance } = require('./crawlTrace');
 
+const { createTrends } = require('./trends');
+
 const app = express();
 app.locals.executePowerAction = executeWindowsPowerAction;
 const crawlCompletion = createCrawlCompletion({ execute: (action) => app.locals.executePowerAction(action) });
@@ -46,6 +48,8 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 db.initDb();
+const trends = createTrends({ store: db.initTrendsStore(), hardRejectRules: db.getActiveHardRejectRules });
+app.use('/api/trends', trends.router);
 db.markInterruptedSignalClusters();
 db.expireExperiments();
 setInterval(() => db.expireExperiments(), 60_000).unref();
@@ -4315,6 +4319,7 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
+  trends.startCallback(config.PORT);
   app.listen(config.PORT, () => console.log(`Opportunity Radar running at http://localhost:${config.PORT}`));
   let indexing = false;
   const refreshIndex = async () => {

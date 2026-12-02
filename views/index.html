@@ -1285,6 +1285,7 @@
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
       <button class="tab" data-tab="post-comparison" role="tab" aria-selected="false">帖子对比</button>
       <button class="tab" data-tab="radar" role="tab" aria-selected="false">垂直市场雷达</button>
+      <button class="tab" data-tab="trends" role="tab" aria-selected="false">Google Trends 飙升词</button>
       <button class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
     </nav>
 
@@ -1600,6 +1601,47 @@
           </form>
           <div id="cleanTestResult" style="margin-top: 12px;"></div>
         </div>
+      </div>
+    </section>
+
+    <section id="panel-trends" class="panel">
+      <div class="section">
+        <h2>Google Trends 飙升词</h2>
+        <p class="meta">选定种子词、类别和时间窗，手动收集相关飙升搜索。增长反映相对变化，可用于筛选待验证的方向。</p>
+        <div id="trendsNotice" role="status" class="meta"></div>
+        <form id="trendsSeedForm" class="toolbar">
+          <input name="keyword" required maxlength="80" placeholder="新种子词，例如 where to buy" aria-label="新种子词">
+          <button type="submit">添加并启用</button>
+        </form>
+        <div id="trendsSeeds" class="form-grid"></div>
+      </div>
+      <div class="section">
+        <h3>提交任务</h3>
+        <div class="form-grid two">
+          <label>类别搜索 <input id="trendsCategorySearch" type="search" placeholder="例如 Games"></label>
+          <label>地区 <select id="trendsLocation"><option value="">全球</option></select></label>
+        </div>
+        <div id="trendsCategoryChoices" aria-label="选择类别" class="form-grid" style="max-height: 160px; overflow: auto"></div>
+        <p id="trendsSelectedCategories" class="meta"></p>
+        <div id="trendsWindows" class="toolbar" aria-label="选择时间窗"></div>
+        <div class="toolbar">
+          <button type="button" id="trendsPreview">预览并提交</button>
+          <button type="button" class="secondary" id="trendsCatalog">加载类别和地区</button>
+          <button type="button" class="secondary" id="trendsRecover">手动补取结果</button>
+        </div>
+        <p id="trendsSpend" class="meta"></p>
+      </div>
+      <div class="section">
+        <div class="toolbar">
+          <label>结果类别 <select id="trendsResultCategory"><option value="">请选择类别</option></select></label>
+          <button type="button" class="secondary" id="trendsRefresh">刷新记录</button>
+        </div>
+        <h3>创业方向候选</h3>
+        <div id="trendsCandidates"></div>
+        <h3>飙升词</h3>
+        <div id="trendsQueries"></div>
+        <h3>任务记录</h3>
+        <div id="trendsTasks"></div>
       </div>
     </section>
 
@@ -2478,6 +2520,219 @@
       }
     }
 
+    const trendsView = { selectedSeeds: new Set(), selectedCategories: new Set(), catalog: null, results: [], resultRevision: 0 };
+    const trendsDollar = (value) => value == null ? '未知' : '$' + (value / 1_000_000).toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 });
+    const trendsApi = (suffix, method = 'GET', body) => api(`/api/trends${suffix}`, { method, body: JSON.stringify(body) });
+
+    function showTrendsNotice(message) {
+      $('#trendsNotice').textContent = message;
+    }
+
+    function addTrendsHandler(element, type, handler) {
+      element.addEventListener(type, async (event) => {
+        event.preventDefault();
+        const button = element instanceof HTMLButtonElement ? element : element.querySelector('button[type="submit"]');
+        if (button?.disabled) return;
+        if (button) button.disabled = true;
+        try { await handler(event); }
+        catch (err) {
+          let message = err.message;
+          try { message = JSON.parse(message).error || message; } catch { /* Keep the original error. */ }
+          showTrendsNotice(message);
+        } finally { if (button) button.disabled = false; }
+      });
+    }
+
+    function renderTrendsCategories() {
+      const search = $('#trendsCategorySearch').value.trim().toLowerCase();
+      const matches = (trendsView.catalog?.categories || []).filter((entry) => entry.label.toLowerCase().includes(search));
+      $('#trendsCategoryChoices').innerHTML = matches.length ? matches.map(({ code, label }) =>
+        `<label><input type="checkbox" value="${code}" ${trendsView.selectedCategories.has(code) ? 'checked' : ''}> ${escapeHtml(label)}</label>`
+      ).join('') : '<p class="meta">没有匹配的类别。</p>';
+      renderTrendsCategorySelection();
+    }
+
+    function renderTrendsCategorySelection() {
+      const selected = (trendsView.catalog?.categories || []).filter(({ code }) => trendsView.selectedCategories.has(code));
+      $('#trendsSelectedCategories').textContent = selected.length ? `已选 ${selected.length} 个类别 · ${selected.map(({ label }) => label).join('、')}` : '请选择类别';
+    }
+
+    async function loadTrendsCatalog() {
+      const { categories, locations } = await trendsApi('/catalog');
+      const byCode = new Map(categories.map((item) => [item.category_code, item]));
+      const labelOf = (item) => {
+        const trail = [];
+        const seen = new Set();
+        for (let node = item; node && !seen.has(node.category_code); node = byCode.get(node.category_code_parent)) {
+          seen.add(node.category_code);
+          if (node.category_code_parent === null && trail.length) break;
+          trail.unshift(node.category_name);
+        }
+        return trail.join(' / ');
+      };
+      trendsView.catalog = { categories: categories.map((item) => ({ code: item.category_code, label: labelOf(item) })), locations };
+      const location = $('#trendsLocation');
+      const previous = location.value;
+      location.replaceChildren(new Option('全球', ''), ...locations.map((item) =>
+        new Option(`${item.location_name} (${item.geo_id || item.country_iso_code || item.location_type})`, item.location_code)));
+      location.value = [...location.options].some((option) => option.value === previous) ? previous : '';
+      renderTrendsCategories();
+    }
+
+    async function loadTrendsSeeds() {
+      const { rows, windows } = await trendsApi('/seeds');
+      if (!$('#trendsWindows').children.length) {
+        $('#trendsWindows').innerHTML = windows.map((days) => `<label><input type="checkbox" value="${days}" ${days === 30 ? 'checked' : ''}> 最近 ${days} 天</label>`).join('');
+      }
+      trendsView.selectedSeeds = new Set(rows.filter(({ id, enabled }) => enabled && trendsView.selectedSeeds.has(id)).map(({ id }) => id));
+      const grid = $('#trendsSeeds');
+      grid.innerHTML = rows.map(({ id, keyword, enabled }) => `
+        <form class="toolbar" data-seed="${id}">
+          <label><input type="checkbox" name="selected" ${enabled ? '' : 'disabled'} ${trendsView.selectedSeeds.has(id) ? 'checked' : ''}> 选用</label>
+          <input name="keyword" aria-label="种子词" value="${escapeHtml(keyword)}" required maxlength="80">
+          <label><input type="checkbox" name="enabled" ${enabled ? 'checked' : ''}> 启用</label>
+          <button type="submit" class="secondary">保存</button>
+          <button type="button" class="secondary" data-delete-seed>删除</button>
+        </form>`).join('') || '<p class="meta">还没有种子词。</p>';
+      for (const form of grid.querySelectorAll('form')) {
+        const id = Number(form.dataset.seed);
+        const { selected, keyword, enabled } = form.elements;
+        selected.addEventListener('change', () => {
+          if (selected.checked) trendsView.selectedSeeds.add(id);
+          else trendsView.selectedSeeds.delete(id);
+        });
+        addTrendsHandler(form, 'submit', async () => {
+          await trendsApi(`/seeds/${id}`, 'PUT', { keyword: keyword.value, enabled: enabled.checked });
+          await loadTrendsSeeds();
+          showTrendsNotice('种子词已保存');
+        });
+        addTrendsHandler(form.querySelector('[data-delete-seed]'), 'click', async () => {
+          if (!confirm(`删除种子词「${rows.find((row) => row.id === id).keyword}」？历史记录会保留。`)) return;
+          await trendsApi(`/seeds/${id}`, 'DELETE');
+          await loadTrendsSeeds();
+          showTrendsNotice('种子词已删除');
+        });
+      }
+    }
+
+    function renderTrendsTable(target, heads, rows, page, total, onPage) {
+      target.innerHTML = rows.length ? `<div class="compact-table-wrap"><table><thead><tr>${heads.map((head) => `<th>${head}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+        : '<p class="meta">暂无记录。</p>';
+      if (page > 1 || total > 50) {
+        const pager = document.createElement('div');
+        pager.className = 'toolbar';
+        for (const [label, number, disabled] of [['上一页', page - 1, page === 1], ['下一页', page + 1, page * 50 >= total]]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'secondary';
+          button.disabled = disabled;
+          button.textContent = label;
+          addTrendsHandler(button, 'click', () => onPage(number));
+          pager.append(button);
+        }
+        pager.append(`第 ${page} 页 · 共 ${total} 条`);
+        target.append(pager);
+      }
+    }
+
+    async function loadTrendsQueries(page = 1) {
+      const category = $('#trendsResultCategory').value;
+      const revision = ++trendsView.resultRevision;
+      trendsView.results = [];
+      $('#trendsCandidates').textContent = '正在加载…';
+      $('#trendsQueries').replaceChildren();
+      if (!category) {
+        $('#trendsCandidates').textContent = '选择一个已提交的类别查看候选。';
+        $('#trendsQueries').replaceChildren();
+        return;
+      }
+      const result = await trendsApi(`/results?category=${category}&page=${page}`);
+      if (revision !== trendsView.resultRevision) return;
+      trendsView.results = result.candidates;
+      $('#trendsCandidates').innerHTML = result.candidates.map((candidate, index) => `<details>
+        <summary>${escapeHtml(candidate.title)} · ${candidate.score} 分 · ${candidate.members.length} 个词</summary>
+        <ul>${candidate.members.map((row) => `<li>${escapeHtml(row.query)} · ${escapeHtml(row.value)} · 种子 ${escapeHtml(row.seed)}</li>`).join('')}</ul>
+        <button type="button" class="secondary" data-candidate="${index}">带入手动机会</button>
+      </details>`).join('') || '<p class="meta">此类别暂无候选。</p>';
+      renderTrendsTable($('#trendsQueries'), ['相关搜索词', '增长值', '得分', '种子词', '地区', '时间窗', '任务 ID'],
+        result.rows.map((row) => [row.query, row.value, row.score, row.seed, row.location_name, `${row.date_from} 至 ${row.date_to}`, row.task_id]),
+        result.page, result.total, loadTrendsQueries);
+    }
+
+    async function loadTrendsTasks(page = 1) {
+      const { rows, total, categories, spending, limits } = await trendsApi(`/tasks?page=${page}`);
+      const select = $('#trendsResultCategory');
+      const previous = select.value;
+      const labels = new Map(categories.map(({ category_name, category_code }) => [category_code, category_name]));
+      select.replaceChildren(new Option('请选择类别', ''), ...[...labels.entries()].map(([code, name]) => new Option(`${name} (${code})`, code)));
+      select.value = labels.has(Number(previous)) && previous !== '' ? previous : '';
+      const statusText = { reserved: '已预留', pending: '已提交', rejected: '已拒绝', uncertain: '提交结果未知',
+        completed: '已完成', remote_failed: '服务商失败', parse_error: '结果解析失败' };
+      $('#trendsSpend').textContent = `今日 ${spending.today} / ${limits.daily ?? '未知'} 个 · 累计已知费用 ${trendsDollar(spending.actual)} · 含预留 ${trendsDollar(spending.used)} / ${trendsDollar(limits.budget)}`;
+      renderTrendsTable($('#trendsTasks'), ['种子词', '类别', '地区', '时间窗', '状态', '实际费用', '任务 ID'], rows.map((row) =>
+        [row.seed, row.category_name, row.location_name, `${row.date_from} 至 ${row.date_to}`,
+          [statusText[row.status], row.message].filter(Boolean).join(' · '), trendsDollar(row.actual_cost), row.task_id]), page, total, loadTrendsTasks);
+    }
+
+    async function loadTrends() {
+      const outcomes = await Promise.allSettled([loadTrendsSeeds(), loadTrendsCatalog(), loadTrendsTasks().then(() => loadTrendsQueries())]);
+      const failure = outcomes.find((result) => result.status === 'rejected');
+      if (failure) showTrendsNotice(`部分数据加载失败 · ${failure.reason.message}`);
+    }
+
+    addTrendsHandler($('#trendsSeedForm'), 'submit', async ({ currentTarget }) => {
+      await trendsApi('/seeds', 'POST', { keyword: currentTarget.elements.keyword.value, enabled: true });
+      currentTarget.reset();
+      await loadTrendsSeeds();
+      showTrendsNotice('种子词已添加');
+    });
+    $('#trendsCategorySearch').addEventListener('input', renderTrendsCategories);
+    $('#trendsCategoryChoices').addEventListener('change', ({ target }) => {
+      if (!target.matches('input[type="checkbox"]')) return;
+      if (target.checked) trendsView.selectedCategories.add(Number(target.value));
+      else trendsView.selectedCategories.delete(Number(target.value));
+      renderTrendsCategorySelection();
+    });
+    addTrendsHandler($('#trendsCatalog'), 'click', async () => { await loadTrendsCatalog(); showTrendsNotice('目录已加载'); });
+    addTrendsHandler($('#trendsResultCategory'), 'change', () => loadTrendsQueries());
+    addTrendsHandler($('#trendsRefresh'), 'click', async () => { await loadTrendsTasks(); await loadTrendsQueries(); });
+    addTrendsHandler($('#trendsRecover'), 'click', async () => {
+      showTrendsNotice('正在补取，请稍候…');
+      const result = await trendsApi('/recover', 'POST', {});
+      await loadTrendsTasks();
+      await loadTrendsQueries();
+      showTrendsNotice(`补取完成 · 成功 ${result.completed} · 待完成 ${result.pending} · 失败 ${result.errors}${result.readyUnavailable ? ' · 就绪列表不可用，已尝试按已知任务 ID 补取' : ''}`);
+    });
+    addTrendsHandler($('#trendsPreview'), 'click', async () => {
+      const selectedLocation = $('#trendsLocation').value;
+      const data = { seedIds: [...trendsView.selectedSeeds], categories: [...trendsView.selectedCategories],
+        windows: [...$('#trendsWindows').querySelectorAll(':checked')].map((node) => Number(node.value)),
+        location: selectedLocation === '' ? null : Number(selectedLocation) };
+      const plan = await trendsApi('/preview', 'POST', data);
+      const text = `${data.seedIds.length} 个种子词 × ${data.categories.length} 个类别 × ${data.windows.length} 个时间窗 = ${plan.count} 个组合。去重后提交 ${plan.tasks} 个，预计 ${trendsDollar(plan.estimated)} USD。`;
+      showTrendsNotice([text, ...plan.reasons].join(' '));
+      if (plan.reasons.length || !confirm(`${text}\n确认提交付费任务？`)) return;
+      showTrendsNotice('正在提交，请稍候…');
+      const result = await trendsApi('/submit', 'POST', { ...data, quote: plan.quote, confirm: true });
+      await loadTrendsTasks();
+      await loadTrendsQueries();
+      showTrendsNotice(`提交结束 · 已受理 ${result.pending} · 被拒绝 ${result.rejected} · 结果未知 ${result.uncertain}`);
+    });
+    $('#trendsCandidates').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-candidate]');
+      if (!button) return;
+      const candidate = trendsView.results[Number(button.dataset.candidate)];
+      if (!candidate) return;
+      openManualOpportunityModal();
+      const { title, sourceType, evidence } = $('#manualOpportunityForm').elements;
+      title.value = candidate.title.slice(0, 200);
+      sourceType.value = 'trend';
+      const category = $('#trendsResultCategory').selectedOptions[0].textContent;
+      evidence.value = `Google Trends · ${category}\n` + candidate.members.map((row) =>
+        `${row.query} · ${row.value} · 种子 ${row.seed} · ${row.location_name} · ${row.date_from} 至 ${row.date_to}`).join('\n');
+    });
+
     function setActiveTab(tab, { segment } = {}) {
       if (tab === 'opportunity-inbox' && state.opportunityValidationMode) {
         if (!confirm('打开收件箱并退出验证一个方向模式？')) return false;
@@ -2532,6 +2787,7 @@
       if (tab === 'post-digests') loadPostDigests();
       if (tab === 'signal-clusters') loadSignalClusters();
       if (tab === 'opportunity-blacklist') loadOpportunityBlacklist();
+      if (tab === 'trends') loadTrends();
       if (tab === 'radar') {
         loadRadarProjects().catch((err) => showRadarNotice(`加载雷达项目失败：${err.message}`, 'error'));
       }

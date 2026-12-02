@@ -446,6 +446,34 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 - 项目详情中的“清空本项目已采集数据”会删除该项目的运行、raw item、entity、alias 与 observation 结果，但保留来源、页面和提取规则，供重新采集。
 - 页面没有提取到任何 item 时不会写入垃圾 raw item；登录/验证提示页会作为失败结果呈现。
 
+### Google Trends 飙升词
+
+打开「Google Trends 飙升词」，编辑、启停或删除种子词。首次初始化预置 `buy`。勾选已启用的种子词、一个或多个类别（例如 `Games`）和时间窗，再选择一个地区或全球。类别与地区由 DataForSEO 接口加载，在进程内缓存 24 小时。
+
+点击「预览并提交」会显示组合数、去重后的任务数和预估美元费用。确认后，每个任务只提交一个关键词。时间窗为截至北京时间昨天的 7、30、90 或 365 个完整自然日。任务按规范化种子文本、类别、地区和实际起止日期去重，修改或删除种子词后，任务和词表仍显示提交时的文本。同一组合每天可形成新的日期窗口。
+
+任务结果经独立回调端口入库。点击「刷新记录」查看结果，或点击「手动补取结果」，先查 `tasks_ready`，再通过 `task_get` 补取本地已有的任务；就绪列表暂时不可用时，也会尝试已知任务 ID。提交超时按已预留费用计算，保留记录等待回调或补取。成功提交返回的实际费用为准，`task_get` 报告的零元取回费不会覆盖该费用；如果提交响应丢失且结果未提供收费，表中显示未知，预算继续计入预留金额。每日上限按北京时间计数，并包含当日已预留的提交尝试。
+
+选择一个类别查看词表和候选。词表保留 `rising` 的原始增长值，`Breakout` 计 100 分，数值按 `min(99, round(25 × log10(1 + 增长值)))` 转成排序分，其他字符串保留原值并计 0 分。候选排除硬过滤关键词，将同一类别中的相同词合并，并按内容词重合程度分组。点击「带入手动机会」会预填证据，保存后可使用现有机会实验流程。
+
+#### 本机配置与回调隧道
+
+在已被 Git 忽略的 `.env` 或系统环境变量中配置下表。`npm start` 会加载 `.env`。
+
+| 环境变量 | 用途与默认值 |
+| --- | --- |
+| `DATAFORSEO_LOGIN`、`DATAFORSEO_PASSWORD` | DataForSEO API 登录名和 API 密码 |
+| `TRENDS_CALLBACK_SECRET` | 24–128 字符的随机回调密钥，允许字母、数字、`_`、`-` |
+| `TRENDS_CALLBACK_BASE_URL` | Cloudflare 命名隧道的固定 HTTPS 域名，例如 `https://trends.example.com` |
+| `TRENDS_CALLBACK_PORT` | 本机回调端口，默认 `4010` |
+| `TRENDS_DAILY_TASK_LIMIT` | 北京时间每日任务数上限，默认 `100` |
+| `TRENDS_TOTAL_BUDGET_USD` | 此本地数据库的累计 Trends 预算，默认 `5` 美元 |
+| `TRENDS_TASK_ESTIMATE_USD` | 单任务预算预留，默认按 Google Trends Standard 价 `0.0027` 美元，可按账户实际价格调整 |
+
+将 Cloudflare 命名隧道的固定公开域名指向 `http://127.0.0.1:4010`（使用自定义端口时同步修改）。配置后重启服务。DataForSEO 通过 `POST /cb/:secret?id=$id&ref=<本地任务引用>` 交付结果；回调监听仅绑定本机回环地址，主端口仅提供 UI 和管理 API。回调接受普通或 gzip 内容，先保存解压后的原始响应，再按任务 ID 解析入库。数据库可能含有服务商原样回传的回调 URL，应保持为 Git 忽略的本地文件。
+
+离线验证命令为 `node scripts/test-trends.js`。`scripts/fixtures/trends-sandbox.json` 是一次 Sandbox 提交后取回的固定响应，任务 ID 已替换；它只含 graph。`trends-sandbox-features.json` 是 Sandbox 的固定样本，包含真实的 `data.rising` 容器，列表为空。测试在该结构内注入数字、字符串和 `Breakout` 条目，并用本机回环连接验证端口隔离、gzip 和补取。正式账户的付费任务及隧道回调需在本机部署后验证。
+
 ## Source Type
 
 采集源支持 `source_type`：
@@ -579,6 +607,11 @@ speed * 0.13 +
 | `radar_entities` | 人工维护的规范对象 `unique_name`，支持软删除 |
 | `radar_entity_aliases` | 旧版无链接 raw item 的人工 alias 兼容映射 |
 | `radar_observations` | 映射后的历史辅助 observation；正式跨站分布以当前 raw item 映射为准 |
+| `trends_seeds` | 手动配置的种子词及启停状态 |
+| `trends_settings` | 默认种子词的一次性初始化标记 |
+| `trends_tasks` | 种子、类别、地区和日期快照，提交状态、预算预留与实际费用（整数微美元） |
+| `trends_raw_results` | 按任务 ID 与内容哈希保存的原始响应 |
+| `trends_queries` | 按任务 ID 和规范化词文本去重的飙升词、增长值与排序分 |
 
 ### opportunities 主要字段
 
@@ -700,6 +733,20 @@ speed * 0.13 +
 | GET | `/api/radar/projects/:projectId/entities/distribution` | 按当前 `entity_id` / `unique_name` 映射查询跨站分布 |
 | GET | `/api/radar/projects/:projectId/summary` | 查询项目汇总计数 |
 
+### Google Trends 飙升词 API
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/trends/catalog` | 从 DataForSEO 查询类别和地区 |
+| GET/POST | `/api/trends/seeds` | 列出或新增种子词，新增接收 `keyword`、`enabled` |
+| PUT/DELETE | `/api/trends/seeds/:id` | 修改、启停或删除种子词 |
+| POST | `/api/trends/preview` | 接收 `seedIds`、`categories`、`windows` 和 `location`（全球为 null），返回去重数、预估费、限制信息和预览凭证 |
+| POST | `/api/trends/submit` | 用同一组选项、`quote` 及 `confirm: true` 确认提交，重新检查限额 |
+| POST | `/api/trends/recover` | 从 `tasks_ready`、`task_get` 手动补取结果 |
+| GET | `/api/trends/tasks` | 分页查询历史与费用，可按类别筛选 |
+| GET | `/api/trends/results?category=...` | 查询单一类别的飙升词及候选聚类 |
+| POST | `/cb/:secret?id=...&ref=...` | DataForSEO 原始结果回调，仅本机独立端口 |
+
 ## 注意事项
 
 - 向量模型首次运行会自动下载，缓存保存在项目目录 `data/models`；机会向量单独保存在 `opportunity_vectors` 表，用于相似机会合并。
@@ -738,3 +785,8 @@ speed * 0.13 +
 | `fake-site/` | 假网站静态页面，包含普通采集样例与雷达手测页面 |
 | `fake-site/RADAR_TEST_PAGES.md` | 垂直市场雷达 fake-site 手测说明 |
 | `scripts/test-radar-extractor.js` | 雷达提取器的本地断言脚本 |
+| `trends.js` | Trends 管理 API、独立回调监听、预览提交与补取 |
+| `trendsClient.js` | DataForSEO Explore 客户端与目录缓存 |
+| `trendsStore.js` | Trends 专用 SQLite 表、任务预算和结果写入 |
+| `trendsResults.js` | 飙升词解析、打分和候选分组 |
+| `scripts/test-trends.js` | 使用 Sandbox fixture 的离线测试 |

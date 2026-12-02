@@ -2,7 +2,7 @@
   "name": "opportunity-radar",
   "version": "1.0.0",
   "scripts": {
-    "start": "node server.js",
+    "start": "node --env-file-if-exists=.env server.js",
     "test:crawler": "node test.js",
     "fake-site": "node fake-site-server.js"
   },

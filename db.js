@@ -5874,6 +5874,7 @@ function getRadarProjectSummary(projectId) {
 }
 
 module.exports = {
+  initTrendsStore: () => require('./trendsStore').createTrendsStore(db),
   startSignalExtractionRun, finishSignalExtractionRun, getLatestSignalExtractionRun,
   hasSignalExtraction, claimPostSignalExtraction, savePostSignals, getSignalCorpus, getSignalsByIds, saveSignalVector, saveSignalClusters, getSignalClusters,
   addSinglePostOpportunity, getOpportunityReferenceAnchors, getUnindexedSignals, saveSignalReferenceVector,

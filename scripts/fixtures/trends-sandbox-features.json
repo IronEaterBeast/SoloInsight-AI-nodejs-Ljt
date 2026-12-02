@@ -1,0 +1,164 @@
+{
+  "version": "0.1.20261117",
+  "status_code": 20000,
+  "status_message": "Ok.",
+  "time": "0 sec.",
+  "cost": 0,
+  "tasks_count": 1,
+  "tasks_error": 0,
+  "tasks": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "time": "0 sec.",
+      "cost": 0,
+      "result_count": 1,
+      "path": [
+        "v3",
+        "keywords_data",
+        "google_trends",
+        "explore",
+        "task_get",
+        "00000000-0000-0000-0000-000000000000"
+      ],
+      "data": {
+        "api": "keywords_data",
+        "function": "explore",
+        "se": "google_trends",
+        "limit": 1000
+      },
+      "result": [
+        {
+          "keywords": [
+            "seo tools"
+          ],
+          "type": "trends",
+          "location_code": 2840,
+          "language_code": "en",
+          "check_url": "https://trends.google.com/trends/explore?hl=en&geo=US&date=2025-12-02%202026-12-02&q=seo%20tools",
+          "datetime": "2026-12-02 11:50:19 +00:00",
+          "items_count": 4,
+          "items": [
+            {
+              "position": 129,
+              "type": "google_trends_graph",
+              "title": "Title78fec590-d904-470e-b853-305d1b7c5253",
+              "keywords": [
+                "48824ee1-48a0-4b0d-91be-32e7263b3718",
+                "3144743c-9bf0-4206-8dc7-044ce9c6d179",
+                "03db8d00-0f2f-4067-93e8-1bc4fb8ce648"
+              ],
+              "data": [
+                {
+                  "date_from": "1970-01-01",
+                  "date_to": "1969-12-31",
+                  "timestamp": 19,
+                  "missing_data": true,
+                  "values": [
+                    0.5365082408737345,
+                    0.5331536929849404,
+                    0.01029940691490483
+                  ]
+                },
+                {
+                  "date_from": "1970-01-01",
+                  "date_to": "1969-12-31",
+                  "timestamp": 202,
+                  "missing_data": false,
+                  "values": [
+                    0.8929251221110609,
+                    0.8043297042085895,
+                    0.8060246972208683
+                  ]
+                },
+                {
+                  "date_from": "1970-01-01",
+                  "date_to": "2026-12-02",
+                  "timestamp": 118,
+                  "missing_data": true,
+                  "values": [
+                    0.25594265046312925,
+                    0.9190072605843796,
+                    0.811559236272007
+                  ]
+                }
+              ],
+              "averages": [
+                0.952021953697816,
+                0.2816047871409375,
+                0.9097713494955204
+              ]
+            },
+            {
+              "position": 29,
+              "type": "google_trends_map",
+              "title": "Title86509735-8a63-4443-84ba-49551a326e96",
+              "keywords": [
+                "979fbb3e-05d8-4a15-a903-b40b43609955",
+                "9d0a2478-a57d-4848-8bb1-9d9b88add62a",
+                "58e65296-5b4e-4177-8dd1-c154be7f0f23"
+              ],
+              "data": [
+                {
+                  "geo_id": "GeoId5300107d-de6c-48e3-b61c-997472898c81",
+                  "geo_name": "GeoNameb89eebe6-094d-4eeb-8b63-32c283a97b1f",
+                  "values": [
+                    0.8596644109802092,
+                    0.6313410706180917,
+                    0.13886057425637466
+                  ],
+                  "max_value_index": 150
+                },
+                {
+                  "geo_id": "GeoId0ee55b4e-b234-47ea-bf29-826ff0d2ed5a",
+                  "geo_name": "GeoName0b789814-4b45-4167-821b-51744ee2cf20",
+                  "values": [
+                    0.8506723577774872,
+                    0.4368094584330504,
+                    0.5792475910893171
+                  ],
+                  "max_value_index": 37
+                },
+                {
+                  "geo_id": "GeoId08f9da1c-03b6-4c8a-9f8d-2cef5edddf2b",
+                  "geo_name": "GeoNamedd5d006a-a08e-491b-a6ae-808a3ac5a435",
+                  "values": [
+                    0.10741069207492115,
+                    0.6736367082140932,
+                    0.521993879030443
+                  ],
+                  "max_value_index": 121
+                }
+              ]
+            },
+            {
+              "position": 69,
+              "type": "google_trends_queries_list",
+              "title": "Title52f5b9b8-5758-412e-b293-ffaf4674708f",
+              "keywords": [
+                "Keyword671986fb-8bea-4dc9-939c-73c8a7d30972"
+              ],
+              "data": {
+                "top": [],
+                "rising": []
+              }
+            },
+            {
+              "position": 254,
+              "type": "google_trends_topics_list",
+              "title": "Title52792913-808d-47ee-b590-baf86bc3f9a2",
+              "keywords": [
+                "Keyword4fe0cc8c-e149-402a-913c-f17c91057a18"
+              ],
+              "data": {
+                "top": [],
+                "rising": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
