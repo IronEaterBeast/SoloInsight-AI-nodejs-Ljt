@@ -35,7 +35,7 @@ function failureSummary(err, kind, fallback = '操作失败') {
   const summaries = {
     APIConnectionTimeoutError: '接口连接超时', APIConnectionError: '无法连接接口',
     APIUserAbortError: '接口请求已取消', TimeoutError: '等待页面或接口超时',
-    '打开文章页超时': '等待文章页超时', TaskCanceledError: '采集任务已取消', invalid_signal_response: '信号返回缺少有效的 signals 数组',
+    '打开文章页超时': '等待文章页超时', TaskCanceledError: '采集任务已取消', invalid_signal_response: '信号返回结构不符合要求',
     empty_response: '接口返回空内容', parse_error: '无法解析接口返回的 JSON',
     format_error: '接口响应结构不符合简报格式', config_error: 'AI 端点配置不可用',
   };

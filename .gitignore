@@ -1,4 +1,5 @@
 # Logs
+/runtime-logs-delete-periodically/ai-response-diagnostics/
 logs
 *.log
 npm-debug.log*

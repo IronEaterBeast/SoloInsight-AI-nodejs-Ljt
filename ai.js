@@ -1,5 +1,6 @@
 const OpenAI = require('openai');
 const config = require('./config');
+const diagnostics = require('./aiResponseDiagnostics');
 
 function stripJsonMarkdown(content) {
   // 有些模型会把 JSON 包在 ```json ... ``` 代码块里，这里先做一层“去壳”。
@@ -11,33 +12,41 @@ function stripJsonMarkdown(content) {
     .trim();
 }
 
-function parseJsonResponse(content, { quiet = false } = {}) {
-  // 解析策略：
-  // 1) 先尝试整段 JSON.parse；
-  // 2) 失败后再做“截取首尾大括号”的容错解析；
-  // 3) 最终失败返回 null（由上层按 parse_error 处理）。
-  // stripped: 去掉 markdown 外壳后的候选 JSON 文本。
-  const stripped = stripJsonMarkdown(content);
-
+function parseJsonResponse(content) {
+  if (typeof content !== 'string') return undefined;
+  const text = stripJsonMarkdown(content);
   try {
-    return JSON.parse(stripped);
-  } catch (err) {
-    // Continue below and try to recover from markdown or explanatory text.
+    return JSON.parse(text);
+  } catch {
+    // Look for the first complete, valid object in a fenced or prose response.
   }
 
-  try {
-    // start/end: 兜底提取 JSON 主体边界。
-    const start = stripped.indexOf('{');
-    const end = stripped.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      return JSON.parse(stripped.slice(start, end + 1));
+  const objectStart = /\{\s*(?:"|\})/y;
+  let start = -1;
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (depth === 0) {
+      if (char !== '{') continue;
+      objectStart.lastIndex = index;
+      if (!objectStart.test(text)) continue;
+      start = index;
+      depth = 1;
+    } else if (quoted) {
+      if (char === '\\') index++;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) {
+      try {
+        return JSON.parse(text.slice(start, index + 1));
+      } catch {
+        // Balanced braces may appear in explanatory text without containing JSON.
+      }
     }
-  } catch (err) {
-    if (!quiet) console.error('[AI] JSON片段解析失败:', err.message);
   }
-
-  if (!quiet) console.error('[AI] JSON解析失败，原始返回:', String(content || '').slice(0, 1000));
-  return null;
+  return undefined;
 }
 
 const DIRECTION_TEXT_FIELDS = [
@@ -99,21 +108,6 @@ function recoverPartialAnalysis(content) {
     .filter(isValidDirection);
 
   return directions.length ? { is_valuable: true, directions } : null;
-}
-
-function summarizeParseError(content) {
-  const raw = String(content || '').trim();
-  const stripped = stripJsonMarkdown(raw);
-  const startsJson = stripped.startsWith('{') || stripped.startsWith('[');
-  const hasJsonFence = /```json/i.test(raw) || /```/i.test(raw);
-  const hasBraces = stripped.includes('{') && stripped.includes('}');
-  let category = '返回内容不是有效 JSON';
-  if (!raw) category = '模型返回为空';
-  else if (startsJson && !hasBraces) category = 'JSON 结构不完整（疑似截断）';
-  else if (!startsJson && hasJsonFence) category = '返回了 markdown 代码块，但内部 JSON 非法';
-  else if (!startsJson && hasBraces) category = '返回包含解释文本，JSON 片段解析失败';
-  else if (!startsJson) category = '返回了普通文本，不是 JSON';
-  return `${category}\n模型完整返回：\n${raw || '[empty]'}`;
 }
 
 const { normalizeScoreFields, normalizePaymentEvidence } = require('./opportunityRules');
@@ -226,6 +220,8 @@ function normalizeAiEndpoint(endpoint, index = 0) {
   // supportsThinking=false 时，禁止在请求体里发送 thinking 字段，
   // 避免某些 OpenAI-compatible 接口因不支持该字段而报错。
   const supportsThinking = parseBooleanLike(endpoint.supportsThinking, false);
+  const baseURLHost = getBaseUrlHost(baseURL);
+  const supportsJsonMode = parseBooleanLike(endpoint.supportsJsonMode ?? (baseURLHost === 'api.deepseek.com'));
 
   if (!apiKey || !baseURL || !model) return null;
 
@@ -242,10 +238,11 @@ function normalizeAiEndpoint(endpoint, index = 0) {
     provider,
     apiKey,
     baseURL,
-    baseURLHost: getBaseUrlHost(baseURL),
+    baseURLHost,
     model,
     thinkingType: thinkingType === 'enabled' ? 'enabled' : 'disabled',
     supportsThinking,
+    supportsJsonMode,
   };
 }
 
@@ -646,6 +643,8 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
       };
     }
 
+    if (cluster && endpoint.supportsJsonMode) request.response_format = { type: 'json_object' };
+
     // completion: provider 的原始响应对象。
     onCall?.(endpoint.model);
     const completion = await client.chat.completions.create(request, { signal });
@@ -661,20 +660,8 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
       };
     }
 
-    // parsed: JSON 解析后的对象结构（尚未做业务归一化）。
-    let parsed;
-    try {
-      // 单独拦截解析异常，避免落入外层 catch 被误记为 ai_error。
-      parsed = parseJsonResponse(rawContent, { quiet: singlePost });
-    } catch (err) {
-      return {
-        analysis: null,
-        aiMeta,
-        error: err,
-        status: 'parse_error',
-      };
-    }
-    if (!parsed) {
+    const parsed = parseJsonResponse(rawContent);
+    if (parsed === undefined) {
       const recovered = cluster ? null : recoverPartialAnalysis(rawContent);
       if (recovered) {
         console.warn('[AI] JSON 不完整，已部分恢复');
@@ -685,20 +672,24 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
           status: 'success',
         };
       }
+      const diagnosticPath = diagnostics.saveAiResponseDiagnostic(rawContent, endpoint);
       return {
         analysis: null,
         aiMeta,
-        error_message: summarizeParseError(rawContent),
+        diagnosticPath,
+        error_message: diagnosticPath || '无法解析接口返回的 JSON',
         status: 'parse_error',
       };
     }
 
     // normalized: 满足系统字段约束的最终分析结果。
     const normalized = cluster ? normalizeClusterAnalysis(parsed) : normalizeAnalysis(parsed);
+    const diagnosticPath = normalized ? null : diagnostics.saveAiResponseDiagnostic(rawContent, endpoint);
     return {
       analysis: normalized,
+      diagnosticPath,
       aiMeta,
-      error_message: normalized ? '' : `JSON 结构不符合系统分析格式\n模型完整返回：\n${String(rawContent || '')}`,
+      error_message: normalized ? '' : diagnosticPath || 'JSON 结构不符合系统分析格式',
       // JSON 能解析但不符合业务结构时，单独标记 format_error。
       status: normalized ? 'success' : 'format_error',
     };

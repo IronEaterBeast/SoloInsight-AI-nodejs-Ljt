@@ -119,6 +119,7 @@ const configuredAiEndpoints = [
 | `apiKey` | API 密钥；为空的对象会被忽略 |
 | `baseURL` | OpenAI-compatible API 根地址 |
 | `model` | 要调用的模型名称 |
+| `supportsJsonMode` | 需求简报是否发送 `response_format: { type: "json_object" }`。`api.deepseek.com` 默认开启，其他端点按实际支持情况显式设为 `true`，可通过 `false` 关闭 |
 | `thinkingType` | `enabled` 或 `disabled`，用于记录思考状态 |
 | `supportsThinking` | 该接口是否接受 `thinking` 请求参数；不确定时填 `false` |
 
@@ -707,6 +708,7 @@ speed * 0.13 +
 - 列表页和内容页采集不再等待网络完全空闲，而是等待 DOM 可读和链接/正文内容短暂稳定，以兼容持续发起网络请求的现代网页。
 - 正文超过 `MAX_CONTENT_CHARS` 会自动截断，以控制 token 消耗。
 - AI 分析耗时会受正文长度、网络和 DeepSeek 服务端负载影响，几十秒并不罕见。
+- AI 响应解析或结构校验失败时，脱敏后的前 2000 个字符只保存到 `runtime-logs-delete-periodically/ai-response-diagnostics/`，最多保留 20 份。采集日志只引用诊断文件路径，目录已加入 Git 忽略规则。
 - 采集日志通过 SSE 实时推送，同一条日志也会增量写入 `runtime-logs-delete-periodically`。采集管理页可筛选信息、警告和错误，按关键词搜索，逐篇展开或折叠。日志每行最多 800 个字符，每篇最多 8000 个字符。仅记录正文长度、检查结果和脱敏后的错误摘要。
 - 每轮日志汇总记录实际进入处理的帖子、各结果数量、耗时、各模型调用次数及接口报告的 token。动态入库可与黑名单拦截、弱信号、硬过滤或分析失败同时计数。未报告 token 的调用单独计数，采集汇总条和信号提取批次仍使用各自原有统计。
 - 默认数据库路径为 `data/opportunity.db`。

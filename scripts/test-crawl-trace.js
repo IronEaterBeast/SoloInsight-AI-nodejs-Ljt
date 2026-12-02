@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 const { createCrawlTrace, LINE_LIMIT, POST_LIMIT } = require('../crawlTrace');
 
@@ -32,7 +34,7 @@ test('采集 SSE 与落盘内容相同，全流程字段完整且无密钥或正
     }
     let reply, usage = okUsage;
     if (model === 'brief-model') {
-      reply = input.includes('简报空响应帖') ? '' : JSON.stringify(input.includes('硬过滤帖') ? { ...brief,
+      reply = input.includes('简报解析失败帖') ? `${body} Bearer ${key}` : input.includes('简报空响应帖') ? '' : JSON.stringify(input.includes('硬过滤帖') ? { ...brief,
         need: '网店自动抢购', experiment_plan: { ...brief.experiment_plan, pass_criteria: '有人点击' }, pain_evidence_quote: '' } : brief);
     } else {
       const isWeak = input.includes('弱信号帖');
@@ -50,7 +52,7 @@ test('采集 SSE 与落盘内容相同，全流程字段完整且无密钥或正
   await once(provider, 'listening');
   t.after(() => provider.close());
   process.env.DB_PATH = ':memory:';
-  process.env.AI_ENDPOINTS = JSON.stringify(['signal', 'brief'].map((id) => ({ id, provider: '测试端点', model: id + '-model',
+  process.env.AI_ENDPOINTS = JSON.stringify(['signal', 'brief'].map((id) => ({ id, provider: id === 'brief' ? id : '测试端点', model: id + '-model',
     apiKey: key, baseURL: 'http://127.0.0.1:' + provider.address().port + '/v1' })));
   process.env.SIGNAL_AI_ENDPOINT_ID = 'signal';
   process.env.SIGNAL_SYNTHESIS_ENDPOINT_ID = 'brief';
@@ -59,11 +61,21 @@ test('采集 SSE 与落盘内容相同，全流程字段完整且无密钥或正
   const localPage = { goto: async () => {} };
   crawler.launchBrowser = async () => ({ browser: {}, page: localPage });
   crawler.closeBrowser = async () => {};
-  const titles = ['收件箱帖', '弱信号帖', '黑名单帖', '硬过滤帖', '请求失败帖', '简报空响应帖', '抓取失败帖'];
+  const titles = ['收件箱帖', '弱信号帖', '黑名单帖', '硬过滤帖', '请求失败帖', '简报空响应帖', '简报解析失败帖', '抓取失败帖'];
   crawler.crawlPostPage = async (_page, url) => {
     const title = titles[Number(new URL(url).pathname.slice(1))];
     return title === '抓取失败帖' ? { title, httpStatus: 503 } : { title, rawContent: '<article><p>' + body + quote + '</p></article>' };
   };
+  const diagnosticRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'soloinsight-trace-'));
+  t.after(() => fs.rmSync(diagnosticRoot, { recursive: true }));
+  const diagnostics = require('../aiResponseDiagnostics');
+  const saveDiagnostic = diagnostics.saveAiResponseDiagnostic;
+  const diagnosticPaths = [];
+  t.mock.method(diagnostics, 'saveAiResponseDiagnostic', (raw, endpoint) => {
+    const diagnosticPath = saveDiagnostic(raw, endpoint, diagnosticRoot);
+    diagnosticPaths.push(diagnosticPath);
+    return diagnosticPath;
+  });
   const saved = [];
   const append = fs.appendFileSync;
   t.mock.method(fs, 'appendFileSync', (path, line, ...rest) => {
@@ -111,6 +123,10 @@ test('采集 SSE 与落盘内容相同，全流程字段完整且无密钥或正
   const text = saved.join('\n');
   for (const secret of [key, body, quote, 'Authorization', 'secret=']) assert.ok(!text.includes(secret));
   assert.equal(events.some((event) => event.type === 'ai_content'), false);
+  assert.equal(diagnosticPaths.length, 1);
+  assert.ok(diagnosticPaths[0] && text.includes(diagnosticPaths[0]));
+  assert.equal(fs.readFileSync(path.join(diagnosticRoot, diagnosticPaths[0]), 'utf8'), `${body} Bearer [REDACTED]`);
+  assert.ok(!text.includes('brief（brief）'));
   assert.equal(logs.filter((event) => event.start).length, titles.length);
   for (const [index, title] of titles.entries()) {
     const header = logs.find((event) => event.start && event.message.includes(title));
@@ -133,11 +149,12 @@ test('采集 SSE 与落盘内容相同，全流程字段完整且无密钥或正
     /最终结论：进动态/, /最终结论：跳过 · 硬过滤/, /最终结论：失败/,
     /\[错误\].*模型 signal-model.*HTTP 429 Too Many Requests.*可重试：否/,
     /\[错误\].*模型 brief-model.*empty_response.*可重试：否/,
+    /\[错误\].*模型 brief-model · 端点 brief · .*parse_error.*诊断文件/,
     /\[错误\].*HTTP 503 Service Unavailable.*可重试：是/,
-    /处理 7 篇 · 入收件箱 1 · 动态 2 · 黑名单拦截 1 · 弱信号跳过 1 · 硬过滤 1 · 跳过 1 · 失败 3 · 总耗时 \d+ ms · 总 token 用量 140（已报告；2 次未报告） · 模型调用 9 次/,
-    /本轮模型调用：signal-model · 6 次/, /本轮模型调用：brief-model · 3 次/,
+    /处理 8 篇 · 入收件箱 1 · 动态 2 · 黑名单拦截 1 · 弱信号跳过 1 · 硬过滤 1 · 跳过 1 · 失败 4 · 总耗时 \d+ ms · 总 token 用量 180（已报告；2 次未报告） · 模型调用 11 次/,
+    /本轮模型调用：signal-model · 7 次/, /本轮模型调用：brief-model · 4 次/,
   ]) assert.match(text, pattern);
-  assert.equal(calls.length, 9);
+  assert.equal(calls.length, 11);
   assert.ok(events.some((event) => event.type === 'done'));
 });
 

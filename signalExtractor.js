@@ -1,6 +1,7 @@
 const OpenAI = require('openai');
 const config = require('./config');
 const { getAiEndpoints, parseJsonResponse } = require('./ai');
+const diagnostics = require('./aiResponseDiagnostics');
 
 const TYPES = ['pain', 'paid_request', 'tool_dissatisfaction', 'workaround', 'spend', 'change'];
 const compact = (text) => text.normalize('NFKC').replace(/[“”「」]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
@@ -39,12 +40,14 @@ function validateDigest(raw, content, onReason = () => {}) {
 }
 
 function validateSignals(result, content, { strict = false, onValidation } = {}) {
-  if (!Array.isArray(result?.signals)) throw new Error('invalid_signal_response');
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('invalid_signal_response');
+  const items = result.signals ?? [];
+  if (!Array.isArray(items)) throw new Error('invalid_signal_response');
   const source = compact(content);
   const signals = [], seen = new Set();
   let discarded = 0;
   const reasons = {};
-  for (const item of result.signals) {
+  for (const item of items) {
     const { type, alternative, side = 'buyer', severity = 0, tried = '' } = item || {};
     const [role, task, quote] = ['role', 'task', 'quote'].map((key) => typeof item?.[key] === 'string' ? item[key].trim() : '');
     const normalizedQuote = compact(quote);
@@ -140,8 +143,21 @@ async function extractSignals({ title, content, endpoint = signalEndpoint(), sig
     ],
   }, { signal });
   onUsage?.(response.usage);
-  const parsed = parseJsonResponse(response.choices[0]?.message?.content || '', { quiet: true });
-  return { ...validateSignals(parsed, content, { strict: true, onValidation }), model: endpoint.model };
+  const rawContent = response.choices?.[0]?.message?.content || '';
+  const parsed = parseJsonResponse(rawContent);
+  if (parsed === undefined) {
+    const error = new Error('parse_error');
+    error.diagnosticPath = diagnostics.saveAiResponseDiagnostic(rawContent, endpoint);
+    throw error;
+  }
+  try {
+    return { ...validateSignals(parsed, content, { strict: true, onValidation }), model: endpoint.model };
+  } catch (error) {
+    if (error.message === 'invalid_signal_response') {
+      error.diagnosticPath = diagnostics.saveAiResponseDiagnostic(rawContent, endpoint);
+    }
+    throw error;
+  }
 }
 
 module.exports = { validateSignals, validateDigest, extractSignals, signalEndpoint };

@@ -9,16 +9,18 @@ const { failureSummary, tokenUsage, ms, performance } = require('./crawlTrace');
 
 function observeAi(stage, endpoint, log, trace) {
   const started = performance.now();
-  const route = `模型 ${endpoint.model} · 端点 ${endpoint.provider || endpoint.id || '未知'}${endpoint.provider && endpoint.id ? `（${endpoint.id}）` : ''}`;
+  const { provider, id, model } = endpoint;
+  const endpointLabel = provider && id && provider !== id ? `${provider}（${id}）` : provider || id || '未知';
+  const route = `模型 ${model} · 端点 ${endpointLabel}`;
   let called = false;
   let usage = tokenUsage();
   return {
     onCall(model) { called = true; trace?.aiCall(model); },
     onUsage(raw) { usage = tokenUsage(raw); },
-    finish({ error, status, grade } = {}) {
+    finish({ error, status, grade, diagnosticPath = error?.diagnosticPath } = {}) {
       if (called) trace?.aiUsage(usage);
       const usageLine = `token 输入 ${usage.prompt ?? '未提供'} / 输出 ${usage.completion ?? '未提供'} / 总计 ${usage.total ?? '未提供'}`;
-      const detail = error || status ? ` · ${failureSummary(error, status, '请求或处理异常')} · 可重试：否（现有流程单次尝试）` : '';
+      const detail = error || status ? ` · ${failureSummary(error, status, '请求或处理异常')}${diagnosticPath ? ` · 诊断文件 ${diagnosticPath}` : ''} · 可重试：否（现有流程单次尝试）` : '';
       log(`${stage} · ${ms(started)} · ${route}${grade ? ` · 目标 ${grade} 级` : ''} · ${usageLine}${detail}`, detail ? 'error' : 'info');
     },
   };
@@ -127,7 +129,7 @@ async function processPostSignals({ post, briefEndpoint, rules, sourceType, task
     task?.throwIfCanceled();
     return { status: 'failed' };
   }
-  brief.finish({ error: returned.error, status: returned.analysis ? null : returned.status || 'format_error', grade });
+  brief.finish({ error: returned.error, status: returned.analysis ? null : returned.status || 'format_error', diagnosticPath: returned.diagnosticPath, grade });
   const checksStarted = performance.now();
   let checks;
   let result;
