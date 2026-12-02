@@ -1694,7 +1694,7 @@ function initDb() {
     ['risk_points', 'TEXT'],
     ['next_validation_steps', 'TEXT'],
     ['experiment_plan', 'TEXT'],
-    // manual_notes: 手动机会的长备注字段，系统机会默认留空。
+    // manual_notes: 用户在任意机会下填写的长备注。
     ['manual_notes', 'TEXT'],
     // 将 AI 路由信息固化到机会表，便于按机会质量直接回看来源模型。
     ['ai_endpoint_index', 'INTEGER'],
@@ -3216,8 +3216,10 @@ function getOpportunities(filters = {}) {
     offset,
   };
   const hasCurrentScore = '(score_version IS 3 OR score_version IS 4 OR (score_version IS 2 AND COALESCE(payment_evidence_level, 0) IN (1, 2)))';
-  if (filters.scoreScope === 'current') where.push(hasCurrentScore);
-  if (filters.scoreScope === 'history') where.push(`NOT ${hasCurrentScore}`);
+  // Manual opportunities belong in the current inbox regardless of score.
+  const isCurrentInbox = `(origin_type IS 'manual' OR ${hasCurrentScore})`;
+  if (filters.scoreScope === 'current') where.push(isCurrentInbox);
+  if (filters.scoreScope === 'history') where.push(`NOT ${isCurrentInbox}`);
 
   if (filters.titleKeyword) {
     const keyword = String(filters.titleKeyword)
@@ -3340,6 +3342,10 @@ function getOpportunities(filters = {}) {
     pageSize: safePageSize,
     totalPages: Math.max(1, Math.ceil(total / safePageSize)),
   };
+}
+
+function updateOpportunityNotes(id, notes) {
+  return db.prepare('UPDATE opportunities SET manual_notes = ? WHERE id = ?').run(notes, id).changes > 0;
 }
 
 function updateOpportunityLabel(id, label, reason, tag = 'other') {
@@ -5941,6 +5947,7 @@ module.exports = {
   getPostsComparison,
   getPostComparisonDetail,
   updateOpportunityLabel,
+  updateOpportunityNotes,
   getOpportunityById,
   getOpportunityDetail,
   addOpportunityValidationLog,

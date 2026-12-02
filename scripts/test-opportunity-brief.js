@@ -66,6 +66,23 @@ async function main() {
     const second = await get('/api/opportunities?scoreScope=current&pageSize=2&page=2');
     assert.deepEqual(first.items.map((row) => row.id), [aHigh, aLow]);
     assert.deepEqual(second.items.map((row) => row.id), [bHigh, bLow]);
+
+    const manual = db.addOpportunity({ title: 'Manual opportunity', origin_type: 'manual', label: 'pending' });
+    const manualPath = '/api/opportunities?originType=manual';
+    assert.deepEqual((await get(`${manualPath}&label=pending`)).items.map((row) => row.id), [manual]);
+    assert.deepEqual((await get(`${manualPath}&scoreScope=current`)).items.map((row) => row.id), [manual]);
+    assert.equal((await get(`${manualPath}&scoreScope=history`)).total, 0);
+
+    for (const label of ['focus', 'consider', 'later', 'rejected']) {
+      const response = await fetch(`${base}/api/opportunities/${manual}/label`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label }),
+      });
+      assert.equal(response.status, 200);
+      const matching = await get(`${manualPath}&scoreScope=current&label=${label}&pageSize=1`);
+      assert.equal(matching.total, 1);
+      assert.deepEqual(matching.items.map((row) => row.id), [manual]);
+      assert.equal((await get(`${manualPath}&label=pending`)).total, 0);
+    }
   } finally {
     server.close();
   }

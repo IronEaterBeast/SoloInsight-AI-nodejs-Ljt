@@ -1029,7 +1029,7 @@ function buildManualOpportunityPayload(body = {}) {
     business_model: normalizeOptionalText(body.businessModel || body.business_model, 1000),
     risk_points: normalizeOptionalText(body.riskPoints || body.risk_points, 4000),
     next_validation_steps: parseTextList(body.nextValidationSteps || body.next_validation_steps, 20, 300),
-    // manual_notes 专门留给用户做长备注，不挤占 AI 结构化字段。
+    // manual_notes 保存用户自己的备注。
     manual_notes: normalizeOptionalText(body.manualNotes || body.manual_notes, 20000),
     label: 'pending',
     ai_endpoint_index: null,
@@ -4237,6 +4237,22 @@ app.get('/api/opportunities/:id', (req, res) => {
 
   const similar_demand = getSimilarDemandReferences([id], true).get(id) ?? null;
   res.json({ ...opportunity, similar_demand });
+});
+
+app.patch('/api/opportunities/:id/notes', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return badRequest(res, 'invalid opportunity id');
+
+  const notes = req.body?.manual_notes;
+  if (typeof notes !== 'string' || notes.length > 20000) {
+    return badRequest(res, '备注必须是文本，最多 20000 字符。');
+  }
+
+  const savedNotes = notes.trim() ? notes : '';
+  if (!db.updateOpportunityNotes(id, savedNotes)) {
+    return res.status(404).json({ error: 'opportunity_not_found' });
+  }
+  return res.json({ manual_notes: savedNotes });
 });
 
 app.get('/api/opportunity-blacklist', (req, res) => res.json(db.listOpportunityBlacklist()));

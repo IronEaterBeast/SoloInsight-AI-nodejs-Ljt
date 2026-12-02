@@ -1242,6 +1242,16 @@
     #panel-opportunity-inbox .inbox-row { padding: 14px 16px; }
     #panel-opportunity-inbox .inbox-title { color: var(--ink); font-size: 20px; line-height: 1.4; font-weight: 600; }
     #panel-opportunity-inbox .topic-meta { gap: 3px 8px; margin-top: 4px; font-size: 15px; line-height: 1.5; }
+    .opportunity-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .inbox-note-preview:not([hidden]) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      margin: 6px 0 0;
+    }
+    #opportunityNotesText { min-height: 220px; }
+    #opportunityNotesError:not([hidden]) { display: block; }
     #panel-opportunity-inbox .topic-node,
     #panel-opportunity-inbox .topic-count,
     #panel-opportunity-inbox .text-action { font-size: 15px; line-height: 1.4; }
@@ -2131,6 +2141,21 @@
         </div>
       </form>
       <div id="pageManagerList" style="margin-top: 14px;"></div>
+    </div>
+  </div>
+
+  <div id="opportunityNotesModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="opportunityNotesTitle">
+    <div class="modal wide">
+      <h3 id="opportunityNotesTitle">机会备注</h3>
+      <p id="opportunityNotesSubject" class="meta"></p>
+      <form id="opportunityNotesForm" class="form-grid">
+        <textarea id="opportunityNotesText" aria-label="机会备注" maxlength="20000" placeholder="记录你的想法、关键点和下一步"></textarea>
+        <div id="opportunityNotesError" class="notice error" role="alert" hidden></div>
+        <div class="actions">
+          <button type="submit" id="saveOpportunityNotesBtn">保存备注</button>
+          <button type="button" id="cancelOpportunityNotesBtn" class="secondary">取消</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -5429,16 +5454,28 @@ uniqueLinks`;
       ].filter(Boolean).join('');
     }
 
+    function renderOpportunityNotesButton(id) {
+      return `<button type="button" class="secondary text-action" data-edit-opportunity-notes="${id}">备注</button>`;
+    }
+
+    function renderOpportunityNotesText(opportunity, preview = false) {
+      const notes = opportunity.manual_notes || '';
+      return `<p class="opportunity-note-text${preview ? ' inbox-note-preview' : ''}" data-opportunity-notes="${opportunity.id}"${notes ? '' : ' hidden'}>${escapeHtml(notes)}</p>`;
+    }
+
     function renderInboxRow(opportunity) {
       const { id } = opportunity;
-      const grade = ['A', 'B'].includes(opportunity.demand_brief?.grade) ? opportunity.demand_brief.grade : '旧';
+      const manual = opportunity.origin_type === 'manual';
+      const grade = manual ? '手' : ['A', 'B'].includes(opportunity.demand_brief?.grade) ? opportunity.demand_brief.grade : '旧';
+      const gradeLabel = manual ? '手动录入' : grade === '旧' ? '旧版' : `${grade} 级`;
       const similar = opportunity.similar_post_count ?? opportunity.similar_demand?.post_count ?? 0;
       const source = opportunity.posts?.find((post) => post.source_name)?.source_name;
       return `<article class="topic-row inbox-row">
-        <span class="topic-icon" data-grade="${grade}" aria-label="${grade === '旧' ? '旧版' : `${grade} 级`}">${grade}</span>
+        <span class="topic-icon" data-grade="${grade}" aria-label="${gradeLabel}">${grade}</span>
         <div class="topic-main">
           <a class="topic-title inbox-title" href="/opportunities/${id}">${escapeHtml(opportunity.title || '未命名机会')}</a>
-          <div class="topic-meta">${renderOpportunityMeta(opportunity, source)}${renderTopicActions(opportunity)}</div>
+          <div class="topic-meta">${renderOpportunityMeta(opportunity, source)}${renderOpportunityNotesButton(id)}${renderTopicActions(opportunity)}</div>
+          ${renderOpportunityNotesText(opportunity, true)}
         </div>
         ${similar > 0 ? `<span class="topic-count">相似 ${escapeHtml(similar)} 篇</span>` : ''}
       </article>`;
@@ -5559,6 +5596,13 @@ uniqueLinks`;
             ${(opportunity.rejection_reason || opportunity.rejection_tag) ? `<button class="secondary text-action" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
           </div>
         </div>
+        <section class="forum-cell topic-detail-content" aria-labelledby="opportunityDetailNotesTitle">
+          <div class="actions">
+            <h3 id="opportunityDetailNotesTitle">我的备注</h3>
+            ${renderOpportunityNotesButton(id)}
+          </div>
+          ${renderOpportunityNotesText(opportunity)}
+        </section>
         <section class="forum-cell topic-detail-content" aria-label="决策简报">
           ${brief ? `<p><strong>需求一句话：</strong>${escapeHtml(brief.need)}</p>
             <p><strong>痛点强度：</strong>${escapeHtml(brief.pain_intensity)} / 5</p>
@@ -5581,7 +5625,6 @@ uniqueLinks`;
             ${scores.length ? `<p><strong>评分明细：</strong>${scores.map(([name, value]) => `${name} ${escapeHtml(value)}`).join(' · ')}</p>` : ''}
             ${attribution || opportunity.origin_type === 'manual' ? `<p class="meta">AI 归因：${escapeHtml(opportunity.origin_type === 'manual' ? '手动录入' : attribution)}</p>` : ''}
             ${opportunity.discovered_by_apis?.length ? `<p class="meta">发现 API：${opportunity.discovered_by_apis.map((item) => escapeHtml([item.ai_provider || item.endpoint_id, item.ai_model].filter(Boolean).join(' / '))).join(' · ')}</p>` : ''}
-            ${opportunity.manual_notes ? `<p><strong>手动备注：</strong>${escapeHtml(opportunity.manual_notes)}</p>` : ''}
             ${opportunity.next_validation_steps?.length ? `<p><strong>历史验证动作：</strong>${opportunity.next_validation_steps.map(escapeHtml).join('；')}</p>` : ''}
             <h3>验证日志</h3><div class="validation-log-list" data-opportunity-id="${id}"></div>
           </details>
@@ -5663,7 +5706,9 @@ uniqueLinks`;
           const [row, posts] = await Promise.all([api(`/api/opportunities/${opportunity_id}`), api(`/api/opportunities/${opportunity_id}/posts?pageSize=1`)]);
           return { ...row, posts: posts.items, experiment_status: 'active' };
         }));
-        const filtered = rows.filter((row) => ([3, 4].includes(row.score_version) || (row.score_version === 2 && [1, 2].includes(row.payment_evidence_level))) && ['label', 'originType', 'sourceType', 'opportunityType'].every((field) => {
+        const filtered = rows.filter((row) => (row.origin_type === 'manual'
+          || [3, 4].includes(row.score_version)
+          || (row.score_version === 2 && [1, 2].includes(row.payment_evidence_level))) && ['label', 'originType', 'sourceType', 'opportunityType'].every((field) => {
           const column = field.replace('Type', '_type');
           return !params.has(field) || params.get(field) === row[column];
         }) && (!params.has('titleKeyword') || row.title?.toLowerCase().includes(params.get('titleKeyword').toLowerCase())));
@@ -5776,6 +5821,61 @@ uniqueLinks`;
       }
     }
 
+    function openOpportunityNotes(button) {
+      const modal = $('#opportunityNotesModal');
+      const article = button.closest('article');
+      const textarea = $('#opportunityNotesText');
+      modal.dataset.opportunityId = button.dataset.editOpportunityNotes;
+      $('#opportunityNotesSubject').textContent = article.querySelector('.inbox-title, .topic-detail-title').textContent;
+      textarea.defaultValue = article.querySelector('[data-opportunity-notes]').textContent;
+      textarea.value = textarea.defaultValue;
+      $('#opportunityNotesError').hidden = true;
+      modal.classList.add('active');
+      syncModalState();
+      textarea.focus();
+    }
+
+    function closeOpportunityNotes() {
+      if ($('#saveOpportunityNotesBtn').disabled) return;
+      const textarea = $('#opportunityNotesText');
+      if (textarea.value !== textarea.defaultValue && !window.confirm('备注尚未保存，确定放弃改动吗？')) return;
+      $('#opportunityNotesModal').classList.remove('active');
+      syncModalState();
+    }
+
+    async function saveOpportunityNotes(event) {
+      event.preventDefault();
+      const modal = $('#opportunityNotesModal');
+      const id = Number(modal.dataset.opportunityId);
+      const textarea = $('#opportunityNotesText');
+      const button = $('#saveOpportunityNotesBtn');
+      const error = $('#opportunityNotesError');
+      if (button.disabled) return;
+      button.disabled = true;
+      textarea.readOnly = true;
+      error.hidden = true;
+      try {
+        const result = await api(`/api/opportunities/${id}/notes`, {
+          method: 'PATCH',
+          body: JSON.stringify({ manual_notes: textarea.value }),
+        });
+        document.querySelectorAll(`[data-opportunity-notes="${id}"]`).forEach((preview) => {
+          preview.textContent = result.manual_notes;
+          preview.hidden = !result.manual_notes;
+        });
+        if (opportunityDetailId === id) invalidateInboxSnapshot();
+        modal.classList.remove('active');
+        syncModalState();
+        showOpportunityNotice('备注已保存。');
+      } catch {
+        error.textContent = '备注保存失败，请重试。';
+        error.hidden = false;
+      } finally {
+        button.disabled = false;
+        textarea.readOnly = false;
+      }
+    }
+
     function openManualOpportunityModal() {
       state.manualOpportunitySimilarId = null;
       $('#manualOpportunityForm').reset();
@@ -5816,13 +5916,20 @@ uniqueLinks`;
         });
         state.manualOpportunitySimilarId = result.similarOpportunityId || null;
         closeManualOpportunityModal();
+        $('#opportunityFilterForm').reset();
+        selectInboxSegment('pending');
         await loadOpportunities(1);
-        await loadDailyWorkflowSummary();
-        showOpportunityNotice(
+        showNotice('#opportunityNotice',
           result.similarOpportunityId
             ? `手动机会已保存。系统检测到相似机会 #${result.similarOpportunityId}，本次仍保留你的独立记录。`
             : '手动机会已保存。',
+          'success', { sticky: true },
         );
+        const detailLink = document.createElement('a');
+        detailLink.href = `/opportunities/${result.opportunity.id}`;
+        detailLink.textContent = '查看这条机会';
+        $('#opportunityNotice').append(' ', detailLink);
+        await loadDailyWorkflowSummary();
       } catch (err) {
         showOpportunityNotice(`手动机会保存失败：${err.message}`, 'error');
       } finally {
@@ -7639,6 +7746,15 @@ uniqueLinks`;
     $('#resetOpportunityFiltersBtn').addEventListener('click', () => {
       $('#opportunityFilterForm').reset();
       loadOpportunities(1);
+    });
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-edit-opportunity-notes]');
+      if (button) openOpportunityNotes(button);
+    });
+    $('#opportunityNotesForm').addEventListener('submit', saveOpportunityNotes);
+    $('#cancelOpportunityNotesBtn').addEventListener('click', closeOpportunityNotes);
+    $('#opportunityNotesModal').addEventListener('click', (event) => {
+      if (event.target === event.currentTarget) closeOpportunityNotes();
     });
     $('#openManualOpportunityBtn').addEventListener('click', openManualOpportunityModal);
     $('#startValidationModeBtn').addEventListener('click', enterOpportunityValidationMode);

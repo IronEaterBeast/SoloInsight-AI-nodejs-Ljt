@@ -366,7 +366,9 @@ id DESC
 - 用环境变量 `OPPORTUNITY_BLACKLIST_SIMILARITY` 调整余弦相似度阈值，修改后重启，等于阈值也命中。任务匹配默认 **0.85**，任务文本已经去掉独立的角色字段，再采用偏保守的起始阈值以降低无关任务被拦截的风险。沿用旧版匹配的条目默认仍为 **0.80**。两个默认值均可被上述变量覆盖。0.85 尚未在真实向量样本上校准。
 - 采集汇总的“黑名单拦截 N 条”可打开黑名单页最近 20 条拦截明细。每个条目可展开查看自己的最近 20 条明细，并直接撤销。每次拦截只记录最佳命中，明细包含帖子 ID、标题和链接、命中条目、阶段、相似度和时间。手动聚类综合记录锚点帖子。数据库全局保留最近 1000 条明细，累计拦截次数继续保留。
 
-也可以手动新增机会。手动机会使用 `origin_type = manual` 并可保存较长的 `manual_notes`；系统仍会生成向量并提示相似项，但不会自动与历史机会合并，避免覆盖人工判断。
+在「机会收件箱」任意列表或机会详情点击「备注」，可记录想法、关键点和下一步。每条机会可保存一份多行备注，列表展示前两行，详情展示全文。清空后保存可移除备注。手动新增时填写的备注也可以继续编辑。
+
+也可以手动新增机会。手动机会使用 `origin_type = manual` 并可保存较长的 `manual_notes`。保存后清空筛选并返回「待查看」，也可从保存提示直接打开详情。手动机会按标签出现在对应列表，例如标记为重点关注后可在「重点关注」查看。系统仍会生成向量并提示相似项，但不会自动与历史机会合并，避免覆盖人工判断。
 
 ### 采集管理
 
@@ -598,7 +600,7 @@ speed * 0.13 +
 
 `next_validation_steps` 使用 JSON 字符串存储。历史扩展列和评分列继续保留，避免破坏已有数据库。
 
-机会详情采用决策简报：单帖和聚类简报展示需求、痛点强度和引文、难点、现有办法及结论，待验证问题默认折叠；证据区增加相似需求统计。首页「待筛选机会」与收件箱「待查看」均包含所有待查看机会，覆盖当前评分记录和历史记录。收件箱的「全部」「稍后」「已拒绝」沿用当前评分范围（A/B 级单帖与聚类简报，以及有 1 或 2 级付费证据的 V2 机会），历史记录可从「历史」查看。
+机会详情采用决策简报：单帖和聚类简报展示需求、痛点强度和引文、难点、现有办法及结论，待验证问题默认折叠；证据区增加相似需求统计。首页「待筛选机会」与收件箱「待查看」均包含所有待查看机会，覆盖当前评分记录和历史记录。收件箱的「全部」「重点关注」「可以考虑」「稍后再看」「已拒绝」涵盖手动机会与当前评分范围内的系统机会（A/B 级单帖与聚类简报，以及有 1 或 2 级付费证据的 V2 机会），其余系统机会可从「历史」查看。
 
 ## API 接口
 
@@ -649,7 +651,7 @@ speed * 0.13 +
 | POST | `/api/crawl/tasks/:id/cancel` | 手动停止由采集事件流返回任务 ID 的当前任务 |
 | POST | `/api/crawl/all/discover` | 对所有启用源执行发现帖子 |
 | POST | `/api/crawl/all/analyze` | 对所有启用源执行分析到期帖子 |
-| GET | `/api/opportunities` | 分页获取机会情报及 `similar_post_count`；`scoreScope=current` 包含 A/B 级单帖与聚类简报及有付费证据的 V2 机会，`scoreScope=history` 为其他记录，不传则不限制 |
+| GET | `/api/opportunities` | 分页获取机会情报及 `similar_post_count`；`scoreScope=current` 包含手动机会、A/B 级单帖与聚类简报及有付费证据的 V2 机会，`scoreScope=history` 为其他记录，不传则不限制 |
 | GET | `/api/post-digests` | 按 `status`（`unread` / `read` / `favorite`，默认 `unread`）和 `page` 分页查看动态 |
 | PATCH | `/api/post-digests/:postId` | 传入 `status` 更新动态状态 |
 | GET | `/api/posts/comparison` | 分页获取帖子多 API 对比列表 |
@@ -657,6 +659,7 @@ speed * 0.13 +
 | POST | `/api/opportunities` | 手动新增机会，始终保留独立记录 |
 | GET | `/api/opportunities/:id` | 获取机会详情，含关联帖子、来源和 `similar_demand`（相似帖与来源数、最早和最近时间、付费篇数及原帖链接） |
 | GET | `/api/opportunities/:id/posts` | 分页获取关联帖子，含全量 `total`、`source_count` 及每帖最多两条 `evidence_quotes` |
+| PATCH | `/api/opportunities/:id/notes` | 保存或清空机会备注，传入 `manual_notes` 字符串（最多 20000 字符） |
 | POST | `/api/opportunities/:id/label` | 更新机会标签。标为 `rejected` 时可传 `reason`、`reasonTag` 和 `blacklist: true` |
 | GET | `/api/opportunity-blacklist` | 查看黑名单状态和拦截统计 |
 | GET | `/api/opportunity-blacklist/hits` | 查看全局最近 20 条拦截明细 |
