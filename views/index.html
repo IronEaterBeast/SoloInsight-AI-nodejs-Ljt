@@ -1354,7 +1354,9 @@
       </div>
       <div class="actions inbox-segments forum-cell" id="inboxSegments" role="group" aria-label="收件箱状态">
         <button type="button" class="secondary" data-inbox="pending" aria-pressed="true">待查看</button>
-        <button type="button" class="secondary" data-inbox="later" aria-pressed="false">稍后</button>
+        <button type="button" class="secondary" data-inbox="focus" aria-pressed="false">重点关注</button>
+        <button type="button" class="secondary" data-inbox="consider" aria-pressed="false">可以考虑</button>
+        <button type="button" class="secondary" data-inbox="later" aria-pressed="false">稍后再看</button>
         <button type="button" class="secondary" data-inbox="active" aria-pressed="false">实验中</button>
         <button type="button" class="secondary" data-inbox="rejected" aria-pressed="false">已拒绝</button>
         <button type="button" class="secondary" data-inbox="all" aria-pressed="false">全部</button>
@@ -5541,7 +5543,12 @@ uniqueLinks`;
           <nav class="topic-breadcrumb" aria-label="面包屑"><a href="/#opportunity-inbox" data-return-inbox>机会收件箱</a> › ${title}</nav>
           <h1 class="topic-detail-title">${title}</h1>
           <div class="topic-meta">${renderOpportunityMeta(opportunity, posts.items.find((post) => post.source_name)?.source_name)}<span class="dot">•</span>${escapeHtml(opportunityLabelText[label] || label || '待查看')}</div>
-          <div class="topic-meta">${renderTopicActions(opportunity, experiment?.status)}</div>
+          <div class="topic-meta">
+            ${renderTopicActions(opportunity, experiment?.status)}
+            ${extraLabels.filter(([key]) => key !== label).map(([key, text]) => `<button class="secondary text-action" data-opportunity-label="${key}">${text}</button>`).join('')}
+            <button class="secondary text-action" onclick="addValidationCheckin(${id})">记录验证进展</button>
+            ${(opportunity.rejection_reason || opportunity.rejection_tag) ? `<button class="secondary text-action" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
+          </div>
         </div>
         <section class="forum-cell topic-detail-content" aria-label="决策简报">
           ${brief ? `<p><strong>需求一句话：</strong>${escapeHtml(brief.need)}</p>
@@ -5558,11 +5565,6 @@ uniqueLinks`;
           ${plan ? renderExperimentPlan(plan) : '<p class="meta">暂无实验计划</p>'}
           ${experiment ? `<p class="meta">实验状态：${({ active: '进行中', passed: '已通过', stopped: '已终止', expired: '已到期，未结论' })[experiment.status] || '—'}</p>` : ''}
           ${experiment?.status === 'active' ? `<div class="topic-meta"><button class="secondary text-action" onclick="finishExperiment(${id}, 'passed')">记录通过</button><button class="secondary text-action" onclick="finishExperiment(${id}, 'stopped')">终止实验</button></div>` : ''}
-          <details class="decision-more"><summary>更多操作</summary><div class="topic-meta">
-            ${extraLabels.filter(([key]) => key !== label).map(([key, text]) => `<button class="secondary text-action" data-opportunity-label="${key}">${text}</button>`).join('')}
-            <button class="secondary text-action" onclick="addValidationCheckin(${id})">记录验证进展</button>
-            ${(opportunity.rejection_reason || opportunity.rejection_tag) ? `<button class="secondary text-action" onclick="openRejectReasonViewModal(${id})">查看不适合原因</button>` : ''}
-          </div></details>
           <details class="ai-inference" ontoggle="if (this.open) loadValidationLogs(${id}, this.querySelector('.validation-log-list'))">
             <summary>AI 推测，未经验证 · 补充信息</summary>
             ${brief?.unknowns?.length ? `<strong>待验证问题</strong><ul>${brief.unknowns.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : ''}
