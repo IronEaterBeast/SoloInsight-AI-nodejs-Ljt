@@ -29,6 +29,7 @@ const { createBlacklistEntry, matchBlacklistBeforeBrief, matchBlacklistAfterBrie
 const { randomUUID } = require('node:crypto');
 const { createCrawlCompletion, executeWindowsPowerAction, validAction, summarizeCrawl, crawlModeNames } = require('./crawlCompletion');
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
+const { formatLogEvent, createCrawlTrace, failureSummary, ms, performance } = require('./crawlTrace');
 
 const app = express();
 app.locals.executePowerAction = executeWindowsPowerAction;
@@ -71,11 +72,9 @@ const preflightTasks = new Map();
 function appendRuntimeLog(message) {
   try {
     fs.mkdirSync(runtimeLogDir, { recursive: true });
-    const now = new Date();
-    const date = now.toISOString().slice(0, 10);
-    const timestamp = now.toISOString();
+    const date = message.slice(1, 11);
     const logPath = path.join(runtimeLogDir, `${date}.log`);
-    fs.appendFileSync(logPath, `[${timestamp}] ${message}\n`, 'utf8');
+    fs.appendFileSync(logPath, `${message}\n`, 'utf8');
   } catch (err) {
     console.error('[日志] 写入运行日志失败:', err);
   }
@@ -86,9 +85,15 @@ function sendSse(res, payload) {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-function sendLog(res, message) {
-  appendRuntimeLog(message);
-  sendSse(res, { type: 'log', message });
+const logSecrets = () => getAiEndpoints().map(({ apiKey }) => apiKey);
+
+function deliverLog(res, event) {
+  appendRuntimeLog(event.message);
+  sendSse(res, event);
+}
+
+function sendLog(res, message, level = 'info') {
+  deliverLog(res, formatLogEvent(message, { level, secrets: logSecrets() }));
 }
 
 class TaskCanceledError extends Error {
@@ -104,18 +109,6 @@ function normalizeCrawlPageErrorMessage(err) {
   if (message === 'cannot_delete_last_page') return '不能删除最后一个入口页，请先删除整个规则组';
   if (message === 'cannot_disable_last_active_page') return '不能禁用最后一个启用中的入口页';
   return message;
-}
-
-function sendAiContentLog(res, payload) {
-  const content = String(payload.content || '');
-  appendRuntimeLog(`发送给AI的清洗内容：${payload.title || '无标题'} ${payload.url || ''}\n${content}`);
-  sendSse(res, {
-    type: 'ai_content',
-    title: payload.title || '',
-    url: payload.url || '',
-    length: content.length,
-    content,
-  });
 }
 
 function setupSse(req, res) {
@@ -150,7 +143,7 @@ function setupSse(req, res) {
 
   res.once('close', () => {
     if (res.writableEnded) return;
-    appendRuntimeLog('SSE连接已关闭，取消后端采集任务');
+    sendLog(res, 'SSE连接已关闭，取消后端采集任务', 'warning');
     task.cancel('disconnect');
   });
 
@@ -1225,6 +1218,8 @@ async function crawlPostPage(page, url) {
   return {
     title: result?.title || '',
     rawContent: result?.rawContent || result?.html || result?.content || '',
+    crawlError: result?.crawlError,
+    httpStatus: result?.httpStatus,
   };
 }
 
@@ -1343,7 +1338,7 @@ async function discoverSourcePosts(source, crawlPage, page, res, task) {
   sendLog(res, `发现可新增观察帖子${stats.candidateUrls}个，本次按发现帖子上限取${stats.discovered}个，新增观察${stats.observedAdded}个，已在观察池${stats.observedExisting}个`);
   const addedUrls = Array.isArray(observedResult.addedUrls) ? observedResult.addedUrls : [];
   if (addedUrls.length > 0) {
-    sendLog(res, `本次新增观察URL：\n${addedUrls.join('\n')}`);
+    sendLog(res, `本次新增观察 URL：${addedUrls.join(' · ')}`);
   }
 
   db.updateSourceDiscoveryTime(source.id);
@@ -1515,81 +1510,109 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
   for (let i = 0; i < newUrls.length; i += 1) {
     task?.throwIfCanceled();
     const url = newUrls[i];
-    sendLog(res, `[${i + 1}/${newUrls.length}] ${url}`);
-    db.markObservedUrlAnalyzeAttempt(url);
-
-    const existingPost = db.getPostByUrl(url);
-    if (existingPost && (!['pending', 'failed_retryable'].includes(existingPost.analysis_status) || db.hasSignalExtraction(existingPost.id))) {
-      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
-      db.markSeenUrlPost(url, existingPost.id);
-      db.markObservedUrlDone(url);
-      stats.skipped += 1;
-      sendLog(res, '已入库，跳过');
-      continue;
-    }
-
-    sendLog(res, '正在打开文章页...');
-    let post;
+    const trace = task.crawlTrace.post();
+    const started = performance.now();
+    let post, postRecord, existingPost, opened = false;
+    let outcome = { status: 'failed' };
+    const open = () => {
+      if (opened) return;
+      opened = true;
+      trace.open({ id: (postRecord || existingPost)?.id, title: post?.title || existingPost?.title, source: source.name, url });
+    };
+    const capture = (err, reason, retry, status) => {
+      open();
+      const summary = failureSummary(status >= 400 ? { status } : err, null, reason);
+      trace.log(`抓取正文 · ${ms(started)} · 0 字 · ${summary} · 模型/端点：不适用 · 可重试：${retry}`, 'error');
+    };
     try {
-      post = await withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时');
-      task?.throwIfCanceled();
-    } catch (err) {
-      task?.throwIfCanceled();
-      stats.failed++;
-      stats.skipped += 1;
-      db.markObservedUrlRetry(url, err.message);
-      sendLog(res, `文章页采集失败：${err.message}`);
-      continue;
-    }
-
-    if (!post.rawContent) {
-      stats.failed++;
-      stats.skipped += 1;
-      db.markObservedUrlRetry(url, '内容为空');
-      sendLog(res, '内容为空，跳过');
-      continue;
-    }
-
-    sendLog(res, `文章页打开完成，标题：${post.title || '无标题'}`);
-    sendLog(res, '正在清洗正文...');
-    const content = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
-    if (!content) {
-      stats.failed++;
-      stats.skipped += 1;
-      const result = db.markObservedUrlCleanEmpty(
-        url,
-        `清洗后内容为空（第${MAX_CLEAN_EMPTY_RETRIES}次后自动终止）`,
-        MAX_CLEAN_EMPTY_RETRIES,
-      );
-      if (result.terminated) {
-        sendLog(res, `清洗后内容连续为空（${result.attempts}次），已终止自动分析`);
-      } else {
-        sendLog(res, `清洗后内容为空（第${result.attempts}/${MAX_CLEAN_EMPTY_RETRIES}次），保留重试`);
+      db.markObservedUrlAnalyzeAttempt(url);
+      existingPost = db.getPostByUrl(url);
+      if (existingPost && (!['pending', 'failed_retryable'].includes(existingPost.analysis_status) || db.hasSignalExtraction(existingPost.id))) {
+        db.markUrlsSeen([url], source.id, crawlPage?.id || null);
+        db.markSeenUrlPost(url, existingPost.id);
+        db.markObservedUrlDone(url);
+        stats.skipped += 1;
+        open();
+        trace.log(`抓取正文 · ${ms(started)} · 跳过，已有入库或提取记录`);
+        outcome = { status: 'already_attempted' };
+        continue;
       }
-      continue;
-    }
 
-    sendLog(res, `正文清洗完成，长度${content.length}，正在提取信号...`);
-    sendAiContentLog(res, {
-      title: post.title,
-      url,
-      content,
-    });
-    const postRecord = existingPost || db.addPost(source.id, url, post.title, 0, 'pending', false);
-    const result = await intakeSinglePost({ post: postRecord, content, endpoint, briefEndpoint, rules: hardRejectRules,
-      sourceType, task, log: (message) => sendLog(res, message) });
-    db.markUrlsSeen([url], source.id, crawlPage?.id || null);
-    db.markSeenUrlPost(url, postRecord.id);
-    db.markObservedUrlDone(url);
-    if (['extraction_failed', 'brief_unavailable', 'failed'].includes(result.status)) stats.failed++;
-    if (['already_attempted', 'extraction_failed'].includes(result.status)) stats.skipped++;
-    else stats.processed++;
-    if (result.status === 'blacklisted') stats.blacklistBlocked++;
-    if (result.keywords?.length) stats.hardRejected++;
-    if (result.status === 'accepted') {
-      stats.valuable++;
-      stats.created++;
-      stats.opportunities++;
+      try {
+        post = await withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时');
+        task?.throwIfCanceled();
+      } catch (err) {
+        task?.throwIfCanceled();
+        stats.failed++;
+        stats.skipped += 1;
+        db.markObservedUrlRetry(url, err.message);
+        capture(err, '文章页采集失败', '是（保留在观察池）');
+        continue;
+      }
+
+      if (!post.rawContent) {
+        stats.failed++;
+        stats.skipped += 1;
+        db.markObservedUrlRetry(url, '内容为空');
+        capture(post.crawlError, '正文为空', '是（保留在观察池）', post.httpStatus);
+        continue;
+      }
+
+      const fetchTime = ms(started);
+      const cleanStarted = performance.now();
+      const content = preprocess(post.rawContent, source.id, config.MAX_CONTENT_CHARS);
+      const cleanTime = ms(cleanStarted);
+      const logFetch = () => trace.log(`抓取正文 · ${fetchTime} · 原始 HTML ${post.rawContent.length} 字符${post.httpStatus >= 400 ? ` · ${failureSummary({ status: post.httpStatus })} · 继续处理已取得正文` : ''}`, post.httpStatus >= 400 ? 'warning' : 'info');
+      if (!content) {
+        stats.failed++;
+        stats.skipped += 1;
+        const result = db.markObservedUrlCleanEmpty(
+          url,
+          `清洗后内容为空（第${MAX_CLEAN_EMPTY_RETRIES}次后自动终止）`,
+          MAX_CLEAN_EMPTY_RETRIES,
+        );
+        open();
+        logFetch();
+        trace.log(`清洗正文 · ${cleanTime} · 0 字 · 内容为空（第 ${result.attempts}/${MAX_CLEAN_EMPTY_RETRIES} 次） · 模型/端点：不适用 · 可重试：${result.terminated ? '否（已达上限）' : '是（保留在观察池）'}`, 'error');
+        continue;
+      }
+
+      postRecord = existingPost || db.addPost(source.id, url, post.title, 0, 'pending', false);
+      open();
+      logFetch();
+      trace.log(`清洗正文 · ${cleanTime} · 送入信号提取的 HTML ${content.length} 字符`);
+      const result = await intakeSinglePost({ post: postRecord, content, endpoint, briefEndpoint, rules: hardRejectRules,
+        sourceType, task, log: trace.log, trace });
+      db.markUrlsSeen([url], source.id, crawlPage?.id || null);
+      db.markSeenUrlPost(url, postRecord.id);
+      db.markObservedUrlDone(url);
+      if (['extraction_failed', 'brief_unavailable', 'failed'].includes(result.status)) stats.failed++;
+      if (['already_attempted', 'extraction_failed'].includes(result.status)) stats.skipped++;
+      else stats.processed++;
+      if (result.status === 'blacklisted') stats.blacklistBlocked++;
+      if (result.keywords?.length) stats.hardRejected++;
+      if (result.status === 'accepted') {
+        stats.valuable++;
+        stats.created++;
+        stats.opportunities++;
+        const referenceStarted = performance.now();
+        try {
+          result.references = getSimilarDemandReferences([result.opportunityId]).get(result.opportunityId)?.post_count ?? 0;
+          trace.log(`相似需求参考 · ${ms(referenceStarted)} · ${result.references} 条`);
+        } catch (err) {
+          trace.log(`相似需求参考 · ${ms(referenceStarted)} · ${failureSummary(err, null, '参考数读取失败')} · 模型/端点：不适用 · 可重试：本轮不重试`, 'warning');
+        }
+      }
+      outcome = result;
+    } catch (err) {
+      const canceled = task.abortController.signal.aborted;
+      if (canceled) outcome = { status: 'canceled' };
+      open();
+      trace.log(`帖子处理 · ${ms(started)} · ${failureSummary(err, null, '处理流程异常')} · 模型/端点：不适用 · 可重试：本轮不重试`, canceled ? 'warning' : 'error');
+      throw err;
+    } finally {
+      open();
+      trace.finish(outcome.status, { ...outcome, digestAdded: trace.digestAdded });
     }
   }
   return stats;
@@ -1758,6 +1781,7 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
   const startedAt = Date.now();
   const task = setupSse(req, res);
   activeCrawlTask = { id: randomUUID(), task };
+  task.crawlTrace = createCrawlTrace((event) => deliverLog(res, event), startedAt, { runId: activeCrawlTask.id.slice(0, 8), secrets: logSecrets() });
   sendSse(res, { type: 'started', taskId: activeCrawlTask.id });
   const stats = { sources: [] };
   let session;
@@ -1795,20 +1819,20 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
     if (task.cancelReason === 'manual') {
       sendLog(res, '任务已取消');
     } else {
-      stats.error = task.cancelReason === 'disconnect' ? '采集连接中断' : err.message;
-      sendLog(res, `${crawlModeNames[mode]}失败：${stats.error}`);
+      stats.error = task.cancelReason === 'disconnect' ? '采集连接中断' : failureSummary(err, null, '采集流程异常');
+      sendLog(res, `${crawlModeNames[mode]}失败 · ${Date.now() - startedAt} ms · ${failureSummary(err, null, '采集流程异常')} · 模型/端点：不适用 · 可重试：本轮不重试`, 'error');
     }
   } finally {
     unbind();
     try {
       finishSignalExtractionRun(task);
     } catch (err) {
-      stats.error ??= err.message;
-      sendLog(res, `保存信号提取汇总失败：${err.message}`);
+      stats.error ??= failureSummary(err);
+      sendLog(res, `保存信号提取汇总失败 · ${failureSummary(err)} · ${Date.now() - startedAt} ms · 模型/端点：不适用 · 可重试：本轮不重试`, 'error');
     }
     if (session) await closeBrowserSession(session).catch((err) => {
-      stats.error ??= err.message;
-      sendLog(res, `关闭采集会话失败：${err.message}`);
+      stats.error ??= failureSummary(err);
+      sendLog(res, `关闭采集会话失败 · ${failureSummary(err)} · ${Date.now() - startedAt} ms · 模型/端点：不适用 · 可重试：本轮不重试`, 'error');
     });
     activeCrawlTask = null;
     stats.canceled = task.cancelReason === 'manual';
@@ -1817,7 +1841,7 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
     }
     const summary = summarizeCrawl(mode, stats, startedAt);
     const completion = crawlCompletion.finish(summary, isLocalPowerRequest(req));
-    appendRuntimeLog(`${summary.title}结束：${JSON.stringify(stats)}`);
+    task.crawlTrace.summary();
     sendSse(res, { type: 'done', stats, summary, completion });
     res.end();
   }

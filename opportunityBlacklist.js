@@ -46,26 +46,32 @@ function upgradeLegacyEntry(entry, embed) {
   return promise;
 }
 
-function matchEntries(entries, post, stage, getVectors) {
-  let best = null;
+function matchEntries(entries, post, stage, getVectors, onMatch) {
+  let best = null, highest = null;
   for (const entry of entries) {
     const { anchors, candidates, minimum } = getVectors(entry);
     for (const anchor of anchors.filter(isVector)) {
       for (const candidate of candidates) {
         if (candidate.length !== anchor.length) continue;
         const similarity = cosineSimilarity(candidate, anchor);
+        if (highest == null || similarity > highest) highest = similarity;
         if (similarity >= minimum && (!best || similarity > best.similarity)) {
           best = { opportunityId: entry.opportunity_id, similarity };
         }
       }
     }
   }
-  return best && db.recordOpportunityBlacklistHit(best, post, stage) ? best : null;
+  const hit = best && db.recordOpportunityBlacklistHit(best, post, stage) ? best : null;
+  onMatch?.({ hit, highest, reason: !entries.length ? '无适用条目' : '无可比较向量' });
+  return hit;
 }
 
-async function matchBlacklistBeforeBrief({ post, trigger, evidence, embed = encode, task }) {
+async function matchBlacklistBeforeBrief({ post, trigger, evidence, embed = encode, task, onMatch }) {
   const entries = db.getActiveOpportunityBlacklist();
-  if (!entries.length) return null;
+  if (!entries.length) {
+    onMatch?.({ reason: '无启用的条目' });
+    return null;
+  }
   for (const entry of entries) {
     task?.throwIfCanceled();
     if (!entry.task_vector_v1) await upgradeLegacyEntry(entry, embed);
@@ -79,16 +85,19 @@ async function matchBlacklistBeforeBrief({ post, trigger, evidence, embed = enco
     anchors: [JSON.parse(entry.task_vector_v1)], candidates: candidate ? [candidate] : [], minimum: threshold ?? TASK_THRESHOLD,
   } : {
     anchors: JSON.parse(entry.signal_vectors), candidates: legacyCandidates, minimum: threshold ?? LEGACY_THRESHOLD,
-  });
+  }, onMatch);
 }
 
-function matchBlacklistAfterBrief(post, vector) {
-  if (!isVector(vector)) return null;
+function matchBlacklistAfterBrief(post, vector, onMatch) {
+  if (!isVector(vector)) {
+    onMatch?.({ reason: '机会向量不可用' });
+    return null;
+  }
   // Full-brief matching is only for entries with no task vector. Broad brief text can otherwise override a task mismatch.
   const entries = db.getActiveOpportunityBlacklist().filter((entry) => !entry.task_vector_v1);
   return matchEntries(entries, post, 'after_brief', (entry) => ({
     anchors: [JSON.parse(entry.opportunity_vector)], candidates: [vector], minimum: threshold ?? LEGACY_THRESHOLD,
-  }));
+  }), onMatch);
 }
 
 async function createBlacklistEntry(opportunity, reason, tag, embed = encode) {

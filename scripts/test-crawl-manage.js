@@ -161,6 +161,21 @@ test('采集管理批量设置、完成后动作与组合工作流', { timeout: 
       return power.id;
     };
     const partialPowerId = await expectCountdown('partial', '部分失败', 2);
+    const postBlock = page.locator('#crawlLog details.crawl-log-post').last();
+    const blockSummary = postBlock.locator('summary');
+    const errorRow = postBlock.locator('.log-line.error', { hasText: '文章页采集失败' });
+    await errorRow.waitFor();
+    await blockSummary.click();
+    assert.equal(await errorRow.isVisible(), false);
+    await blockSummary.click();
+    await page.locator('#crawlLogLevel').selectOption('error');
+    assert.equal(await errorRow.isVisible(), true);
+    await page.locator('#crawlLogSearch').fill('无匹配日志关键字');
+    assert.equal(await postBlock.isVisible(), false);
+    await page.locator('#crawlLogSearch').fill('保留在观察池');
+    assert.equal(await errorRow.isVisible(), true);
+    await page.locator('#crawlLogSearch').clear();
+    await page.locator('#crawlLogLevel').selectOption('');
 
     const launchBrowser = crawler.launchBrowser;
     crawler.launchBrowser = async () => { throw new Error('fixture browser failure'); };

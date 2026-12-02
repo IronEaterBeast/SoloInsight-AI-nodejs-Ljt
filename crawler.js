@@ -165,12 +165,14 @@ async function crawlListPages(page, startUrl, maxPages = 3, onPage) {
 }
 
 async function crawlPostPage(page, url) {
+  let httpStatus;
   try {
-    await page.goto(url, {
+    const response = await page.goto(url, {
       waitUntil: 'domcontentloaded',
       timeout: 20000,
     });
 
+    httpStatus = response?.status();
     await page.waitForSelector('body', { timeout: 10000 }).catch(() => null);
     await waitForStableBodyText(page);
 
@@ -182,14 +184,16 @@ async function crawlPostPage(page, url) {
       title,
       rawHtml,
       rawContent: rawHtml,
+      httpStatus,
     };
   } catch (err) {
-    console.error('[采集] 帖子采集失败:', err);
     await randomDelay();
     return {
       title: '',
       rawHtml: '',
       rawContent: '',
+      httpStatus,
+      crawlError: err,
     };
   }
 }

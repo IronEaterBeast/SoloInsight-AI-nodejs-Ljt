@@ -5,13 +5,13 @@ const { isPaymentSignal } = require('./signalClusters');
 const isStrongBuyer = (row) => row.side === 'buyer' && row.severity >= 2;
 const noPayment = { payment_evidence_level: 0, payment_evidence_quote: '' };
 
-function requestDemandBrief({ title, evidence, grade, endpoint, signal, singlePost = false }) {
+function requestDemandBrief({ title, evidence, grade, endpoint, signal, singlePost = false, onCall, onUsage }) {
   const content = evidence.map(({ post_id, type, side, role, task, severity, tried, quote }) =>
     ({ post_id, type, side, role, task, severity, tried, quote }));
-  return analyzePost(title, content, 'unknown', signal, undefined, endpoint.id, { cluster: true, grade, singlePost });
+  return analyzePost(title, content, 'unknown', signal, undefined, endpoint.id, { cluster: true, grade, singlePost, onCall, onUsage });
 }
 
-function evaluateDemandBrief(direction, evidence, { grade, endpoint, rules, role, score, sourceType = 'unknown', singlePost = false }) {
+function evaluateDemandBrief(direction, evidence, { grade, endpoint, rules, role, score, sourceType = 'unknown', singlePost = false, onChecks }) {
   if (!direction) return { status: 'failed' };
   const { verdict, need, pain_intensity, frequency, current_workaround, why_hard, unknowns } = direction;
   if (verdict.decision === 'drop') return { status: 'no_opportunity', verdict };
@@ -26,6 +26,8 @@ function evaluateDemandBrief(direction, evidence, { grade, endpoint, rules, role
   const plan = direction.experiment_plan;
   const paymentTest = plan && /付费|付款|下单|预购|订金|定金|支付|预付|购买|订购|预订|买单|付钱|愿意花钱|\b(?:pay|paid|payment|purchase|preorder|deposit)\b/i.test(plan.pass_criteria);
   const keywords = getHardRejectKeywords(direction, rules);
+  onChecks?.({ grade, painQuote: Boolean(pain_evidence_quote), paymentQuote: Boolean(matchingPayment),
+    plan: Boolean(plan), paymentTest: Boolean(paymentTest), prohibited: Boolean(direction.prohibited_single_upstream), keywords });
   if (!payment || !plan || (grade === 'B' && !paymentTest) || direction.prohibited_single_upstream || keywords.length) {
     return { status: 'filtered', keywords };
   }

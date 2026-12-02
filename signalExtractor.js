@@ -23,32 +23,43 @@ const DIGEST_CATEGORIES = ['新产品', '新玩法', '平台与政策变化', '�
 
 // digest 校验：worth_reading 必须为 true，摘要非空且不超过 80 字，引文必须能在正文中逐字找到；
 // 任一不满足则整条 digest 丢弃（返回 null），不影响 signals。
-function validateDigest(raw, content) {
-  if (!raw || raw.worth_reading !== true) return { digest: null, digestDiscarded: false };
+function validateDigest(raw, content, onReason = () => {}) {
+  if (!raw || raw.worth_reading !== true) {
+    onReason(raw ? '未标记值得阅读' : '未返回摘要');
+    return { digest: null, digestDiscarded: false };
+  }
   const text = (value) => typeof value === 'string' ? value.trim() : '';
   const summary = text(raw.summary), quote = text(raw.quote);
   const category = DIGEST_CATEGORIES.includes(raw.category) ? raw.category : '其他';
-  const valid = summary && Array.from(summary).length <= 80
-    && matchesSourceQuote(quote, compact(content));
+  const reason = !summary ? '缺摘要' : Array.from(summary).length > 80 ? '摘要超过 80 字'
+    : !matchesSourceQuote(quote, compact(content)) ? '引文无效或不在原文' : null;
+  onReason(reason);
+  const valid = !reason;
   return valid ? { digest: { category, summary, quote }, digestDiscarded: false } : { digest: null, digestDiscarded: true };
 }
 
-function validateSignals(result, content, { strict = false } = {}) {
+function validateSignals(result, content, { strict = false, onValidation } = {}) {
   if (!Array.isArray(result?.signals)) throw new Error('invalid_signal_response');
   const source = compact(content);
   const signals = [], seen = new Set();
   let discarded = 0;
+  const reasons = {};
   for (const item of result.signals) {
     const { type, alternative, side = 'buyer', severity = 0, tried = '' } = item || {};
     const [role, task, quote] = ['role', 'task', 'quote'].map((key) => typeof item?.[key] === 'string' ? item[key].trim() : '');
     const normalizedQuote = compact(quote);
     const key = JSON.stringify([type, side, role, task, normalizedQuote]);
-    const invalidLabels = (strict || item?.side != null) && (!isSignalPhrase(role, 2, 8) || !isSignalPhrase(task, 4, 12));
-    if (signals.length >= 20 || !TYPES.includes(type) || !role || role.length > 100 || !task || task.length > 160 || invalidLabels
-      || (strict && (!Object.hasOwn(item, 'side') || !Object.hasOwn(item, 'severity')))
-      || !['buyer', 'seller'].includes(side) || ![0, 1, 2, 3].includes(severity) || typeof tried !== 'string'
-      || !matchesSourceQuote(quote, source, normalizedQuote) || seen.has(key)) {
+    let reason;
+    if (signals.length >= 20) reason = '超过数量上限';
+    else if (!type || !role || !task || !quote || (strict && (!Object.hasOwn(item, 'side') || !Object.hasOwn(item, 'severity')))) reason = '缺字段';
+    else if (role.length > 100 || task.length > 160 || ((strict || item?.side != null) && (!isSignalPhrase(role, 2, 8) || !isSignalPhrase(task, 4, 12)))) reason = '标签格式不合规';
+    else if (!TYPES.includes(type) || !['buyer', 'seller'].includes(side) || ![0, 1, 2, 3].includes(severity) || typeof tried !== 'string') reason = '字段值不合规';
+    else if (!/[\p{L}\p{N}]{2,}/u.test(quote) || quote.length > 400) reason = '引文格式不合规';
+    else if (!source.includes(normalizedQuote)) reason = '引文不在原文';
+    else if (seen.has(key)) reason = '重复';
+    if (reason) {
       discarded++;
+      reasons[reason] = (reasons[reason] || 0) + 1;
       continue;
     }
     seen.add(key);
@@ -56,7 +67,10 @@ function validateSignals(result, content, { strict = false } = {}) {
       tried: compact(quote).includes(compact(tried)) ? tried.trim().slice(0, 160) : '',
       alternative: ['none', 'partial', 'mature'].includes(alternative) ? alternative : 'unknown' });
   }
-  return { signals, discarded, ...validateDigest(result.digest, content) };
+  let digestReason;
+  const digest = validateDigest(result.digest, content, (reason) => { digestReason = reason; });
+  onValidation?.({ reasons, digestReason });
+  return { signals, discarded, ...digest };
 }
 
 function signalEndpoint(id = config.SIGNAL_AI_ENDPOINT_ID) {
@@ -113,9 +127,10 @@ digest 与 signals 互相独立，一篇帖子可以两者都有，也可以两�
 【输出】只返回 JSON，不要解释：
 {"signals":[{"type":"pain","side":"buyer","role":"Shopify店主","task":"优化SEO标题","quote":"原文引文","severity":1,"tried":"","alternative":"unknown"}],"digest":{"worth_reading":false,"category":"","summary":"","quote":""}}`;
 
-async function extractSignals({ title, content, endpoint = signalEndpoint(), signal }) {
+async function extractSignals({ title, content, endpoint = signalEndpoint(), signal, onCall, onUsage, onValidation }) {
   if (!endpoint) throw new Error('signal_endpoint_unavailable');
   const client = new OpenAI({ apiKey: endpoint.apiKey, baseURL: endpoint.baseURL, maxRetries: 0, timeout: 60000 });
+  onCall?.(endpoint.model);
   const response = await client.chat.completions.create({
     model: endpoint.model, temperature: 0, max_tokens: 4000,
     ...(endpoint.supportsThinking ? { thinking: { type: endpoint.thinkingType } } : {}),
@@ -124,7 +139,9 @@ async function extractSignals({ title, content, endpoint = signalEndpoint(), sig
       { role: 'user', content: `标题：${title || ''}\n正文：${content}` },
     ],
   }, { signal });
-  return { ...validateSignals(parseJsonResponse(response.choices[0]?.message?.content || ''), content, { strict: true }), model: endpoint.model };
+  onUsage?.(response.usage);
+  const parsed = parseJsonResponse(response.choices[0]?.message?.content || '', { quiet: true });
+  return { ...validateSignals(parsed, content, { strict: true, onValidation }), model: endpoint.model };
 }
 
 module.exports = { validateSignals, validateDigest, extractSignals, signalEndpoint };

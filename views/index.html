@@ -1002,37 +1002,12 @@
       font-weight: 600;
     }
 
-    .ai-content-log {
-      margin: 8px 0;
-      padding: 10px;
-      border: 1px solid rgba(247, 230, 191, 0.24);
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.06);
-    }
+    .crawl-log-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+    .crawl-log-post { margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--border, #617089); }
+    .crawl-log-post summary { cursor: pointer; overflow-wrap: anywhere; }
+    .crawl-log-post summary.has-error { color: #fda4af; }
+    .log-line.warning { color: #fcd34d; }
 
-    .ai-content-log-title {
-      margin-bottom: 6px;
-      color: #ffe5a4;
-      font-weight: 700;
-    }
-
-    .ai-content-log-meta {
-      margin-bottom: 8px;
-      color: #d8c49d;
-      font-size: 12px;
-      line-height: 1.5;
-    }
-
-    .ai-content-log-body {
-      max-height: 320px;
-      overflow: auto;
-      padding: 10px;
-      border-radius: 6px;
-      background: rgba(0, 0, 0, 0.2);
-      color: #fff7df;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
 
     .clean-preview {
       max-height: 360px;
@@ -1489,6 +1464,13 @@
         </div>
         <div id="signalExtractionSummary" class="help-box" role="status" style="margin-top: 14px;">正在读取最近一次信号提取汇总…</div>
         <div id="preflightPanel" class="notice" style="display: none; margin-top: 14px;"></div>
+        <div class="crawl-log-controls">
+          <label>日志级别 <select id="crawlLogLevel">
+            <option value="">全部</option><option value="info">信息</option>
+            <option value="warning">警告</option><option value="error">错误</option>
+          </select></label>
+          <label>关键词 <input id="crawlLogSearch" type="search" placeholder="帖子、模型或错误"></label>
+        </div>
         <div id="crawlLog" class="log" style="margin-top: 14px;"></div>
       </div>
 
@@ -2560,14 +2542,60 @@
       renderOpportunityMode();
     }
 
-    function appendLog(message) {
-      const time = new Date().toLocaleTimeString();
+    const crawlLogBlocks = new Map();
+
+    function filterCrawlLogItem(item, level, keyword) {
+      if (item.matches('.crawl-log-post')) {
+        const header = item.firstElementChild;
+        const headerMatch = header.textContent.toLowerCase().includes(keyword);
+        let visible = !level && headerMatch;
+        for (const row of item.querySelectorAll(':scope > .log-line')) {
+          row.hidden = Boolean((level && row.dataset.level !== level) || (!headerMatch && !row.textContent.toLowerCase().includes(keyword)));
+          if (!row.hidden) visible = true;
+        }
+        item.hidden = !visible;
+      } else if (item.classList.contains('log-line')) {
+        item.hidden = Boolean((level && item.dataset.level !== level) || !item.textContent.toLowerCase().includes(keyword));
+      }
+    }
+
+    function updateCrawlLogFilter() {
+      const level = $('#crawlLogLevel').value;
+      const keyword = $('#crawlLogSearch').value.trim().toLowerCase();
+      for (const item of $('#crawlLog').children) filterCrawlLogItem(item, level, keyword);
+    }
+
+    function appendLog(message, event) {
       const line = document.createElement('div');
-      line.className = `log-line ${getLogLineClass(message)}`.trim();
-      line.innerHTML = linkifyLogText(`[${time}] ${message}`);
+      const style = event?.level || getLogLineClass(message) || 'info';
+      line.dataset.level = ['error', 'warning'].includes(style) ? style : 'info';
+      line.className = `log-line ${style}`;
+      line.innerHTML = linkifyLogText(event ? message : `[${new Date().toLocaleTimeString()}] ${message}`);
       const log = $('#crawlLog');
       if (log) {
-        log.appendChild(line);
+        let item = line;
+        if (event?.block) {
+          let block = crawlLogBlocks.get(event.block);
+          if (!block) {
+            block = document.createElement('details');
+            block.className = 'crawl-log-post';
+            block.open = true;
+            const header = document.createElement('summary');
+            header.textContent = `帖子块 ${event.block}`;
+            block.appendChild(header);
+            crawlLogBlocks.set(event.block, block);
+            log.appendChild(block);
+          }
+          if (event.start) block.firstElementChild.innerHTML = line.innerHTML;
+          else block.appendChild(line);
+          if (style === 'error') block.firstElementChild.classList.add('has-error');
+          item = block;
+        } else {
+          log.appendChild(line);
+        }
+        const level = $('#crawlLogLevel').value;
+        const keyword = $('#crawlLogSearch').value.trim().toLowerCase();
+        filterCrawlLogItem(item, level, keyword);
         log.scrollTop = log.scrollHeight;
       }
       const dailyLog = $('#dailyTaskLog');
@@ -2763,25 +2791,6 @@
       if (/(完成|成功|已确认|已连接|已保存|已重置)/.test(semanticText)) return 'success';
       if (/(跳过|无价值|被硬过滤|取消)/.test(semanticText)) return 'skipped';
       return '';
-    }
-
-    function appendAiContentLog(payload) {
-      const log = $('#crawlLog');
-      if (!log) return;
-      const time = new Date().toLocaleTimeString();
-      const item = document.createElement('div');
-      item.className = 'ai-content-log';
-      item.innerHTML = `
-        <div class="ai-content-log-title">[${escapeHtml(time)}] 发送给 AI 的清洗后内容</div>
-        <div class="ai-content-log-meta">
-          标题：${escapeHtml(payload.title || '无标题')}<br>
-          URL：${linkifyLogText(payload.url || '-')}<br>
-          长度：${escapeHtml(payload.length || 0)}
-        </div>
-        <div class="ai-content-log-body">${escapeHtml(payload.content || '')}</div>
-      `;
-      log.appendChild(item);
-      log.scrollTop = log.scrollHeight;
     }
 
     function showPreflightPanel(payload) {
@@ -7237,7 +7246,7 @@ uniqueLinks`;
               $('#stopCrawlBtn').disabled = false;
               $('#dailyStopTaskBtn').disabled = false;
             }
-            if (payload.type === 'log') appendLog(payload.message);
+            if (payload.type === 'log') appendLog(payload.message, payload);
             if (payload.type === 'paused_preflight') {
               showPreflightPanel(payload);
               if (options.fromHome && state.activeTab !== 'manage') {
@@ -7245,7 +7254,6 @@ uniqueLinks`;
                 $('#preflightPanel').scrollIntoView({ block: 'center' });
               }
             }
-            if (payload.type === 'ai_content') appendAiContentLog(payload);
             if (payload.type === 'done') {
               hidePreflightPanel();
               state.crawlTaskId = null;
@@ -7315,6 +7323,7 @@ uniqueLinks`;
     function clearCrawlLog() {
       if (!confirm('确认清空信息框吗？')) return;
       $('#crawlLog').innerHTML = '';
+      crawlLogBlocks.clear();
     }
 
     function clearRadarLog() {
@@ -8114,6 +8123,8 @@ uniqueLinks`;
     $('#analyzeAllBtn').addEventListener('click', (event) => postSse('/api/crawl/all/analyze', event.currentTarget));
     $('#stopCrawlBtn').addEventListener('click', stopCurrentCrawl);
     $('#clearCrawlLogBtn').addEventListener('click', clearCrawlLog);
+    $('#crawlLogLevel').addEventListener('change', updateCrawlLogFilter);
+    $('#crawlLogSearch').addEventListener('input', updateCrawlLogFilter);
     $('#clearRadarLogBtn').addEventListener('click', clearRadarLog);
     $('#clearDataConfirm').addEventListener('change', (event) => {
       $('#confirmClearDataBtn').disabled = !event.currentTarget.checked;

@@ -11,7 +11,7 @@ function stripJsonMarkdown(content) {
     .trim();
 }
 
-function parseJsonResponse(content) {
+function parseJsonResponse(content, { quiet = false } = {}) {
   // 解析策略：
   // 1) 先尝试整段 JSON.parse；
   // 2) 失败后再做“截取首尾大括号”的容错解析；
@@ -33,10 +33,10 @@ function parseJsonResponse(content) {
       return JSON.parse(stripped.slice(start, end + 1));
     }
   } catch (err) {
-    console.error('[AI] JSON片段解析失败:', err.message);
+    if (!quiet) console.error('[AI] JSON片段解析失败:', err.message);
   }
 
-  console.error('[AI] JSON解析失败，原始返回:', String(content || '').slice(0, 1000));
+  if (!quiet) console.error('[AI] JSON解析失败，原始返回:', String(content || '').slice(0, 1000));
   return null;
 }
 
@@ -409,7 +409,7 @@ function normalizeClusterAnalysis(value) {
   };
 }
 
-async function analyzePost(title, content, sourceType = 'unknown', signal = undefined, onEndpointSelected = undefined, endpointId = undefined, { cluster = false, grade, singlePost = false } = {}) {
+async function analyzePost(title, content, sourceType = 'unknown', signal = undefined, onEndpointSelected = undefined, endpointId = undefined, { cluster = false, grade, singlePost = false, onCall, onUsage } = {}) {
   // analyzePost 统一返回结构：
   // {
   //   analysis: object|null,   // 归一化后的分析结果
@@ -647,7 +647,9 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
     }
 
     // completion: provider 的原始响应对象。
+    onCall?.(endpoint.model);
     const completion = await client.chat.completions.create(request, { signal });
+    onUsage?.(completion.usage);
     // rawContent: 模型主输出文本（期望为 JSON 字符串）。
     const rawContent = completion.choices?.[0]?.message?.content;
     if (!rawContent) {
@@ -663,7 +665,7 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
     let parsed;
     try {
       // 单独拦截解析异常，避免落入外层 catch 被误记为 ai_error。
-      parsed = parseJsonResponse(rawContent);
+      parsed = parseJsonResponse(rawContent, { quiet: singlePost });
     } catch (err) {
       return {
         analysis: null,
@@ -702,7 +704,7 @@ ${sourceType === 'demand' ? '买方需求来源：仅当原文明确给出买方
     };
   } catch (err) {
     // 失败时同样返回 aiMeta，方便上层将失败归因到具体 provider/model/thinking。
-    console.error('[AI] 分析失败:', err);
+    if (!singlePost) console.error('[AI] 分析失败:', err);
     return {
       analysis: null,
       aiMeta,
