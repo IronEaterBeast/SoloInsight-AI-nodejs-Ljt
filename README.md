@@ -460,6 +460,12 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 
 在已被 Git 忽略的 `.env` 或系统环境变量中配置下表。`npm start` 会加载 `.env`。
 
+Windows 托盘在仓库根目录执行 `npm start`（即 `node --env-file-if-exists=.env server.js`）。配置了回调密钥时，回调监听随主服务启动和停止，没有独立开关；托盘也不控制作为 Windows 服务运行的 `cloudflared`。
+
+- 「打开 Trends 页面」直达 `http://localhost:4000/#trends`。
+- 「Trends 回调状态」在后台检查 `127.0.0.1:4010` 能否连接，并对 `.env` 中配置的公网域名根路径发起 GET（超时 3 秒，HTTP 2xx 或 404 视为正常）。通知只显示检查结果和四项凭据或回调配置的有无，不显示配置值，也不读取系统环境变量作为配置来源。该检查不验证 DataForSEO 凭据或实际回调投递。
+- 「采集等待期间阻止睡眠」默认关闭；手动勾选后，在取消勾选或退出托盘之前阻止系统自动睡眠，不阻止关屏，也不会随采集任务自动切换。
+
 | 环境变量 | 用途与默认值 |
 | --- | --- |
 | `DATAFORSEO_LOGIN`、`DATAFORSEO_PASSWORD` | DataForSEO API 登录名和 API 密码 |

@@ -9,7 +9,10 @@ Features:
 
 from __future__ import annotations
 
+import ctypes
+import json
 import os
+import socket
 import subprocess
 import threading
 import time
@@ -23,10 +26,53 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 START_CHROME_BAT = PROJECT_DIR / "start_chrome.bat"
 NPM_START_CMD = "npm start"
 MANAGE_URL = "http://localhost:4000"
+TRENDS_TAB_URL = f"{MANAGE_URL}/#trends"
+TRENDS_CALLBACK_PORT = 4010
+TRENDS_STATUS_TITLE = "Trends 回调状态"
+
+# Use Node's own .env parser, but return only status flags to the tray.
+TRENDS_STATUS_SCRIPT = """
+const { readFileSync } = require('node:fs');
+const { parseEnv } = require('node:util');
+
+(async () => {
+    let env = {};
+    try {
+        env = parseEnv(readFileSync('.env', 'utf8'));
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
+    const keys = ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD',
+        'TRENDS_CALLBACK_SECRET', 'TRENDS_CALLBACK_BASE_URL'];
+    const configured = Object.fromEntries(keys.map(key => [key, !!env[key]?.trim()]));
+    let reachable = false;
+    if (configured.TRENDS_CALLBACK_BASE_URL) {
+        try {
+            const base = new URL(env.TRENDS_CALLBACK_BASE_URL.trim());
+            if (base.protocol === 'https:' || base.protocol === 'http:') {
+                const response = await fetch(new URL('/', base.origin), {
+                    method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(3000),
+                });
+                reachable = response.ok || response.status === 404;
+                if (response.body) void response.body.cancel().catch(() => {});
+            }
+        } catch {
+            // Never report errors that may include configuration values.
+        }
+    }
+    console.log(JSON.stringify({ configured, reachable }));
+})().catch(() => { process.exitCode = 1; });
+"""
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
 
 npm_process: subprocess.Popen | None = None
 npm_process_lock = threading.Lock()
 icon_instance: pystray.Icon | None = None
+trends_status_lock = threading.Lock()
+sleep_stop = threading.Event()
+sleep_worker: threading.Thread | None = None
 
 
 def is_npm_service_running() -> bool:
@@ -214,6 +260,96 @@ def open_manage_page(icon=None, item=None) -> None:
         show_notification("Open page failed", str(exc))
 
 
+def open_trends_page(icon=None, item=None) -> None:
+    try:
+        os.startfile(TRENDS_TAB_URL)
+    except OSError:
+        open_manage_page(icon, item)
+
+
+def show_trends_status(icon, item) -> None:
+    if not trends_status_lock.acquire(blocking=False):
+        return
+
+    def _check() -> None:
+        try:
+            try:
+                with socket.create_connection(("127.0.0.1", TRENDS_CALLBACK_PORT), timeout=0.5):
+                    listening = True
+            except OSError:
+                listening = False
+
+            lines = [f"本机 4010：{'监听中' if listening else '未监听'}"]
+            try:
+                result = subprocess.run(
+                    ["node", "-e", TRENDS_STATUS_SCRIPT],
+                    cwd=PROJECT_DIR,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    timeout=5,
+                    check=True,
+                )
+                status = json.loads(result.stdout)
+                configured = status["configured"]
+                if not configured["TRENDS_CALLBACK_BASE_URL"]:
+                    public_status = "未配置，未检查"
+                else:
+                    public_status = "可达" if status["reachable"] else "不可达或响应异常"
+                lines.append(f"公网：{public_status}")
+                lines.extend(f"{key}：{'有' if present else '无'}" for key, present in configured.items())
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                lines.append("无法读取 .env 配置或检查公网状态。")
+            show_notification(TRENDS_STATUS_TITLE, "\n".join(lines))
+        finally:
+            trends_status_lock.release()
+
+    threading.Thread(target=_check, daemon=True).start()
+
+
+def stop_sleep_prevention() -> None:
+    global sleep_worker
+    if sleep_worker is not None:
+        sleep_stop.set()
+        sleep_worker.join()
+        sleep_worker = None
+
+
+def toggle_sleep_prevention(icon, item) -> None:
+    global sleep_worker
+    if sleep_worker is not None:
+        stop_sleep_prevention()
+        return
+
+    sleep_stop.clear()
+    ready = threading.Event()
+    enabled = False
+
+    def _hold_request() -> None:
+        nonlocal enabled
+        try:
+            set_state = ctypes.windll.kernel32.SetThreadExecutionState
+            set_state.argtypes = [ctypes.c_ulong]
+            set_state.restype = ctypes.c_ulong
+            enabled = bool(set_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED))
+        finally:
+            ready.set()
+        if enabled:
+            # Windows applies the request to this thread until it clears it or exits.
+            try:
+                sleep_stop.wait()
+            finally:
+                set_state(ES_CONTINUOUS)
+
+    sleep_worker = threading.Thread(target=_hold_request, daemon=True)
+    sleep_worker.start()
+    ready.wait()
+    if not enabled:
+        stop_sleep_prevention()
+        show_notification("无法阻止睡眠", "Windows 未能应用防睡眠请求。")
+
+
 def quit_app(icon: pystray.Icon, item=None) -> None:
     del item
     icon.stop()
@@ -221,15 +357,18 @@ def quit_app(icon: pystray.Icon, item=None) -> None:
 
 def build_menu() -> pystray.Menu:
     return pystray.Menu(
-        pystray.MenuItem("Start Chrome", lambda icon, item: run_bat_in_thread(START_CHROME_BAT)),
+        pystray.MenuItem("启动 Chrome", lambda icon, item: run_bat_in_thread(START_CHROME_BAT)),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Start Service", start_npm_service, enabled=lambda item: not is_npm_service_running()),
-        pystray.MenuItem("Restart Service", restart_npm_service),
-        pystray.MenuItem("Stop Service", stop_npm_service, enabled=lambda item: is_npm_service_running()),
+        pystray.MenuItem("启动服务", start_npm_service, enabled=lambda item: not is_npm_service_running()),
+        pystray.MenuItem("重启服务", restart_npm_service),
+        pystray.MenuItem("停止服务", stop_npm_service, enabled=lambda item: is_npm_service_running()),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Open Manage Page", open_manage_page),
+        pystray.MenuItem("打开管理页面", open_manage_page),
+        pystray.MenuItem("打开 Trends 页面", open_trends_page),
+        pystray.MenuItem(TRENDS_STATUS_TITLE, show_trends_status),
+        pystray.MenuItem("采集等待期间阻止睡眠", toggle_sleep_prevention, checked=lambda item: sleep_worker is not None),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Exit", quit_app),
+        pystray.MenuItem("退出", quit_app),
     )
 
 
@@ -239,7 +378,7 @@ def main() -> None:
     icon_instance = pystray.Icon(
         "SoloInsightAI",
         create_icon_image(),
-        "SoloInsight AI Tray Manager",
+        "SoloInsight AI 托盘管理器",
         build_menu(),
     )
     start_npm_service()
@@ -247,6 +386,7 @@ def main() -> None:
         icon_instance.run()
     finally:
         # Stop the owned service after the tray message loop has exited.
+        stop_sleep_prevention()
         icon_instance = None
         stop_npm_service()
 
