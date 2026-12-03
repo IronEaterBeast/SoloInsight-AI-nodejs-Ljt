@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -45,7 +46,8 @@ const { parseEnv } = require('node:util');
     const keys = ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD',
         'TRENDS_CALLBACK_SECRET', 'TRENDS_CALLBACK_BASE_URL'];
     const configured = Object.fromEntries(keys.map(key => [key, !!env[key]?.trim()]));
-    let reachable = false;
+    let httpStatus = null;
+    let timedOut = false;
     if (configured.TRENDS_CALLBACK_BASE_URL) {
         try {
             const base = new URL(env.TRENDS_CALLBACK_BASE_URL.trim());
@@ -53,14 +55,15 @@ const { parseEnv } = require('node:util');
                 const response = await fetch(new URL('/', base.origin), {
                     method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(3000),
                 });
-                reachable = response.ok || response.status === 404;
+                httpStatus = response.status;
                 if (response.body) void response.body.cancel().catch(() => {});
             }
-        } catch {
+        } catch (err) {
             // Never report errors that may include configuration values.
+            timedOut = err.name === 'TimeoutError';
         }
     }
-    console.log(JSON.stringify({ configured, reachable }));
+    console.log(JSON.stringify({ configured, httpStatus, timedOut }));
 })().catch(() => { process.exitCode = 1; });
 """
 
@@ -70,7 +73,6 @@ ES_SYSTEM_REQUIRED = 0x00000001
 npm_process: subprocess.Popen | None = None
 npm_process_lock = threading.Lock()
 icon_instance: pystray.Icon | None = None
-trends_status_lock = threading.Lock()
 sleep_stop = threading.Event()
 sleep_worker: threading.Thread | None = None
 
@@ -268,44 +270,64 @@ def open_trends_page(icon=None, item=None) -> None:
 
 
 def show_trends_status(icon, item) -> None:
-    if not trends_status_lock.acquire(blocking=False):
-        return
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    try:
+        subprocess.Popen(
+            [str(python), str(Path(__file__).resolve()), "--trends-status"],
+            cwd=PROJECT_DIR,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+    except OSError:
+        ctypes.windll.user32.MessageBoxW(None, "无法打开状态窗口。", TRENDS_STATUS_TITLE, 0x10)
 
-    def _check() -> None:
-        try:
-            try:
-                with socket.create_connection(("127.0.0.1", TRENDS_CALLBACK_PORT), timeout=0.5):
-                    listening = True
-            except OSError:
-                listening = False
 
-            lines = [f"本机 4010：{'监听中' if listening else '未监听'}"]
-            try:
-                result = subprocess.run(
-                    ["node", "-e", TRENDS_STATUS_SCRIPT],
-                    cwd=PROJECT_DIR,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                    timeout=5,
-                    check=True,
-                )
-                status = json.loads(result.stdout)
-                configured = status["configured"]
-                if not configured["TRENDS_CALLBACK_BASE_URL"]:
-                    public_status = "未配置，未检查"
-                else:
-                    public_status = "可达" if status["reachable"] else "不可达或响应异常"
-                lines.append(f"公网：{public_status}")
-                lines.extend(f"{key}：{'有' if present else '无'}" for key, present in configured.items())
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-                lines.append("无法读取 .env 配置或检查公网状态。")
-            show_notification(TRENDS_STATUS_TITLE, "\n".join(lines))
-        finally:
-            trends_status_lock.release()
+def run_trends_status_console() -> None:
+    ctypes.windll.kernel32.SetConsoleTitleW(TRENDS_STATUS_TITLE)
+    print(f"{TRENDS_STATUS_TITLE}\n正在检查……\n", flush=True)
 
-    threading.Thread(target=_check, daemon=True).start()
+    try:
+        with socket.create_connection(("127.0.0.1", TRENDS_CALLBACK_PORT), timeout=0.5):
+            listening = True
+    except OSError:
+        listening = False
+    print(f"本机 127.0.0.1:{TRENDS_CALLBACK_PORT}：{'监听中' if listening else '未监听'}", flush=True)
+
+    try:
+        result = subprocess.run(
+            ["node", "-e", TRENDS_STATUS_SCRIPT],
+            cwd=PROJECT_DIR,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=5,
+            check=True,
+        )
+        status = json.loads(result.stdout)
+        configured = status["configured"]
+        http_status = status["httpStatus"]
+        if not configured["TRENDS_CALLBACK_BASE_URL"]:
+            public_status = "未配置，未检查"
+        elif status["timedOut"]:
+            public_status = "超时（3 秒）"
+        elif http_status is None:
+            public_status = "未收到 HTTP 响应，请检查域名配置和隧道连接"
+        elif 200 <= http_status < 300 or http_status == 404:
+            public_status = f"可达（HTTP {http_status}）"
+        else:
+            public_status = f"收到异常响应（HTTP {http_status}）"
+        print(f"公网域名根路径：{public_status}\n\n.env 配置：")
+        for key, present in configured.items():
+            print(f"  {key}：{'有' if present else '无'}")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        print("无法读取 .env 配置或完成公网检查。请确认 Node.js 可运行且 .env 可读取。")
+
+    try:
+        input("\n按回车关闭窗口……")
+    except EOFError:
+        pass
 
 
 def stop_sleep_prevention() -> None:
@@ -392,4 +414,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--trends-status"]:
+        run_trends_status_console()
+    else:
+        main()
