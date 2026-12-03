@@ -2620,7 +2620,7 @@
         }
         return trail.join(' / ');
       };
-      trendsView.catalog = { categories: categories.map((item) => ({ code: item.category_code, label: labelOf(item) })), locations };
+      trendsView.catalog = { categories: Array.from(byCode.values(), (item) => ({ code: item.category_code, label: labelOf(item) })), locations };
       const location = $('#trendsLocation');
       const previous = location.value;
       location.replaceChildren(new Option('全球', ''), ...locations.map((item) =>
