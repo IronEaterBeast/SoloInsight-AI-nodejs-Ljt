@@ -14,7 +14,7 @@
 - SQLite 本地数据库
 - Playwright 连接本机真实 Chrome
 - cheerio HTML 内容清洗
-- DeepSeek / OpenAI-compatible API，支持多 endpoint 配置与网页勾选并发分析
+- DeepSeek / OpenAI-compatible API，支持多 endpoint 配置与网页选择单帖分析接口
 - 本地向量模型 `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
 - 原生 HTML/CSS/JS Web 界面
 
@@ -45,7 +45,7 @@
 
 ## 单帖简报与聚类参考
 
-`SIGNAL_AI_ENDPOINT_ID` 和 `SIGNAL_SYNTHESIS_ENDPOINT_ID` 分别指定提取、简报端点（后者也用于手动聚类综合）；未指定取第一个可用端点。单帖和手动聚类复用需求简报格式。A 级付费引文必须匹配买方 `spend` 或 `paid_request`；未核验到付费引文但有强买方信号的单帖可判为 B，B 级的付费证据等级固定为 0，实验通过标准须检验付费意愿。
+单帖提取和简报默认使用设置页首个勾选的可用端点；`SIGNAL_AI_ENDPOINT_ID` 和 `SIGNAL_SYNTHESIS_ENDPOINT_ID` 可分别覆盖。手动聚类综合仍由 `SIGNAL_SYNTHESIS_ENDPOINT_ID` 指定，未指定则取配置池首个可用端点。单帖和手动聚类复用需求简报格式。A 级付费引文必须匹配买方 `spend` 或 `paid_request`；未核验到付费引文但有强买方信号的单帖可判为 B，B 级的付费证据等级固定为 0，实验通过标准须检验付费意愿。
 
 参考统计默认查全部已索引历史，可用 `SIGNAL_REFERENCE_MAX_DAYS` 设置回看天数（默认 `0`，不限）。使用 `SIGNAL_CLUSTER_SIMILARITY` 作为相似阈值，按不同帖子和来源计数，排除机会自身关联帖及卖方信号；付费篇数只统计有相似买方付费信号的帖。启动后在独立向量索引补算尚无向量的历史信号，不改历史正文、引文、机会或评分。向量模型不可用时不阻塞入库；缺失向量的统计暂时不可用或不完整。
 
@@ -67,7 +67,7 @@
 npm install
 ```
 
-2. 配置 AI 接口（支持多 endpoint 配置与网页勾选并发分析）。
+2. 配置 AI 接口（可配置多个 endpoint，在设置页选择单帖分析接口）。
 
 最简单的配置方法是直接打开 `config.js`，修改 `configuredAiEndpoints` 数组。至少填写一个接口的 `apiKey`：
 
@@ -85,7 +85,7 @@ const configuredAiEndpoints = [
 ];
 ```
 
-需要配置多个候选接口时，在数组里继续添加对象。默认采集按上述端点配置选用，旧版多接口勾选设置不影响单帖流程：
+需要配置多个候选接口时，在数组里继续添加对象，再到设置页勾选单帖分析要用的接口：
 
 ```js
 const configuredAiEndpoints = [
@@ -574,7 +574,7 @@ speed * 0.13 +
 
 ## 配置文件
 
-主要配置在 `config.js` 中。AI 从 `AI_ENDPOINTS` 配置池读取接口，并发调用网页设置中勾选的可用项；勾选集合会保存到本地 SQLite，服务重启后仍然保持。首次启动默认勾选当时全部可用接口，之后新增接口默认不参与，需在设置页确认。最常用的做法是直接修改文件中的 `configuredAiEndpoints` 数组。`DEEPSEEK_*` 仅为旧环境变量启动方式保留兼容，不需要与数组重复配置。
+主要配置在 `config.js` 中。AI 从 `AI_ENDPOINTS` 配置池读取接口，单帖分析默认使用设置页首个勾选的可用项，不并发调用。勾选集合保存在本地 SQLite，服务重启后仍然保持。首次启动默认勾选当时全部可用接口，之后新增接口默认未勾选。最常用的做法是直接修改文件中的 `configuredAiEndpoints` 数组。`DEEPSEEK_*` 仅为旧环境变量启动方式保留兼容，不需要与数组重复配置。
 
 | 配置项 | 说明 |
 | --- | --- |

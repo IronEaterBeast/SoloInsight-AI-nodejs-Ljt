@@ -70,6 +70,18 @@ function getSelectedAiEndpointIds() {
   }
 }
 
+function getPostAnalysisEndpoints(selectedIds = getSelectedAiEndpointIds()) {
+  const selectedId = selectedIds[0];
+  const resolve = (override) => {
+    const id = override || selectedId;
+    return id ? signalEndpoint(id) : undefined;
+  };
+  return {
+    endpoint: resolve(config.SIGNAL_AI_ENDPOINT_ID),
+    briefEndpoint: resolve(config.SIGNAL_SYNTHESIS_ENDPOINT_ID),
+  };
+}
+
 const runtimeLogDir = path.join(__dirname, 'runtime-logs-delete-periodically');
 const preflightTasks = new Map();
 
@@ -1453,9 +1465,8 @@ function buildRadarRunPreflightEntries(sources = [], pages = []) {
 }
 
 async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride = null, options = {}) {
-  const endpoint = signalEndpoint();
-  if (!endpoint) throw new Error('信号提取端点不可用，请检查 SIGNAL_AI_ENDPOINT_ID');
-  const briefEndpoint = signalEndpoint(config.SIGNAL_SYNTHESIS_ENDPOINT_ID);
+  const { endpoint, briefEndpoint } = getPostAnalysisEndpoints();
+  if (!endpoint) throw new Error('信号提取端点不可用，请检查设置页的 AI 勾选或 SIGNAL_AI_ENDPOINT_ID');
   task?.throwIfCanceled();
   const sourceType = resolveSourceType(source, crawlPage?.url || source.url);
   const hardRejectRules = db.getActiveHardRejectRules();
@@ -3517,14 +3528,16 @@ async function testAiEndpointWithTimeout(index) {
 }
 
 app.get('/api/settings/ai-endpoints', (req, res) => {
-  const selectedIds = new Set(getSelectedAiEndpointIds());
+  const selectedIds = getSelectedAiEndpointIds();
+  const { endpoint: extraction, briefEndpoint: brief } = getPostAnalysisEndpoints(selectedIds);
   const endpoints = getSafeAiEndpointConfigs().map((endpoint) => ({
     ...endpoint,
-    participatesInAnalysis: selectedIds.has(endpoint.id),
+    participatesInAnalysis: selectedIds.includes(endpoint.id),
   }));
   res.json({
     listedCount: endpoints.length,
     configuredCount: endpoints.filter((endpoint) => endpoint.usable).length,
+    postAnalysisEndpointIds: { extraction: extraction?.id ?? null, brief: brief?.id ?? null },
     endpoints,
   });
 });

@@ -1965,7 +1965,7 @@
     <section id="panel-settings" class="panel">
       <div class="section">
         <h2>AI 接口配置</h2>
-        <p class="meta">单帖提取和简报分别使用 SIGNAL_AI_ENDPOINT_ID 和 SIGNAL_SYNTHESIS_ENDPOINT_ID。旧版多接口勾选不影响当前采集；检测独立记录。</p>
+        <p class="meta">单帖提取和简报默认使用首个已勾选的接口，不并发调用。SIGNAL_AI_ENDPOINT_ID 和 SIGNAL_SYNTHESIS_ENDPOINT_ID 可分别覆盖这两个阶段的选择；检测独立记录。</p>
         <div class="actions" style="margin-bottom: 14px;">
           <button id="testAllAiEndpointsBtn">检测全部 AI</button>
           <button id="reloadAiEndpointsBtn" class="secondary">刷新配置和统计</button>
@@ -5279,8 +5279,11 @@ uniqueLinks`;
         ? endpoints.map((endpoint) => {
           const result = state.aiEndpointResults[endpoint.index];
           const statusClass = result ? (result.ok ? 'success' : 'error') : '';
+          const stages = [];
+          if (state.postAnalysisEndpointIds?.extraction === endpoint.id) stages.push('提取');
+          if (state.postAnalysisEndpointIds?.brief === endpoint.id) stages.push('简报');
           return `<div class="card ai-endpoint-card ${endpoint.participatesInAnalysis ? 'active' : ''}">
-            ${endpoint.participatesInAnalysis ? '<div class="ai-endpoint-badge">参与正式分析</div>' : ''}
+            ${stages.length ? `<div class="ai-endpoint-badge">${stages.join(' / ')}</div>` : ''}
             <h3>${escapeHtml(endpoint.provider || `AI ${endpoint.index + 1}`)}</h3>
             <div class="meta">
               模型：${escapeHtml(endpoint.model || '-')}<br>
@@ -5291,7 +5294,7 @@ uniqueLinks`;
             </div>
             <div class="ai-endpoint-status ${statusClass}">${aiEndpointStatusText(result)}</div>
             <div class="actions">
-              <label class="row"><input type="checkbox" class="ai-analysis-endpoint-checkbox" value="${escapeHtml(endpoint.id)}" onchange="saveAiEndpointSelection(this)" ${endpoint.participatesInAnalysis ? 'checked' : ''} ${endpoint.usable ? '' : 'disabled'}> <span>参与正式分析</span></label>
+              <label class="row"><input type="checkbox" class="ai-analysis-endpoint-checkbox" value="${escapeHtml(endpoint.id)}" onchange="saveAiEndpointSelection(this)" ${endpoint.participatesInAnalysis ? 'checked' : ''} ${endpoint.usable ? '' : 'disabled'}> <span>加入分析候选</span></label>
               <button class="secondary" onclick="testSingleAiEndpoint(${endpoint.index}, this)" ${endpoint.usable ? '' : 'disabled'}>发送 hello 测试</button>
             </div>
           </div>`;
@@ -5304,6 +5307,7 @@ uniqueLinks`;
       try {
         const result = await api('/api/settings/ai-endpoints');
         state.aiEndpoints = result.endpoints || [];
+        state.postAnalysisEndpointIds = result.postAnalysisEndpointIds;
         setText('#aiEndpointSummary', `已配置可用 AI：${result.configuredCount || 0} 个；数组中共列出：${result.listedCount || 0} 项`);
         renderAiEndpoints();
       } catch (err) {
@@ -5385,7 +5389,7 @@ uniqueLinks`;
           body: JSON.stringify({ endpointIds }),
         });
         await loadAiEndpoints();
-        showAiEndpointNotice(`已自动保存：${endpointIds.length} 个 AI 将并发分析每个帖子。`);
+        showAiEndpointNotice('已保存分析端点选择。');
       } catch (err) {
         await loadAiEndpoints();
         showAiEndpointNotice(`自动保存失败，已恢复原状态：${err.message}`, 'error');
