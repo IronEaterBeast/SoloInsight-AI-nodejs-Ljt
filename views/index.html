@@ -375,6 +375,10 @@
       overflow-x: auto;
     }
 
+    #trendsDataRows td { vertical-align: top; overflow-wrap: anywhere; }
+    #trendsDataRows td:first-child { min-width: 120px; }
+    #trendsDataRows td:nth-last-child(-n+2) { white-space: nowrap; }
+
     .compact-table {
       width: 100%;
       border-collapse: collapse;
@@ -1605,6 +1609,11 @@
     </section>
 
     <section id="panel-trends" class="panel">
+      <div class="actions inbox-segments" role="group" aria-label="Google Trends 视图">
+        <button type="button" id="trendsCollectTab" aria-pressed="true" aria-controls="trendsCollectView">采集与任务</button>
+        <button type="button" id="trendsDataTab" aria-pressed="false" aria-controls="trendsDataView">趋势数据</button>
+      </div>
+      <div id="trendsCollectView">
       <div class="section">
         <h2>Google Trends 飙升词</h2>
         <p class="meta">选定种子词、类别和时间窗，手动收集相关飙升搜索。增长反映相对变化，可用于筛选待验证的方向。</p>
@@ -1642,6 +1651,47 @@
         <div id="trendsQueries"></div>
         <h3>任务记录</h3>
         <div id="trendsTasks"></div>
+      </div>
+      </div>
+      <div id="trendsDataView" hidden>
+        <div class="section">
+          <h2>趋势数据</h2>
+          <form id="trendsDataFilters" class="form-grid two">
+            <label>类别 <select name="category"><option value="">全部类别</option></select></label>
+            <label>种子词 <select name="seed"><option value="">全部种子词</option></select></label>
+            <label>地区 <select name="location"><option value="">全部地区</option></select></label>
+            <label>时间窗 <select name="days"><option value="">全部时间窗</option></select></label>
+            <label>关键词 <input name="search" type="search"></label>
+            <label>最低得分 <input name="minScore" type="number" min="0" max="100" placeholder="0"></label>
+            <label>状态 <select name="status"><option value="visible">不含已忽略</option><option value="all">全部状态</option><option value="normal">未标记</option><option value="favorite">已收藏</option><option value="ignored">已忽略</option></select></label>
+            <label>排序 <select name="sort"><option value="score">得分</option><option value="growth">增长值</option><option value="recent">最近出现</option></select></label>
+            <div class="toolbar"><button type="submit">筛选</button></div>
+          </form>
+          <form id="trendsBaselineForm" class="toolbar">
+            <label>对比基准词 <input name="baseline" required maxlength="200" value="osrs gold"></label>
+            <button type="submit" class="secondary">保存基准词</button>
+          </form>
+          <div id="trendsDataNotice" role="status" class="meta"></div>
+          <div id="trendsDataRows"></div>
+        </div>
+        <div class="section">
+          <h3>AI 预筛选指令</h3>
+          <form id="trendsPromptForm" class="form-grid">
+            <label>开头语 <textarea name="opening" rows="2" required maxlength="4000"></textarea></label>
+            <div class="toolbar">
+              <button type="button" id="trendsOpeningSave" class="secondary">保存为默认</button>
+              <button type="button" id="trendsOpeningReset" class="secondary">恢复默认</button>
+            </div>
+            <div class="toolbar">
+              <label>取前 <input name="limit" type="number" min="1" max="500" value="50" required> 条</label>
+              <label><input name="includeDetails" type="checkbox"> 附带增长值和类别</label>
+              <button type="submit">生成指令</button>
+            </div>
+          </form>
+          <label>指令文本 <textarea id="trendsPromptOutput" rows="8"></textarea></label>
+          <div class="toolbar"><button type="button" id="trendsPromptCopy" class="secondary">复制到剪贴板</button></div>
+          <div id="trendsPromptNotice" role="status" class="meta"></div>
+        </div>
       </div>
     </section>
 
@@ -2528,7 +2578,7 @@
       $('#trendsNotice').textContent = message;
     }
 
-    function addTrendsHandler(element, type, handler) {
+    function addTrendsHandler(element, type, handler, notify = showTrendsNotice) {
       element.addEventListener(type, async (event) => {
         event.preventDefault();
         const button = element instanceof HTMLButtonElement ? element : element.querySelector('button[type="submit"]');
@@ -2538,7 +2588,7 @@
         catch (err) {
           let message = err.message;
           try { message = JSON.parse(message).error || message; } catch { /* Keep the original error. */ }
-          showTrendsNotice(message);
+          notify(message);
         } finally { if (button) button.disabled = false; }
       });
     }
@@ -2615,26 +2665,135 @@
       }
     }
 
-    function renderTrendsTable(target, heads, rows, page, total, onPage) {
+    function renderTrendsTable(target, heads, rows, page, total, onPage, { pageSize = 50, notify = showTrendsNotice, showTotal = false } = {}) {
       target.innerHTML = rows.length ? `<div class="compact-table-wrap"><table><thead><tr>${heads.map((head) => `<th>${head}</th>`).join('')}</tr></thead>
         <tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
         : '<p class="meta">暂无记录。</p>';
-      if (page > 1 || total > 50) {
+      if (page > 1 || total > pageSize || (showTotal && total > 0)) {
         const pager = document.createElement('div');
         pager.className = 'toolbar';
-        for (const [label, number, disabled] of [['上一页', page - 1, page === 1], ['下一页', page + 1, page * 50 >= total]]) {
+        for (const [label, number, disabled] of [['上一页', page - 1, page === 1], ['下一页', page + 1, page * pageSize >= total]]) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'secondary';
           button.disabled = disabled;
           button.textContent = label;
-          addTrendsHandler(button, 'click', () => onPage(number));
+          addTrendsHandler(button, 'click', () => onPage(number), notify);
           pager.append(button);
         }
         pager.append(`第 ${page} 页 · 共 ${total} 条`);
         target.append(pager);
       }
     }
+
+    const trendsDataForm = $('#trendsDataFilters');
+    const trendsPromptForm = $('#trendsPromptForm');
+    const trendsBaselineForm = $('#trendsBaselineForm');
+    const trendsDataView = { filters: Object.fromEntries(new FormData(trendsDataForm)), page: 1, revision: 0, loadedPreferences: false };
+    const showTrendsDataNotice = (message) => { $('#trendsDataNotice').textContent = message; };
+    const showTrendsPromptNotice = (message) => { $('#trendsPromptNotice').textContent = message; };
+
+    async function loadTrendsDataOptions() {
+      const { categories, seeds, locations, windows, preferences } = await trendsApi('/data/options');
+      for (const [name, choices] of Object.entries({ category: categories, seed: seeds, location: locations,
+        days: windows.map((value) => ({ value, label: `${value} 天` })) })) {
+        const select = trendsDataForm.elements[name];
+        const previous = select.value;
+        select.replaceChildren(select.options[0], ...choices.map(({ label, value }) => new Option(label, value)));
+        select.value = [...select.options].some((option) => option.value === previous) ? previous : '';
+      }
+      if (!trendsDataView.loadedPreferences) {
+        trendsBaselineForm.elements.baseline.value = preferences.baseline;
+        trendsPromptForm.elements.opening.value = preferences.opening;
+        trendsDataView.loadedPreferences = true;
+      }
+    }
+
+    async function loadTrendsData(page = 1, filters = trendsDataView.filters) {
+      const revision = ++trendsDataView.revision;
+      const { rows, total, pageSize } = await trendsApi(`/data?${new URLSearchParams({ ...filters, page })}`);
+      if (revision !== trendsDataView.revision) return;
+      const lastPage = Math.max(1, Math.ceil(total / pageSize));
+      if (page > lastPage) return loadTrendsData(lastPage, filters);
+      trendsDataView.filters = filters;
+      trendsDataView.page = page;
+      showTrendsDataNotice('');
+      const target = $('#trendsDataRows');
+      const statusLabels = { normal: '未标记', favorite: '已收藏', ignored: '已忽略' };
+      renderTrendsTable(target, ['关键词', '得分', '增长值', '次数', '种子词', '类别', '地区', '时间窗', '最近出现', '状态', '操作', 'Trends 对比'],
+        rows.map((row) => [row.query, row.score, row.value, row.appearances, row.seeds.join('、'), row.categories.join('、'),
+          row.locations.join('、'), row.windows.join('；'), new Date(row.last_seen).toLocaleString('zh-CN'), statusLabels[row.status], '', '']),
+        page, total, loadTrendsData, { pageSize, notify: showTrendsDataNotice, showTotal: true });
+      target.querySelectorAll('tbody tr').forEach((tr, index) => {
+        const row = rows[index];
+        const actions = row.status === 'ignored' ? [['恢复', 'normal']]
+          : [[row.status === 'favorite' ? '取消收藏' : '收藏', row.status === 'favorite' ? 'normal' : 'favorite'], ['忽略', 'ignored']];
+        for (const [label, status] of actions) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'secondary';
+          button.textContent = label;
+          addTrendsHandler(button, 'click', async () => {
+            await trendsApi('/data/status', 'PUT', { key: row.query_key, status });
+            await loadTrendsData(trendsDataView.page);
+          }, showTrendsDataNotice);
+          tr.cells[10].append(button, ' ');
+        }
+        for (const [label, href] of [['全球', row.links.global], ['美国', row.links.us]]) {
+          const link = document.createElement('a');
+          link.textContent = label;
+          link.href = href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          tr.cells[11].append(link, ' ');
+        }
+      });
+    }
+
+    function showTrendsDataTab(active) {
+      $('#trendsCollectView').hidden = active;
+      $('#trendsDataView').hidden = !active;
+      $('#trendsCollectTab').setAttribute('aria-pressed', String(!active));
+      $('#trendsDataTab').setAttribute('aria-pressed', String(active));
+    }
+    $('#trendsCollectTab').addEventListener('click', () => showTrendsDataTab(false));
+    addTrendsHandler($('#trendsDataTab'), 'click', async () => {
+      showTrendsDataTab(true);
+      await Promise.all([loadTrendsDataOptions(), loadTrendsData(trendsDataView.page)]);
+    }, showTrendsDataNotice);
+    addTrendsHandler(trendsDataForm, 'submit', () => loadTrendsData(1, Object.fromEntries(new FormData(trendsDataForm))), showTrendsDataNotice);
+    addTrendsHandler(trendsBaselineForm, 'submit', async () => {
+      const { baseline } = await trendsApi('/data/preferences', 'PUT', { baseline: trendsBaselineForm.elements.baseline.value });
+      trendsBaselineForm.elements.baseline.value = baseline;
+      await loadTrendsData(trendsDataView.page);
+      showTrendsDataNotice('基准词已保存');
+    }, showTrendsDataNotice);
+    for (const [selector, reset] of [['#trendsOpeningSave', false], ['#trendsOpeningReset', true]]) {
+      addTrendsHandler($(selector), 'click', async () => {
+        const field = trendsPromptForm.elements.opening;
+        const { opening } = await trendsApi('/data/preferences', 'PUT', { opening: reset ? null : field.value });
+        field.value = opening;
+        showTrendsPromptNotice(reset ? '已恢复初始开头语' : '已保存为默认开头语');
+      }, showTrendsPromptNotice);
+    }
+    addTrendsHandler(trendsPromptForm, 'submit', async () => {
+      const { limit, opening, includeDetails } = trendsPromptForm.elements;
+      const { count, text } = await trendsApi('/data/prompt', 'POST', {
+        ...trendsDataView.filters, limit: Number(limit.value), opening: opening.value, includeDetails: includeDetails.checked,
+      });
+      $('#trendsPromptOutput').value = text;
+      showTrendsPromptNotice(`已生成 ${count} 个关键词`);
+    }, showTrendsPromptNotice);
+    addTrendsHandler($('#trendsPromptCopy'), 'click', async () => {
+      const output = $('#trendsPromptOutput');
+      if (!output.value) throw new Error('没有可复制的文本');
+      try { await navigator.clipboard.writeText(output.value); }
+      catch {
+        output.select();
+        if (!document.execCommand('copy')) throw new Error('复制失败，请手动复制已选中的文本');
+      }
+      showTrendsPromptNotice('已复制到剪贴板');
+    }, showTrendsPromptNotice);
 
     async function loadTrendsQueries(page = 1) {
       const category = $('#trendsResultCategory').value;
@@ -2787,7 +2946,10 @@
       if (tab === 'post-digests') loadPostDigests();
       if (tab === 'signal-clusters') loadSignalClusters();
       if (tab === 'opportunity-blacklist') loadOpportunityBlacklist();
-      if (tab === 'trends') loadTrends();
+      if (tab === 'trends') {
+        if ($('#trendsDataView').hidden) loadTrends();
+        else $('#trendsDataTab').click();
+      }
       if (tab === 'radar') {
         loadRadarProjects().catch((err) => showRadarNotice(`加载雷达项目失败：${err.message}`, 'error'));
       }

@@ -192,6 +192,12 @@ function createTrends({ store, hardRejectRules, env = process.env, client = crea
     return store.results(Number(req.query.category), page, hardRejectRules());
   }));
 
+  router.get('/data/options', endpoint(() => ({ ...store.data.filters(), preferences: store.data.getPreferences() })));
+  router.get('/data', endpoint((req) => store.data.list(req.query)));
+  router.put('/data/status', endpoint((req) => store.data.saveStatus(req.body)));
+  router.put('/data/preferences', endpoint((req) => store.data.savePreferences(req.body)));
+  router.post('/data/prompt', endpoint((req) => store.data.prompt(req.body)));
+
   function startCallback(mainPort) {
     if (!limits.secret || !limits.port) return null;
     if (limits.port === Number(mainPort)) {

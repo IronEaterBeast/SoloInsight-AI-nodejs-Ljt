@@ -1,6 +1,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { calendarDay, normalize, parseRising, clusterCandidates } = require('./trendsResults');
 const { hardRejectOpportunity } = require('./opportunityRules');
+const { createTrendsDataStore } = require('./trendsData');
 
 const micros = (usd) => Math.round(usd * 1_000_000);
 const costOf = (task) => typeof task.cost === 'number' && Number.isFinite(task.cost) && task.cost >= 0 ? micros(task.cost) : null;
@@ -141,7 +142,7 @@ function createTrendsStore(db) {
     return { rows, page, total: totalRows, candidates: clusterCandidates(shortlist) };
   }
 
-  return { saveSeed, ingest, recordSubmission, results,
+  return { saveSeed, ingest, recordSubmission, results, data: createTrendsDataStore(db),
     seeds: () => db.prepare('SELECT id, keyword, seed_key, enabled FROM trends_seeds ORDER BY id').all(),
     deleteSeed: (id) => db.prepare('DELETE FROM trends_seeds WHERE id = ?').run(id).changes,
     exists: (row) => Boolean(exists.get(row)), reserve: (...args) => reserve.immediate(...args),

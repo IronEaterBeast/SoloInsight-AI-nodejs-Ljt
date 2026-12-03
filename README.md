@@ -456,6 +456,14 @@ URL 过滤规则和 URL 正则替换规则都支持两种正则写法：可以�
 
 选择一个类别查看词表和候选。词表保留 `rising` 的原始增长值，`Breakout` 计 100 分，数值按 `min(99, round(25 × log10(1 + 增长值)))` 转成排序分，其他字符串保留原值并计 0 分。候选排除硬过滤关键词，将同一类别中的相同词合并，并按内容词重合程度分组。点击「带入手动机会」会预填证据，保存后可使用现有机会实验流程。
 
+#### 趋势数据与 AI 预筛选指令
+
+在「Google Trends 飙升词」内切到「趋势数据」，可按类别、种子词、地区、时间窗长度、关键词、最低得分和状态筛选。点击「筛选」后，SQLite 将匹配的记录按规范化关键词合并并按每页 50 条返回；次数是匹配的任务数，来源栏汇总匹配的种子、类别、地区和日期。最高分记录提供关键词原文、增长值和对比日期；同分取增长值更高的一条。默认按得分、增长值降序，也可按增长值（`Breakout` 在数值之前，非数值在数值之后）或最近出现（匹配任务中最新的创建时间）排序。
+
+收藏、忽略和恢复按词保存，重新采集不会改变标记，默认隐藏已忽略的词。任务、原始结果和费用不会被删除。每行的「全球」「美国」在新窗口打开 Google Trends，以该行最高分记录的起止日期与基准词对比；基准词默认为 `osrs gold`，可保存为本机偏好。
+
+「AI 预筛选指令」使用已应用的筛选和排序，从第一页起取前 N 个不含已忽略的词（默认 50，最多 500）。开头语可直接编辑、保存为默认或恢复初始值，可选附带增长值和类别。生成文本可再编辑并复制。此操作只读取本地数据、生成文本，不调用 AI 或 DataForSEO，不产生费用。
+
 #### 本机配置与回调隧道
 
 在已被 Git 忽略的 `.env` 或系统环境变量中配置下表。`npm start` 会加载 `.env`。
@@ -618,6 +626,8 @@ speed * 0.13 +
 | `trends_tasks` | 种子、类别、地区和日期快照，提交状态、预算预留与实际费用（整数微美元） |
 | `trends_raw_results` | 按任务 ID 与内容哈希保存的原始响应 |
 | `trends_queries` | 按任务 ID 和规范化词文本去重的飙升词、增长值与排序分 |
+| `trends_word_status` | 按规范化关键词保存收藏和忽略状态 |
+| `trends_data_preferences` | 保存趋势对比基准词和 AI 预筛选开头语 |
 
 ### opportunities 主要字段
 
@@ -751,6 +761,11 @@ speed * 0.13 +
 | POST | `/api/trends/recover` | 从 `tasks_ready`、`task_get` 手动补取结果 |
 | GET | `/api/trends/tasks` | 分页查询历史与费用，可按类别筛选 |
 | GET | `/api/trends/results?category=...` | 查询单一类别的飙升词及候选聚类 |
+| GET | `/api/trends/data/options` | 从本地采集记录读取筛选选项，同时返回已保存的偏好 |
+| GET | `/api/trends/data` | 查询合并后的词表；支持 `category`、`seed`（规范化种子词）、`location`、`days`、`search`、`minScore`、`status`、`sort`、`page` |
+| PUT | `/api/trends/data/status` | 接收 `key`（规范化关键词）和 `status`（`favorite`、`ignored` 或 `normal`） |
+| PUT | `/api/trends/data/preferences` | 保存 `baseline`、`opening`，传 `null` 恢复对应默认值 |
+| POST | `/api/trends/data/prompt` | 接收与词表相同的筛选和排序以及 `limit`、`opening`、`includeDetails`，返回 `count` 和 `text` |
 | POST | `/cb/:secret?id=...&ref=...` | DataForSEO 原始结果回调，仅本机独立端口 |
 
 ## 注意事项
@@ -794,5 +809,7 @@ speed * 0.13 +
 | `trends.js` | Trends 管理 API、独立回调监听、预览提交与补取 |
 | `trendsClient.js` | DataForSEO Explore 客户端与目录缓存 |
 | `trendsStore.js` | Trends 专用 SQLite 表、任务预算和结果写入 |
+| `trendsData.js` | 本地词表聚合分页、标记、对比链接及指令生成 |
 | `trendsResults.js` | 飙升词解析、打分和候选分组 |
 | `scripts/test-trends.js` | 使用 Sandbox fixture 的离线测试 |
+| `scripts/test-trends-data.js` | 趋势数据页查询、标记、链接和指令的离线测试 |
