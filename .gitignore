@@ -147,7 +147,7 @@ vite.config.ts.timestamp-*
 data/chrome-profile/
 
 # Database
-data/opportunity.db
+/data/*.db
 
 # Models cache
 data/models/
