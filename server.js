@@ -31,6 +31,7 @@ const { createCrawlCompletion, executeWindowsPowerAction, validAction, summarize
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 const { formatLogEvent, createCrawlTrace, failureSummary, ms, performance } = require('./crawlTrace');
 
+const { createIntake: createBusinessIntake } = require('./business/intake');
 const { analysisType } = require('./sourceAnalysis');
 const { createTrends } = require('./trends');
 
@@ -49,6 +50,9 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 db.initDb();
+const businessStore = db.getBusinessStore();
+businessStore.recoverInterrupted();
+const businessIntake = createBusinessIntake({ store: businessStore, preprocess, maxChars: config.MAX_CONTENT_CHARS });
 const trends = createTrends({ store: db.initTrendsStore(), hardRejectRules: db.getActiveHardRejectRules });
 app.use('/api/trends', trends.router);
 db.markInterruptedSignalClusters();
@@ -1237,6 +1241,7 @@ async function crawlPostPage(page, url) {
     rawContent: result?.rawContent || result?.html || result?.content || '',
     crawlError: result?.crawlError,
     httpStatus: result?.httpStatus,
+    pageUrl: result?.pageUrl,
   };
 }
 
@@ -1276,12 +1281,22 @@ function getAllActivePageEntries() {
   return getActiveSources().flatMap((source) => buildPageRunEntriesForProfile(source));
 }
 
+function usesBusiness(source) {
+  return ['business', 'mixed'].includes(source.analysis_type);
+}
+
+function getDueForAnalysis(source, limit, delay, pageId) {
+  return usesBusiness(source) ? businessStore.due(source, limit, delay, { pageId })
+    : db.getDueObservedUrls(source.id, limit, delay, pageId);
+}
+
 function getFallbackDueObservedUrls(source, limit) {
   const safeLimit = Math.max(0, Number(limit) || 0);
   if (safeLimit === 0) return [];
   const observationDelayHours = normalizeObservationDelayHours(source?.observation_delay_hours, 24);
   const activePageIds = getEnabledPagesForSource(source.id).map((page) => Number(page.id)).filter((id) => Number.isInteger(id) && id > 0);
-  return db.getDueObservedUrlsOutsidePageIds(source.id, safeLimit, observationDelayHours, activePageIds);
+  return usesBusiness(source) ? businessStore.due(source, safeLimit, observationDelayHours, { outside: activePageIds })
+    : db.getDueObservedUrlsOutsidePageIds(source.id, safeLimit, observationDelayHours, activePageIds);
 }
 
 async function discoverSourcePosts(source, crawlPage, page, res, task) {
@@ -1414,7 +1429,7 @@ function getFirstAnalyzeUrl(source) {
   const articleLimit = Math.max(0, Number(source.max_pages ?? 3) || 0);
   if (articleLimit === 0) return null;
   const observationDelayHours = normalizeObservationDelayHours(source.observation_delay_hours, 24);
-  const dueItems = db.getDueObservedUrls(source.id, 1, observationDelayHours);
+  const dueItems = getDueForAnalysis(source, 1, observationDelayHours);
   return dueItems[0]?.url || null;
 }
 
@@ -1467,7 +1482,7 @@ function buildRadarRunPreflightEntries(sources = [], pages = []) {
 
 async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyzeLimitOverride = null, options = {}) {
   const { endpoint, briefEndpoint } = getPostAnalysisEndpoints();
-  if (!endpoint) throw new Error('信号提取端点不可用，请检查设置页的 AI 勾选或 SIGNAL_AI_ENDPOINT_ID');
+  if (!endpoint) throw new Error(`${usesBusiness(source) ? '分析' : '信号提取'}端点不可用，请检查设置页的 AI 勾选或 SIGNAL_AI_ENDPOINT_ID`);
   task?.throwIfCanceled();
   const sourceType = resolveSourceType(source, crawlPage?.url || source.url);
   const hardRejectRules = db.getActiveHardRejectRules();
@@ -1504,7 +1519,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
   }
 
   sendLog(res, `第二步：分析到期帖子，从观察池取出已达到复查时间的帖子`);
-  const dueItems = db.getDueObservedUrls(source.id, articleLimit, observationDelayHours, crawlPage?.id || null);
+  const dueItems = getDueForAnalysis(source, articleLimit, observationDelayHours, crawlPage?.id || null);
   const backlogLimit = Math.max(0, articleLimit - dueItems.length);
   const backlogDueItems = options.includeBacklogFallback ? getFallbackDueObservedUrls(source, backlogLimit) : [];
   const selectedDueItems = [...dueItems, ...backlogDueItems];
@@ -1541,6 +1556,26 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
       trace.log(`抓取正文 · ${ms(started)} · 0 字 · ${summary} · 模型/端点：不适用 · 可重试：${retry}`, 'error');
     };
     try {
+      const item = selectedDueItems[i];
+      let fetchPromise;
+      const loadPost = () => fetchPromise ??= withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时');
+      if (usesBusiness(source) && item.business_due) {
+        const business = await businessIntake({ source, url, endpoint, signal: task.abortController.signal, loadPost });
+        stats.business ??= { completed: 0, failed: 0, projects: 0 };
+        if (business.status === 'completed') {
+          stats.business.completed++;
+          stats.business.projects += business.projects;
+        } else if (business.status === 'failed') stats.business.failed++;
+        open();
+        trace.log(`商业提取 · ${business.status} · 记录 #${business.id ?? '-'} · 项目 ${business.projects ?? 0}`,
+          business.status === 'failed' ? 'error' : 'info');
+        outcome = { status: `business_${business.status}` };
+      }
+      if (usesBusiness(source) && !item.demand_due) {
+        if (outcome.status === 'business_completed') stats.processed++;
+        else { stats.skipped++; if (outcome.status === 'business_failed') stats.failed++; }
+        continue;
+      }
       db.markObservedUrlAnalyzeAttempt(url);
       existingPost = db.getPostByUrl(url);
       if (existingPost && (!['pending', 'failed_retryable'].includes(existingPost.analysis_status) || db.hasSignalExtraction(existingPost.id))) {
@@ -1555,7 +1590,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
       }
 
       try {
-        post = await withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时');
+        post = await loadPost();
         task?.throwIfCanceled();
       } catch (err) {
         task?.throwIfCanceled();
@@ -1668,8 +1703,8 @@ function buildPreflightEntries(runEntries = [], mode = 'discover') {
       if (Number(source.max_pages ?? 3) <= 0) return null;
       for (const entry of profileEntries) {
         const page = entry.page;
-        const dueUrl = db.getDueObservedUrls(
-          source.id,
+        const dueUrl = getDueForAnalysis(
+          source,
           1,
           normalizeObservationDelayHours(source.observation_delay_hours, 24),
           page?.id || null,
@@ -1802,7 +1837,11 @@ async function executeCrawlEntries(req, res, runEntries, mode) {
   const stats = { sources: [] };
   let session;
   const unbind = bindSessionCancel(task, () => session);
-  const startExtraction = () => { task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 }; };
+  const startExtraction = () => {
+    if (runEntries.some(({ source }) => source.analysis_type !== 'business')) {
+      task.signalExtractionRun = { id: db.startSignalExtractionRun(), failed: 0 };
+    }
+  };
   try {
     if (!runEntries.length) {
       sendLog(res, '没有可执行的入口页，跳过任务');

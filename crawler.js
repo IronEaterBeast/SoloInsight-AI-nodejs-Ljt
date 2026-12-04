@@ -184,6 +184,7 @@ async function crawlPostPage(page, url) {
       title,
       rawHtml,
       rawContent: rawHtml,
+      pageUrl: page.url(),
       httpStatus,
     };
   } catch (err) {

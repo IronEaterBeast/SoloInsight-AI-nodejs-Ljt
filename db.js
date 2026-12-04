@@ -868,6 +868,8 @@ function migrateExperimentStatuses() {
   }).immediate();
 }
 
+let businessStore;
+
 function initDb() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS app_metadata (
@@ -1315,6 +1317,7 @@ function initDb() {
   db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
   require('./sourceAnalysis').migrateSourceAnalysis(db);
+  businessStore = require('./business/store').createStore(db);
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
   if (!sourceColumns.includes('is_active')) {
     db.exec('ALTER TABLE sources ADD COLUMN is_active INTEGER DEFAULT 1');
@@ -5876,6 +5879,7 @@ function getRadarProjectSummary(projectId) {
 }
 
 module.exports = {
+  getBusinessStore: () => businessStore,
   initTrendsStore: () => require('./trendsStore').createTrendsStore(db),
   startSignalExtractionRun, finishSignalExtractionRun, getLatestSignalExtractionRun,
   hasSignalExtraction, claimPostSignalExtraction, savePostSignals, getSignalCorpus, getSignalsByIds, saveSignalVector, saveSignalClusters, getSignalClusters,
