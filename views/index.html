@@ -1288,6 +1288,7 @@
       <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
       <button class="tab" data-tab="post-comparison" role="tab" aria-selected="false">帖子对比</button>
+      <button class="tab" data-tab="business" role="tab" aria-selected="false" aria-controls="panel-business">商业情报</button>
       <button class="tab" data-tab="radar" role="tab" aria-selected="false">垂直市场雷达</button>
       <button class="tab" data-tab="trends" role="tab" aria-selected="false">Google Trends 飙升词</button>
       <button class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
@@ -2016,6 +2017,22 @@
         <div id="experimentStats"></div>
       </div>
     </section>
+    <section class="panel" id="panel-business" role="tabpanel">
+      <div class="card">
+        <h2>海外商业项目情报</h2>
+        <form id="businessSearch" class="row">
+          <input name="q" placeholder="搜索项目或官网域名" maxlength="200" aria-label="搜索商业项目">
+          <select name="status" aria-label="审核状态"><option value="">全部</option><option value="unread">未审核</option><option value="favorite">收藏</option><option value="ignored">忽略</option></select>
+          <button>筛选</button><button id="businessDuplicates" type="button" class="secondary">疑似重复</button>
+        </form>
+        <p id="businessNotice" role="status"></p>
+        <div id="businessList"></div>
+      </div>
+      <div id="businessDetail"></div>
+      <dialog id="businessSnapshotDialog" style="max-width:min(780px,90vw)">
+        <form method="dialog"><button>关闭</button></form><div id="businessSnapshot"></div>
+      </dialog>
+    </section>
   </main>
 
   <div id="clearDataModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="clearDataTitle">
@@ -2324,6 +2341,7 @@
 
   <button id="backToTopBtn" type="button" title="回到顶部" aria-label="回到顶部">↑</button>
 
+  <script src="/business.js"></script>
   <script>
     const state = {
       activeTab: 'opportunities',
@@ -2916,6 +2934,7 @@
       });
       document.querySelectorAll('.panel').forEach((item) => item.classList.toggle('active', item.id === `panel-${tab}`));
 
+      if (tab === 'business') window.loadBusiness();
       if (tab === 'opportunities') {
         renderCrawlNotificationStatus();
         loadDailyWorkflowSummary();

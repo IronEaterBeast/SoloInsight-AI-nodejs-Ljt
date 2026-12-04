@@ -31,6 +31,7 @@ const { createCrawlCompletion, executeWindowsPowerAction, validAction, summarize
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 const { formatLogEvent, createCrawlTrace, failureSummary, ms, performance } = require('./crawlTrace');
 
+const { createRouter: createBusinessRouter } = require('./business/routes');
 const { createIntake: createBusinessIntake } = require('./business/intake');
 const { analysisType } = require('./sourceAnalysis');
 const { createTrends } = require('./trends');
@@ -55,6 +56,7 @@ businessStore.recoverInterrupted();
 const businessIntake = createBusinessIntake({ store: businessStore, preprocess, maxChars: config.MAX_CONTENT_CHARS });
 const trends = createTrends({ store: db.initTrendsStore(), hardRejectRules: db.getActiveHardRejectRules });
 app.use('/api/trends', trends.router);
+app.use('/api/business', createBusinessRouter(businessStore));
 db.markInterruptedSignalClusters();
 db.expireExperiments();
 setInterval(() => db.expireExperiments(), 60_000).unref();
@@ -1908,6 +1910,8 @@ app.post('/api/crawl/tasks/:id/cancel', (req, res) => {
   activeCrawlTask.task.cancel('manual');
   res.json({ ok: true });
 });
+
+app.get('/business.js', (req, res) => res.sendFile(path.join(__dirname, 'views', 'business.js')));
 
 app.get('/crawl-notifications-sw.js', (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'crawl-notifications-sw.js'));

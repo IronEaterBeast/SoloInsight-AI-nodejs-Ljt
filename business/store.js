@@ -1,3 +1,4 @@
+const { initReview } = require('./review');
 const { httpUrl } = require('./extractor');
 
 function createStore(db) {
@@ -31,6 +32,7 @@ function createStore(db) {
     );
     CREATE INDEX IF NOT EXISTS business_evidence_mention ON business_evidence(mention_id,extraction_id);
   `);
+  const review = initReview(db);
   const claim = db.prepare(`INSERT INTO business_extractions(source_id,source_name,url,kind,status,model,parent_id,created_at)
     VALUES (@sourceId,@sourceName,@url,@kind,'running',@model,@parentId,@now)
     ON CONFLICT DO NOTHING RETURNING id`);
@@ -40,9 +42,11 @@ function createStore(db) {
   const findMention = db.prepare(`SELECT id FROM business_mentions WHERE source_id=? AND url=? AND name_key=?`);
   const insertProject = db.prepare(`INSERT INTO business_projects(name,website_url,website_host,created_at,updated_at) VALUES (?,?,?,?,?)`);
   const insertMention = db.prepare(`INSERT INTO business_mentions(project_id,source_id,url,name_key,created_at) VALUES (?,?,?,?,?)`);
+  const touchProject = db.prepare(`UPDATE business_projects SET updated_at=? WHERE id=(SELECT project_id FROM business_mentions WHERE id=?)`);
   const insertEvidence = db.prepare(`INSERT INTO business_evidence(mention_id,extraction_id,field,value,quote,quote_offset) VALUES (?,?,?,?,?,?)`);
   const getExtraction = db.prepare(`SELECT * FROM business_extractions WHERE id=?`);
   return {
+    review,
     claim({ source, url, kind, model, parentId = null }) {
       return claim.get({ sourceId: source.id, sourceName: source.name, url, kind, model, parentId, now: Date.now() })?.id;
     },
@@ -60,8 +64,13 @@ function createStore(db) {
         let mentionId = findMention.get(attempt.source_id, attempt.url, project.nameKey)?.id;
         if (!mentionId) {
           const host = httpUrl(project.websiteUrl)?.hostname ?? null;
-          const projectId = insertProject.run(project.name, project.websiteUrl, host, now, now).lastInsertRowid;
+          const projectId = review.autoTarget(project.websiteUrl) ?? insertProject.run(project.name, project.websiteUrl, host, now, now).lastInsertRowid;
           mentionId = insertMention.run(projectId, attempt.source_id, attempt.url, project.nameKey, now).lastInsertRowid;
+        }
+        touchProject.run(now, mentionId);
+        if (project.websiteUrl) {
+          const candidate = JSON.parse(attempt.candidates_json || '[]').find(link => link.url === project.websiteUrl);
+          if (candidate) insertEvidence.run(mentionId, id, 'website_candidate', candidate.url, candidate.label, -1);
         }
         for (const { field, value, quote, offset } of project.evidence) insertEvidence.run(mentionId, id, field, value, quote, offset);
       }
