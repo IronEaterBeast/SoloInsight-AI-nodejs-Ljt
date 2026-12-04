@@ -813,3 +813,37 @@ speed * 0.13 +
 | `trendsResults.js` | 飙升词解析、打分和候选分组 |
 | `scripts/test-trends.js` | 使用 Sandbox fixture 的离线测试 |
 | `scripts/test-trends-data.js` | 趋势数据页查询、标记、链接和指令的离线测试 |
+
+## 海外商业项目情报
+
+「采集管理」按规则组配置 `analysis_type`：`demand`（默认，与旧版需求挖掘相同）、`business`（只提取商业项目，不写需求帖子）、`mixed`（同一篇正文供两个独立分支使用）。既有规则组默认仍为 `demand`，没有替 Reddit 或 BlackHatWorld 开启 `mixed`。切换配置不回填已经离开观察池的文章；若此前只跑商业分支，仍在观察池中的文章切换到需求/混合后可以首次运行需求分析。按 URL 手动重抓可抽查历史页面。
+
+- 商业分支在抓取前按规则组与 URL 独立认领。失败、已认领后取消、服务中断均不会自动重放；预检取消尚未认领。`mixed` 中商业失败不阻断需求分析，且需求失败不会重放已经认领的商业提取。
+- 仅保存能在清洗快照及抓取原文文本中逐字找到的引文与值。收入、定价、用户数还需有原文数字；它们是文章中的**说法**，不代表财务或真实性核验。
+- 官网候选从清洗前 HTML 的原始外链提取，不跟随跳转去猜目的地。只有保守规则判为候选、原文明确标示且 AI 原样选中的链接才参与归并；Product Hunt 等平台的通用 CTA、应用商店和 GitHub 链接不能当官网。界面一律标记「未核验」。自动归并只匹配完全一致的主机名（含子域名，如 `www` 不折叠），不按项目名称归并。
+- 「商业情报」支持搜索、查看来源提及及引文、收藏、忽略、编辑名称及 `china_notes`、标记证据错误、查看疑似重复、手动合并及撤销、按来源提及拆分。拆分或标错官网候选后，相关主机不再自动归并，避免重新合回；项目备注永远人工填写。
+- 新表：`business_projects`（项目与审核状态）、`business_mentions`（规则组、文章 URL、项目关系）、`business_evidence`（带引文和快照偏移的事实、官网候选及复核记录）、`business_extractions`（认领、结果、模型、时间、候选、清洗快照与抓取原文文本）、`business_merges` / `business_merge_mentions`（人工合并日志）、`business_blocked_hosts`（暂停自动归并的主机）。所有时间戳均为毫秒，提取快照与需求 `posts` 独立保存；勿把含私有内容的 SQLite 库提交到 Git。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /api/sources`、`POST /api/crawl-sites/:siteId/profiles`、`PUT /api/crawl-profiles/:id` | 可传 `analysis_type`，读接口返回 `analysis_type` |
+| `GET /api/business/projects` / `GET /api/business/projects/:id` | 分页列表（`q`、`status`、`page`）/ 详情 |
+| `PATCH /api/business/projects/:id` / `PATCH /api/business/evidence/:id` | `{name,status,china_notes}` / `{wrong,note}` |
+| `GET /api/business/duplicates` | 同名或 `www` 差异等疑似重复，只作人工提示 |
+| `POST /api/business/projects/:id/merge` | 将 `{fromId}` 合入目标项目 |
+| `POST /api/business/projects/:id/merges/:mergeId/undo` | 恢复被合并项目与原来源 |
+| `POST /api/business/projects/:id/split` | `{mentionIds,name}`；有未撤销人工合并时先撤销 |
+| `GET /api/business/extractions` / `GET /api/business/extractions/:id` | 尝试历史（`sourceId`、`url`、`page`）/ 快照与候选 |
+| `POST /api/business/extractions/:id/reextract` | 快照重提取；不打开浏览器，不覆盖旧记录 |
+| `POST /api/business/recrawl` | 本机逐条 `{sourceId,url}`，同源且限商业/混合规则组；SSE 人工预检后抓取，结果不改变需求状态 |
+
+手动抽查：逐条重抓 30 个有权限访问的实际页面，记录提取 ID、证据是否逐字、数字是否一致、官网是否明确标注、是否需要人工调整。第一终端保持 SSE 连接（`curl.exe -N`）；第二终端拿 `paused_preflight` 的 `taskId`，到 Chrome 检查页面后 `POST /api/preflight/:id/continue` 或 `/cancel`，最终查看 `done` 的 `status` 与提取 ID。任何时候关闭第一终端会取消尚未完成的任务。两个重提取接口只接受本机请求，需 `X-Business-Action: local`。
+
+```powershell
+$payload = @{ sourceId = 1; url = 'http://localhost:3100/business/launch.html' } | ConvertTo-Json -Compress
+$payload | curl.exe -N -H 'X-Business-Action: local' -H 'Content-Type: application/json' --data-binary '@-' http://localhost:4000/api/business/recrawl
+# 在第二终端，以实际 taskId 替换占位符：
+Invoke-RestMethod -Method Post "http://localhost:4000/api/preflight/<taskId>/continue"
+```
+
+本地页面与操作步骤见 [商业情报 fake-site 验收](fake-site/BUSINESS_TEST_PAGES.md)。

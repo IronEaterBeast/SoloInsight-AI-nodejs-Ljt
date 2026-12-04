@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
+const { createStore: createBusinessStore, businessObservationFilter } = require('./business/store');
 const { normalizeExperiment } = require('./opportunityExperiment');
 const config = require('./config');
 
@@ -1317,7 +1318,7 @@ function initDb() {
   db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
   require('./sourceAnalysis').migrateSourceAnalysis(db);
-  businessStore = require('./business/store').createStore(db);
+  businessStore = createBusinessStore(db);
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
   if (!sourceColumns.includes('is_active')) {
     db.exec('ALTER TABLE sources ADD COLUMN is_active INTEGER DEFAULT 1');
@@ -2143,8 +2144,8 @@ function getSources() {
           WHEN cp2.is_primary = 1 THEN 2 ELSE 3 END), cp2.created_at ASC, cp2.id ASC
         LIMIT 1) AS primary_page_url,
       (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id) AS seen_url_count,
-      (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id AND su.status = 'observing') AS observed_url_count,
-      (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id AND su.status = 'observing'
+      (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id AND su.status = 'observing' AND ${businessObservationFilter('su','s')}) AS observed_url_count,
+      (SELECT COUNT(*) FROM seen_urls su WHERE su.source_id = s.id AND su.status = 'observing' AND ${businessObservationFilter('su','s')}
         AND (su.discovered_at + COALESCE(s.observation_delay_hours, 24) * 3600000) <= (unixepoch('now') * 1000)) AS due_observed_url_count,
       (SELECT COUNT(*) FROM posts p WHERE p.source_id = s.id) AS post_count,
       (SELECT COUNT(*) FROM posts p WHERE p.source_id = s.id AND p.is_valuable = 1) AS valuable_post_count
@@ -2281,9 +2282,9 @@ function listPagesBySourceId(sourceId) {
   return db.prepare(`
     SELECT
       cp.*,
-      COUNT(DISTINCT CASE WHEN su.status = 'observing' THEN su.url END) AS observed_url_count,
+      COUNT(DISTINCT CASE WHEN su.status = 'observing' AND ${businessObservationFilter('su','s')} THEN su.url END) AS observed_url_count,
       COUNT(DISTINCT CASE
-        WHEN su.status = 'observing'
+        WHEN su.status = 'observing' AND ${businessObservationFilter('su','s')}
           AND (su.discovered_at + COALESCE(s.observation_delay_hours, 24) * 3600000) <= (unixepoch('now') * 1000)
         THEN su.url
       END) AS due_observed_url_count,

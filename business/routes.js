@@ -47,6 +47,8 @@ function createRouter(store) {
     if (!Array.isArray(req.body.mentionIds)) throw new Error('缺少来源提及');
     return { projectId: review.split(id(req.params.id), [...new Set(req.body.mentionIds.map(id))], text(req.body.name, 160, true)) };
   }));
+  router.get('/extractions', route(req => store.listExtractions({ ...pagination(req.query),
+    url: text(req.query.url ?? '', 2048), sourceId: req.query.sourceId === undefined ? null : id(req.query.sourceId) })));
   router.get('/extractions/:id', route(req => {
     const { original_text, candidates_json, ...attempt } = store.getExtraction(id(req.params.id)) || {};
     if (!attempt.id) throw Object.assign(new Error('提取记录不存在'), { status: 404 });

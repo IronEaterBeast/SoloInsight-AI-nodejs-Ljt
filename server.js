@@ -32,6 +32,7 @@ const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = requ
 const { formatLogEvent, createCrawlTrace, failureSummary, ms, performance } = require('./crawlTrace');
 
 const { createRouter: createBusinessRouter } = require('./business/routes');
+const { registerReprocess } = require('./business/reprocess');
 const { createIntake: createBusinessIntake } = require('./business/intake');
 const { analysisType } = require('./sourceAnalysis');
 const { createTrends } = require('./trends');
@@ -56,7 +57,19 @@ businessStore.recoverInterrupted();
 const businessIntake = createBusinessIntake({ store: businessStore, preprocess, maxChars: config.MAX_CONTENT_CHARS });
 const trends = createTrends({ store: db.initTrendsStore(), hardRejectRules: db.getActiveHardRejectRules });
 app.use('/api/trends', trends.router);
-app.use('/api/business', createBusinessRouter(businessStore));
+const businessRouter = createBusinessRouter(businessStore);
+registerReprocess(businessRouter, {
+  store: businessStore, intake: businessIntake, getSource: db.getSourceById, getPages: db.listPagesBySourceId,
+  getEndpoint: () => getPostAnalysisEndpoints().endpoint,
+  start: () => crawlCompletion.start(), finish: () => crawlCompletion.finish({}, false),
+  setupSse, preflight: runPreflight, launch: launchBrowserSession, close: closeBrowserSession,
+  crawl: (page, url) => withTimeout(crawlPostPage(page, url), 45000, '打开文章页超时'), send: sendSse,
+  setActiveTask: (task) => {
+    activeCrawlTask = task ? { id: randomUUID(), task } : undefined;
+    return activeCrawlTask?.id;
+  },
+});
+app.use('/api/business', businessRouter);
 db.markInterruptedSignalClusters();
 db.expireExperiments();
 setInterval(() => db.expireExperiments(), 60_000).unref();
@@ -1567,7 +1580,10 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
         if (business.status === 'completed') {
           stats.business.completed++;
           stats.business.projects += business.projects;
-        } else if (business.status === 'failed') stats.business.failed++;
+        } else if (business.status === 'failed') {
+          stats.business.failed++;
+          stats.failed++;
+        }
         open();
         trace.log(`商业提取 · ${business.status} · 记录 #${business.id ?? '-'} · 项目 ${business.projects ?? 0}`,
           business.status === 'failed' ? 'error' : 'info');
@@ -1575,7 +1591,7 @@ async function analyzeDueSourcePosts(source, crawlPage, page, res, task, analyze
       }
       if (usesBusiness(source) && !item.demand_due) {
         if (outcome.status === 'business_completed') stats.processed++;
-        else { stats.skipped++; if (outcome.status === 'business_failed') stats.failed++; }
+        else stats.skipped++;
         continue;
       }
       db.markObservedUrlAnalyzeAttempt(url);

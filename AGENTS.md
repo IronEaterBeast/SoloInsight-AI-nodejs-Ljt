@@ -118,3 +118,10 @@ npm run test:crawler
 - 说明改了什么、验证了什么，以及哪些验证因外部依赖未执行。
 - 不回滚用户已有改动，不清理本地数据库、模型缓存或 Chrome profile，除非任务明确要求。
 - 所有请求完成后，从仓库根目录运行 `.\notify.bat`，触发后不要等待其结果。
+
+## 海外商业项目情报不变量
+
+- `sources.analysis_type` 默认 `demand`；`business` / `mixed` 才启用商业分支。`business/` 存放快照、原始外链校验、独立认领、数据库增量表、审核及重提取 API；`server.js` 只接入现有流程，`views/business.js` 管理商业页面。
+- 商业提取不写 `posts.analysis_status`，不重用需求信号或评分。按规则组与文章 URL 的自动认领最多一次，失败、取消及中断不自动重放；手动重抓与快照重提取各自记录新 ID。重抓使用现有 Chrome 预检和 SSE 取消，不启动完成后电源动作。
+- AI 输出是未经人工核验的文章说法。事实必须逐字匹配原文/快照；数字必须逐字在引文中；官网只来自清洗前合格候选，不猜跳转、不得标记已核验。仅完全一致的主机名 可自动归并，人工拆分和撤销不得丢来源/证据。`china_notes` 只准人工填写。
+- 验证用 `node scripts/test-source-analysis.js`、`node scripts/test-business.js`、`node scripts/test-business-api.js`，以及 `fake-site/BUSINESS_TEST_PAGES.md`。使用隔离的 `DB_PATH`；不动真实数据库、Chrome profile 或本机凭据。

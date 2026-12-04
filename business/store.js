@@ -1,6 +1,14 @@
 const { initReview } = require('./review');
 const { httpUrl } = require('./extractor');
 
+// These aliases are internal SQL identifiers, never request input.
+function businessPending(alias) {
+  return `NOT EXISTS(SELECT 1 FROM business_extractions b WHERE b.source_id=${alias}.source_id AND b.url=${alias}.url AND (b.kind='auto' OR b.status='running'))`;
+}
+function businessObservationFilter(alias, sourceAlias) {
+  return `(${sourceAlias}.analysis_type != 'business' OR ${businessPending(alias)})`;
+}
+
 function createStore(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS business_extractions (
@@ -56,6 +64,12 @@ function createStore(db) {
     finish(id, status, error = null) { finish.run(status, error, Date.now(), id); },
     setSnapshot(id, snapshot) { setSnapshot.run({ ...snapshot, id, candidates: JSON.stringify(snapshot.candidates) }); },
     getExtraction(id) { return getExtraction.get(id); },
+    listExtractions({ limit, offset, sourceId, url }) {
+      return db.prepare(`SELECT id,source_id,source_name,url,kind,status,title,model,error_code,parent_id,created_at,finished_at,
+        (length(trim(COALESCE(text_snapshot,''))) > 0) AS has_snapshot
+        FROM business_extractions WHERE (? IS NULL OR source_id=?) AND (?='' OR url=?)
+        ORDER BY id DESC LIMIT ? OFFSET ?`).all(sourceId, sourceId, url, url, limit, offset);
+    },
     complete: db.transaction((id, projects) => {
       const attempt = getExtraction.get(id);
       if (attempt?.status !== 'running') throw new Error('商业提取认领已失效');
@@ -81,7 +95,7 @@ function createStore(db) {
       const wherePage = pageId ? 'AND s.page_id=?' : outside?.length
         ? `AND (s.page_id IS NULL OR s.page_id NOT IN (${outside.map(() => '?').join(',')}))` : '';
       return db.prepare(`SELECT s.url, s.page_id, s.discovered_at,
-        NOT EXISTS(SELECT 1 FROM business_extractions b WHERE b.source_id=s.source_id AND b.url=s.url AND (b.kind='auto' OR b.status='running')) AS business_due,
+        ${businessPending('s')} AS business_due,
         (? AND NOT EXISTS(SELECT 1 FROM posts p WHERE p.url=s.url AND p.analysis_status IN ('completed','legacy'))) AS demand_due
         FROM seen_urls s WHERE s.source_id=? ${wherePage} AND s.status='observing' AND s.discovered_at + ? <= ?
         AND (business_due OR demand_due) ORDER BY s.discovered_at DESC,s.url ASC LIMIT ?`)
@@ -90,4 +104,4 @@ function createStore(db) {
   };
 }
 
-module.exports = { createStore };
+module.exports = { createStore, businessObservationFilter };

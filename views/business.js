@@ -36,7 +36,7 @@
     } catch { /* No link for invalid URLs. */ }
   }
   const request = async (path, method = 'GET', body) => {
-    const result = await fetch('/api/business' + path, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    const result = await fetch('/api/business' + path, { method, ...(body ? { headers: { 'Content-Type': 'application/json', 'X-Business-Action': 'local' }, body: JSON.stringify(body) } : {}) });
     const data = await result.json();
     if (!result.ok) throw new Error(data.error || '操作失败');
     return data;
@@ -129,6 +129,11 @@
           link(el('p', '实际页面：', snapshot), record.page_url);
           el('pre', record.text_snapshot, snapshot).style.whiteSpace = 'pre-wrap';
           for (const candidate of record.candidates) link(el('p', `${candidate.label} · `, snapshot), candidate.url);
+          if (record.text_snapshot?.trim()) button(snapshot, '从此快照重新提取', async () => {
+            const result = await request(`/extractions/${record.id}/reextract`, 'POST', {});
+            el('p', `提取 #${result.id} · ${result.status} · ${result.projects ?? 0} 个项目`, snapshot);
+            await Promise.all([refresh(), open(id)]);
+          });
           $('#businessSnapshotDialog').showModal();
         });
         button(tools, ev.is_wrong ? '撤销标错' : '标记错误', async () => {
