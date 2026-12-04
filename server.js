@@ -31,6 +31,7 @@ const { createCrawlCompletion, executeWindowsPowerAction, validAction, summarize
 const { getSimilarDemandReferences, indexHistoricalSignals, indexSignal } = require('./signalReferences');
 const { formatLogEvent, createCrawlTrace, failureSummary, ms, performance } = require('./crawlTrace');
 
+const { analysisType } = require('./sourceAnalysis');
 const { createTrends } = require('./trends');
 
 const app = express();
@@ -3244,6 +3245,11 @@ app.post('/api/preflight/:id/cancel', asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
+function readAnalysisType(body) {
+  const key = ['analysis_type', 'analysisType'].find((name) => Object.hasOwn(body, name));
+  return key === undefined ? undefined : analysisType(body[key]);
+}
+
 app.post('/api/sources', (req, res) => {
   try {
     const name = requireString(req.body.name, 'name', 120);
@@ -3253,7 +3259,7 @@ app.post('/api/sources', (req, res) => {
     const sourceType = normalizeSourceType(req.body.sourceType || req.body.source_type || 'auto');
     const observationDelayHours = normalizeObservationDelayHours(req.body.observationDelayHours, 24);
     const existing = db.getSources().find((source) => source.url === url);
-    let source = db.addSource(name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
+    let source = db.addSource(name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit, null, readAnalysisType(req.body));
     const siteId = req.body.siteId ?? req.body.site_id;
     if (siteId !== undefined && siteId !== null && siteId !== '') {
       source = db.updateProfile(source.id, { site_id: Number(siteId) }) || source;
@@ -3280,6 +3286,7 @@ app.post('/api/crawl-sites/:siteId/profiles', (req, res) => {
       discoverPageLimit: normalizeDiscoverPageLimit(req.body.discoverPageLimit, 1),
       sourceType: normalizeSourceType(req.body.sourceType || req.body.source_type || 'auto'),
       observationDelayHours: normalizeObservationDelayHours(req.body.observationDelayHours, 24),
+      analysisType: readAnalysisType(req.body),
     });
     res.json({ ok: true, profile });
   } catch (err) {
@@ -3288,12 +3295,18 @@ app.post('/api/crawl-sites/:siteId/profiles', (req, res) => {
   }
 });
 
-app.put('/api/crawl-profiles/:id', (req, res) => {
+app.put('/api/crawl-profiles/:id', requireIdleCrawl, (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return badRequest(res, 'invalid profile id');
   const source = db.getSourceById(id);
   if (!source) return res.status(404).json({ error: 'profile_not_found' });
   const payload = {};
+  try {
+    const type = readAnalysisType(req.body);
+    if (type !== undefined) payload.analysis_type = type;
+  } catch (err) {
+    return badRequest(res, err.message);
+  }
   if (Object.prototype.hasOwnProperty.call(req.body, 'name')) payload.name = requireString(req.body.name, 'name', 120);
   if (Object.prototype.hasOwnProperty.call(req.body, 'source_type') || Object.prototype.hasOwnProperty.call(req.body, 'sourceType')) {
     payload.source_type = normalizeSourceType(req.body.source_type ?? req.body.sourceType ?? source.source_type);

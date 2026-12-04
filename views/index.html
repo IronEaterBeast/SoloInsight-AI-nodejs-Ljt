@@ -2166,6 +2166,7 @@
         <div class="form-grid two">
           <input name="name" placeholder="规则组名称" required>
           <input name="url" placeholder="默认入口 URL" required>
+          <label>分析类型 <select name="analysis_type"><option value="demand">需求挖掘</option><option value="business">商业情报</option><option value="mixed">两者并行</option></select></label>
           <select name="sourceType" title="来源类型">
             <option value="auto" selected>auto</option>
             <option value="forum">forum</option>
@@ -6728,6 +6729,9 @@ uniqueLinks`;
             ${preferredPage ? `<span class="meta">主入口：<a href="${escapeHtml(preferredPage.url)}" target="_blank" rel="noreferrer">${escapeHtml(preferredPage.name || preferredPage.url)}</a></span>` : ''}
           </div>
           <div class="profile-actions">
+            <label>分析类型 <select aria-label="分析类型" ${crawlSettingsLocked() ? 'disabled' : ''} onchange="saveProfileAnalysisType(${source.id}, this, '${source.analysis_type || 'demand'}')">
+              ${[['demand', '需求挖掘'], ['business', '商业情报'], ['mixed', '两者并行']].map(([key, label]) => `<option value="${key}" ${key === (source.analysis_type || 'demand') ? 'selected' : ''}>${label}</option>`).join('')}
+            </select></label>
             <label class="row">
               <input type="checkbox" ${source.is_active ? 'checked' : ''} onchange="toggleSource(${source.id}, this.checked)">
               <span>启用</span>
@@ -6992,6 +6996,17 @@ uniqueLinks`;
         $('#pageManagerSummary').textContent = `规则组：${profile.name} | 页面 ${profile.pages?.length || 0} 个`;
         $('#pageManagerList').innerHTML = renderPageManagerTable(profile);
       }
+    }
+
+    async function saveProfileAnalysisType(id, select, previous) {
+      select.disabled = true;
+      try {
+        await api(`/api/crawl-profiles/${id}`, { method: 'PUT', body: JSON.stringify({ analysis_type: select.value }) });
+        await loadSources();
+      } catch (err) {
+        select.value = previous;
+        showSourceNotice(`分析类型保存失败：${err.message}`, 'error');
+      } finally { select.disabled = crawlSettingsLocked(); }
     }
 
     async function createProfile(siteId, data) {

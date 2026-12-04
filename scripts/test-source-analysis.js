@@ -1,0 +1,14 @@
+const assert = require('node:assert/strict');
+const Database = require('better-sqlite3');
+const { analysisType, migrateSourceAnalysis } = require('../sourceAnalysis');
+const db = new Database(':memory:');
+db.exec(`CREATE TABLE sources(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO sources VALUES (1, 'legacy')`);
+migrateSourceAnalysis(db);
+migrateSourceAnalysis(db);
+assert.equal(db.prepare('SELECT analysis_type FROM sources WHERE id = 1').pluck().get(), 'demand');
+db.exec(`INSERT INTO sources(id,name) VALUES (2,'new')`);
+assert.equal(db.prepare('SELECT analysis_type FROM sources WHERE id = 2').pluck().get(), 'demand');
+for (const mode of ['demand', 'mixed', 'business']) assert.equal(analysisType(mode), mode);
+for (const value of ['', null, 'other']) assert.throws(() => analysisType(value));
+assert.throws(() => db.exec(`UPDATE sources SET analysis_type = 'other'`));
+console.log('source analysis tests passed');

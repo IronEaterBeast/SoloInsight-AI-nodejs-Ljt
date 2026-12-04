@@ -1314,6 +1314,7 @@ function initDb() {
   }
   db.exec('DROP TABLE IF EXISTS rejected_patterns');
 
+  require('./sourceAnalysis').migrateSourceAnalysis(db);
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((column) => column.name);
   if (!sourceColumns.includes('is_active')) {
     db.exec('ALTER TABLE sources ADD COLUMN is_active INTEGER DEFAULT 1');
@@ -2086,13 +2087,13 @@ function ensureCrawlStructure() {
   }
 }
 
-function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1, siteId = null) {
+function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observationDelayHours = 24, discoverPageLimit = 1, siteId = null, analysisType = undefined) {
   const existing = db.prepare('SELECT * FROM sources WHERE url = ?').get(url);
   if (existing) {
     if (existing.deleted_at) {
       db
-        .prepare('UPDATE sources SET name = ?, max_pages = ?, source_type = ?, observation_delay_hours = ?, discover_page_limit = ?, is_active = 1, deleted_at = NULL, site_id = COALESCE(?, site_id) WHERE id = ?')
-        .run(name, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit, siteId, existing.id);
+        .prepare('UPDATE sources SET name = ?, max_pages = ?, source_type = ?, observation_delay_hours = ?, discover_page_limit = ?, is_active = 1, deleted_at = NULL, site_id = COALESCE(?, site_id), analysis_type = COALESCE(?, analysis_type) WHERE id = ?')
+        .run(name, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit, siteId, analysisType ?? null, existing.id);
       const restored = db.prepare('SELECT * FROM sources WHERE id = ?').get(existing.id);
       if (!siteId) ensureSiteForSource(restored);
       ensurePrimaryPageForSource(restored);
@@ -2109,8 +2110,8 @@ function addSource(name, url, analyzeLimit = 3, sourceType = 'auto', observation
     };
   }
 
-  const stmt = db.prepare('INSERT INTO sources (site_id, name, url, max_pages, source_type, observation_delay_hours, discover_page_limit) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  const info = stmt.run(siteId, name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit);
+  const stmt = db.prepare('INSERT INTO sources (site_id, name, url, max_pages, source_type, observation_delay_hours, discover_page_limit, analysis_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const info = stmt.run(siteId, name, url, analyzeLimit, sourceType, observationDelayHours, discoverPageLimit, analysisType ?? 'demand');
   const inserted = db.prepare('SELECT * FROM sources WHERE id = ?').get(info.lastInsertRowid);
   if (!siteId) ensureSiteForSource(inserted);
   ensurePrimaryPageForSource(inserted);
@@ -2253,6 +2254,7 @@ function createProfile(siteId, data = {}) {
     data.observationDelayHours,
     data.discoverPageLimit,
     siteId,
+    data.analysisType,
   );
   return getSourceById(profile.id);
 }
@@ -2266,9 +2268,9 @@ function updateProfile(id, data = {}) {
   const nextSiteId = Object.prototype.hasOwnProperty.call(data, 'site_id') ? Number(data.site_id) : source.site_id;
   db.prepare(`
     UPDATE sources
-    SET name = ?, source_type = ?, is_active = ?, site_id = ?
+    SET name = ?, source_type = ?, is_active = ?, site_id = ?, analysis_type = ?
     WHERE id = ?
-  `).run(nextName, nextSourceType, nextIsActive, nextSiteId || null, id);
+  `).run(nextName, nextSourceType, nextIsActive, nextSiteId || null, data.analysis_type ?? source.analysis_type, id);
   return getSourceById(id);
 }
 
