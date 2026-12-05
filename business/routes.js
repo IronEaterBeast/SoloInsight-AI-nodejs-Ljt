@@ -26,7 +26,9 @@ function createRouter(store) {
   router.get('/projects', route(req => {
     const status = req.query.status || '';
     if (!['', 'unread', 'favorite', 'ignored'].includes(status)) throw new Error('无效的审核状态');
-    return review.list({ ...pagination(req.query), status, q: text(req.query.q ?? '', 200) });
+    const subject = req.query.subject ?? '';
+    if (!['', 'suspected'].includes(subject)) throw new Error('无效的归属筛选');
+    return review.list({ ...pagination(req.query), status, subject, q: text(req.query.q ?? '', 200) });
   }));
   router.get('/duplicates', route(req => review.duplicates(pagination(req.query))));
   router.get('/projects/:id', route(req => review.detail(id(req.params.id))));
@@ -35,6 +37,12 @@ function createRouter(store) {
     if (status !== undefined && !['unread','favorite','ignored'].includes(status)) throw new Error('无效的审核状态');
     return review.edit(id(req.params.id), { status, name: name === undefined ? undefined : text(name, 160, true),
       china_notes: china_notes === undefined ? undefined : text(china_notes, 10000) });
+  }));
+  router.patch('/mentions/:id/subject', route(req => {
+    const { state } = req.body;
+    if (!['auto', 'primary', 'suspected'].includes(state)) throw new Error('无效的归属审核状态');
+    review.reviewSubject(id(req.params.id), state);
+    return { ok: true };
   }));
   router.patch('/evidence/:id', route(req => {
     if (typeof req.body.wrong !== 'boolean') throw new Error('wrong 必须为布尔值');

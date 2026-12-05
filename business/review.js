@@ -1,4 +1,5 @@
 const { httpUrl } = require('./extractor');
+const { subjectAnchor } = require('./subject');
 
 function initReview(db) {
   db.exec(`
@@ -14,11 +15,32 @@ function initReview(db) {
     );
     CREATE TABLE IF NOT EXISTS business_blocked_hosts (host TEXT PRIMARY KEY);
   `);
+  db.function('business_subject_anchor', { deterministic: true }, (name, title, url, heading) =>
+    Number(subjectAnchor(name, title, url, heading)));
+  // Use the original mention name, not a later edit to the canonical project name.
+  const latestIdentity = `(SELECT x.id FROM business_evidence e JOIN business_extractions x ON x.id=e.extraction_id
+    WHERE e.mention_id=m.id AND e.field='identity' ORDER BY e.extraction_id DESC,e.id DESC LIMIT 1)`;
+  const suspected = `(CASE m.subject_review WHEN 'primary' THEN 0 WHEN 'suspected' THEN 1 ELSE
+    NOT COALESCE((SELECT business_subject_anchor(m.name_key,x.title,COALESCE(NULLIF(x.page_url,''),m.url),x.subject_heading)
+      FROM business_extractions x WHERE x.id=${latestIdentity}),0) END)`;
+  const suspectCount = `(SELECT COUNT(*) FROM business_mentions m WHERE m.project_id=p.id AND ${suspected})`;
+  const summary = db.prepare(`SELECT e.field, e.value, e.quote, e.is_wrong, x.title, x.source_name, x.page_url, m.url
+    FROM business_mentions m JOIN business_evidence e ON e.mention_id=m.id
+    JOIN business_extractions x ON x.id=e.extraction_id
+    WHERE m.project_id=? AND e.field IN ('description','identity')
+    ORDER BY CASE WHEN e.is_wrong=0 AND e.field='description' THEN 0
+      WHEN e.is_wrong=0 AND e.field='identity' THEN 1 ELSE 2 END, e.extraction_id DESC,e.id DESC LIMIT 1`);
+  const fallbackSource = db.prepare(`SELECT x.title,x.source_name,x.page_url,m.url
+    FROM business_mentions m JOIN business_evidence e ON e.mention_id=m.id
+    JOIN business_extractions x ON x.id=e.extraction_id
+    WHERE m.project_id=? ORDER BY (length(trim(COALESCE(x.title,'')))>0) DESC,x.id DESC,e.id DESC LIMIT 1`);
+  const validFields = db.prepare(`SELECT DISTINCT e.field FROM business_mentions m
+    JOIN business_evidence e ON e.mention_id=m.id WHERE m.project_id=? AND e.is_wrong=0 AND e.field IN ('pricing','revenue','users')`);
   const active = `NOT EXISTS (SELECT 1 FROM business_merges bm WHERE bm.from_id=p.id AND bm.undone_at IS NULL)`;
   const selectAuto = db.prepare(`SELECT p.id FROM business_projects p WHERE p.website_host=? AND ${active}
     AND NOT EXISTS(SELECT 1 FROM business_blocked_hosts x WHERE x.host=p.website_host) LIMIT 2`);
   const getProject = db.prepare(`SELECT p.* FROM business_projects p WHERE p.id=? AND ${active}`);
-  const getMentions = db.prepare('SELECT * FROM business_mentions WHERE project_id=? ORDER BY id DESC');
+  const getMentions = db.prepare(`SELECT m.*, ${suspected} AS subject_suspected FROM business_mentions m WHERE m.project_id=? ORDER BY m.id DESC`);
   const move = db.prepare('UPDATE business_mentions SET project_id=? WHERE project_id=? AND id=?');
   const touched = db.prepare('UPDATE business_projects SET updated_at=? WHERE id=?');
   const assertActive = (id) => { const p = getProject.get(id); if (!p) throw notFound('项目不存在或已被合并'); return p; };
@@ -32,11 +54,31 @@ function initReview(db) {
       const rows = selectAuto.all(host);
       return rows.length === 1 ? rows[0].id : null;
     },
-    list({ q, status, limit, offset }) {
-      return db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM business_mentions m WHERE m.project_id=p.id) AS mention_count
+    list({ q, status, limit, offset, subject = '' }) {
+      const rows = db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM business_mentions m WHERE m.project_id=p.id) AS mention_count,
+        ${suspectCount} AS suspected_mention_count
         FROM business_projects p WHERE ${active} AND (?='' OR p.status=?)
         AND (?='' OR instr(lower(p.name),lower(?))>0 OR instr(lower(p.website_host),lower(?))>0)
+        ${subject === 'suspected' ? `AND ${suspectCount}>0` : ''}
         ORDER BY p.updated_at DESC,p.id DESC LIMIT ? OFFSET ?`).all(status, status, q, q, q, limit, offset);
+      return rows.map(p => {
+        const evidence = summary.get(p.id);
+        const source = evidence && !evidence.is_wrong ? evidence : fallbackSource.get(p.id);
+        const url = source?.page_url || source?.url || null;
+        const hasEvidence = evidence && !evidence.is_wrong;
+        return { ...p,
+          summary: (hasEvidence ? evidence.field === 'description' ? evidence.value : evidence.quote : source?.title) || '',
+          summary_field: hasEvidence ? evidence.field : source?.title ? 'title' : null,
+          source_site: httpUrl(url)?.hostname ?? null, source_name: source?.source_name ?? null,
+          source_title: source?.title ?? null, source_url: url,
+          evidence_fields: validFields.pluck().all(p.id),
+        };
+      });
+    },
+    reviewSubject(id, state) {
+      if (!db.prepare('UPDATE business_mentions SET subject_review=? WHERE id=?').run(state, id).changes) {
+        throw notFound('来源提及不存在');
+      }
     },
     duplicates({ limit, offset }) {
       // Suggestions never merge: identical display name or www/non-www equivalence.

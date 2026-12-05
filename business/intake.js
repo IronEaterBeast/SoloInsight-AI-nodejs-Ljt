@@ -1,4 +1,4 @@
-const { captureOriginal, cleanedText, requestExtraction, validateExtraction } = require('./extractor');
+const { captureArticle, captureOriginal, cleanedText, requestExtraction, validateExtraction } = require('./extractor');
 
 function createIntake({ store, crawl, preprocess, maxChars, extract = requestExtraction }) {
   return async function intake({ source, url, endpoint, signal, loadPost, fromSnapshot, kind = 'auto' }) {
@@ -10,15 +10,16 @@ function createIntake({ store, crawl, preprocess, maxChars, extract = requestExt
     try {
       let snapshot;
       if (fromSnapshot) {
-        snapshot = { title: fromSnapshot.title, pageUrl: fromSnapshot.page_url, text: fromSnapshot.text_snapshot,
+        snapshot = { title: fromSnapshot.title, pageUrl: fromSnapshot.page_url || url, heading: fromSnapshot.subject_heading, text: fromSnapshot.text_snapshot,
           originalText: fromSnapshot.original_text, candidates: JSON.parse(fromSnapshot.candidates_json) };
       } else {
         const post = await (loadPost ? loadPost() : crawl(url));
         signal?.throwIfAborted();
         if (!post.rawContent || post.httpStatus >= 400) throw new Error('No usable article');
         const pageUrl = post.pageUrl || url;
-        const original = captureOriginal(post.rawContent, pageUrl);
-        snapshot = { title: post.title || '', pageUrl, ...original, text: cleanedText(preprocess(post.rawContent, source.id, maxChars) || '') };
+        const article = captureArticle(post.rawContent);
+        const original = captureOriginal(article.html, pageUrl);
+        snapshot = { title: post.title || '', pageUrl, heading: article.heading, ...original, text: cleanedText(preprocess(article.html, source.id, maxChars) || '') };
       }
       store.setSnapshot(id, snapshot);
       if (!snapshot.text.trim()) throw new Error('Empty content');

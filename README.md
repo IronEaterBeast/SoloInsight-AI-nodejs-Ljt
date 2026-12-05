@@ -819,6 +819,10 @@ speed * 0.13 +
 「采集管理」按规则组配置 `analysis_type`：`demand`（默认，与旧版需求挖掘相同）、`business`（只提取商业项目，不写需求帖子）、`mixed`（同一篇正文供两个独立分支使用）。既有规则组默认仍为 `demand`，没有替 Reddit 或 BlackHatWorld 开启 `mixed`。切换配置不回填已经离开观察池的文章；若此前只跑商业分支，仍在观察池中的文章切换到需求/混合后可以首次运行需求分析。按 URL 手动重抓可抽查历史页面。
 
 - 商业分支在抓取前按规则组与 URL 独立认领。失败、已认领后取消、服务中断均不会自动重放；预检取消尚未认领。`mixed` 中商业失败不阻断需求分析，且需求失败不会重放已经认领的商业提取。
+- 只收录页面的单个主体项目。清洗前排除常见侧栏、导航、页脚、赞助和推荐区域；程序要求项目名匹配 Product Hunt 项目路径，其他站点要求主标题（旧快照或缺少主标题时看网页标题）支持该名称。正文出现但无归属依据、明显对比或主体不明确时宁可不入库。路径别名、非常规标题等可能漏收。快照重提取也执行同一规则。
+- 旧记录不删除、不重跑。列表可筛选「疑似非主体」，详情按来源提及查看系统判断、确认是主体或人工标记疑似非主体，也可恢复系统判断。提示不改变项目的收藏/忽略状态或原始证据。
+- 列表简述优先使用未标错的原文 `description`，其次是身份引文、来源标题；同时展示相应的来源站点及标题、官网候选域名、未标错的定价/收入/用户数证据标记、提及数和审核状态。没有新 AI 调用。
+- 界面中文，项目英文原文用 `lang="en"` 标注；不翻译、不存译文。Chrome 可能把混排页识别为中文而跳过英文，可选中英文后右键翻译所选文字；也可点击来源标题，在来源页用 Chrome 整页翻译。浏览器翻译与本系统的提取、存储无关。
 - 仅保存能在清洗快照及抓取原文文本中逐字找到的引文与值。收入、定价、用户数还需有原文数字；它们是文章中的**说法**，不代表财务或真实性核验。
 - 官网候选从清洗前 HTML 的原始外链提取，不跟随跳转去猜目的地。只有保守规则判为候选、原文明确标示且 AI 原样选中的链接才参与归并；Product Hunt 等平台的通用 CTA、应用商店和 GitHub 链接不能当官网。界面一律标记「未核验」。自动归并只匹配完全一致的主机名（含子域名，如 `www` 不折叠），不按项目名称归并。
 - 「商业情报」的列表沿用「机会收件箱」的样式。点击项目标题进入独立详情页，返回列表时保留原筛选和页码。支持搜索、查看来源提及及引文、收藏、忽略、编辑名称及 `china_notes`、标记证据错误、查看疑似重复、手动合并及撤销、按来源提及拆分。拆分或标错官网候选后，相关主机不再自动归并，避免重新合回；项目备注永远人工填写。
@@ -827,8 +831,9 @@ speed * 0.13 +
 | 方法与路径 | 说明 |
 | --- | --- |
 | `POST /api/sources`、`POST /api/crawl-sites/:siteId/profiles`、`PUT /api/crawl-profiles/:id` | 可传 `analysis_type`，读接口返回 `analysis_type` |
-| `GET /api/business/projects` / `GET /api/business/projects/:id` | 分页列表（`q`、`status`、`page`）/ 详情 |
+| `GET /api/business/projects` / `GET /api/business/projects/:id` | 分页列表（`q`、`status`、`subject=suspected`、`page`）/ 详情 |
 | `PATCH /api/business/projects/:id` / `PATCH /api/business/evidence/:id` | `{name,status,china_notes}` / `{wrong,note}` |
+| `PATCH /api/business/mentions/:id/subject` | `{state}`：`auto` 系统判断 / `primary` 确认主体 / `suspected` 标记疑似非主体 |
 | `GET /api/business/duplicates` | 同名或 `www` 差异等疑似重复，只作人工提示 |
 | `POST /api/business/projects/:id/merge` | 将 `{fromId}` 合入目标项目 |
 | `POST /api/business/projects/:id/merges/:mergeId/undo` | 恢复被合并项目与原来源 |

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const { createStore } = require('../business/store');
 const { createIntake } = require('../business/intake');
-const { captureOriginal, cleanedText, validateExtraction } = require('../business/extractor');
+const { captureArticle, captureOriginal, cleanedText, validateExtraction } = require('../business/extractor');
 
 async function test() {
   const db = new Database(':memory:');
@@ -18,13 +18,30 @@ async function test() {
     { field: 'pricing', value: '$19', quote }, { field: 'users', value: '120 users', quote },
     { field: 'users', value: '20,000', quote }, { field: 'revenue', value: '$10k', quote: 'Made $10k' },
   ] };
-  const snap = { ...captureOriginal(raw, url), text: cleanedText(raw) + 'Made $10k' };
+  const snap = { title: 'LetterDesk', ...captureOriginal(raw, url), text: cleanedText(raw) + 'Made $10k' };
   assert.equal(snap.candidates.length, 2);
   assert.deepEqual(validateExtraction({ projects: [project] }, snap)[0].evidence.map(e => e.value), ['LetterDesk', '$19', '120 users']);
   assert.equal(validateExtraction({ projects: [{...project, website_url: 'https://github.com/example'}] }, snap)[0].websiteUrl, null);
   assert.equal(validateExtraction({ projects: [{...project, website_url: 'https://invented.test/'}] }, snap)[0].websiteUrl, null);
   assert.equal(validateExtraction({ projects: [project, null] }, snap)[0].websiteUrl, null);
   assert.equal(captureOriginal('<a href="https://actual.test/">Visit website</a>', 'https://www.producthunt.com/p/a').candidates[0].eligible, false);
+  const little = { name: 'Little Guard', quote: 'Little Guard monitors uptime.' };
+  const tines = { name: 'Tines', quote: 'Tines also automates workflows.' };
+  const mixedHtml = `<nav><h1>Tines</h1></nav><main><h1>Little Guard</h1><p>${little.quote}</p><p>${tines.quote}</p>
+    <aside><a href="https://sponsor.example/">Official website</a><p>Sponsored product</p></aside></main>`;
+  const article = captureArticle(mixedHtml);
+  assert.equal(article.heading, 'Little Guard');
+  assert.doesNotMatch(article.html, /Sponsored product|sponsor\.example|<nav>/);
+  const ph = 'https://www.producthunt.com/products/little-guard/launches';
+  const mixedSnap = { title: 'Little Guard | Product Hunt', pageUrl: ph, heading: article.heading,
+    ...captureOriginal(article.html, ph), text: cleanedText(article.html) };
+  assert.deepEqual(validateExtraction({ projects: [tines] }, mixedSnap), []);
+  assert.deepEqual(validateExtraction({ projects: [tines, little] }, mixedSnap).map(p => p.name), ['Little Guard']);
+  assert.deepEqual(validateExtraction({ projects: [tines] }, { ...mixedSnap, title: 'Tines', heading: 'Tines' }), []);
+  const generic = { ...mixedSnap, pageUrl: 'https://feed.test/story', title: 'Tines | Example' };
+  assert.deepEqual(validateExtraction({ projects: [little, tines] }, generic).map(p => p.name), ['Little Guard']);
+  assert.deepEqual(validateExtraction({ projects: [little] }, { ...generic, heading: 'Little Guard vs Tines' }), []);
+  assert.deepEqual(validateExtraction({ projects: [little] }, { ...generic, heading: 'Little Guard & Tines' }), []);
   let fetches = 0, calls = 0;
   const crawl = async () => { fetches++; return { rawContent: raw, pageUrl: url, title: 'LetterDesk' }; };
   const intake = createIntake({ store, crawl, preprocess: () => '<p>' + quote + '</p>', extract: async () => { calls++; return { projects: [project] }; } });
@@ -63,6 +80,28 @@ async function test() {
   await intake(other);
   const review = store.review;
   const filters = { q: '', status: '', limit: 50, offset: 0 };
+  // Emulate a pre-upgrade row whose verbatim identity exists but never matched the subject.
+  const historical = store.claim({ source, url: ph, kind: 'auto', model: 'old' });
+  store.setSnapshot(historical, { ...mixedSnap, heading: null });
+  store.complete(historical, [{ name: 'Tines', nameKey: 'tines', websiteUrl: null,
+    evidence: [{ field: 'identity', value: 'Tines', quote: tines.quote, offset: mixedSnap.text.indexOf(tines.quote) }] }]);
+  const onlySuspected = () => review.list({ ...filters, subject: 'suspected' });
+  const [flagged] = onlySuspected();
+  assert.equal(flagged.name, 'Tines');
+  const [mention] = review.detail(flagged.id).mentions;
+  assert.equal(mention.subject_suspected, 1);
+  review.reviewSubject(mention.id, 'primary');
+  assert.equal(onlySuspected().length, 0);
+  review.reviewSubject(mention.id, 'suspected');
+  assert.equal(onlySuspected().length, 1);
+  assert.equal(review.detail(flagged.id).mentions[0].evidence.length, 1);
+  // Use a project-local filter for the pre-existing merge/split tests below.
+  filters.q = 'LetterDesk';
+  const [summary] = review.list(filters);
+  assert.equal(summary.summary, quote);
+  assert.equal(summary.summary_field, 'identity');
+  assert.equal(summary.source_title, 'LetterDesk');
+  assert.deepEqual(new Set(summary.evidence_fields), new Set(['pricing', 'users']));
   const [merged] = review.list(filters);
   assert.equal(review.list(filters).length, 1);
   assert.equal(merged.mention_count, 2);

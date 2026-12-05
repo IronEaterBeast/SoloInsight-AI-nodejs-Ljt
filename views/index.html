@@ -1248,6 +1248,8 @@
     .inbox-panel .topic-meta { gap: 3px 8px; margin-top: 4px; font-size: 15px; line-height: 1.5; }
     #businessSearch { margin-top: 10px; }
     #businessDetailNotice:not(:empty) { padding: 10px; }
+    .business-summary { margin: 6px 0; white-space: pre-line; overflow-wrap: anywhere; }
+    .business-source { margin: 4px 0; overflow-wrap: anywhere; }
     #businessSnapshot pre { overflow-wrap: anywhere; }
     .opportunity-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
     .inbox-note-preview:not([hidden]) {
@@ -2026,8 +2028,10 @@
         <form id="businessSearch" class="row">
           <input name="q" placeholder="搜索项目或官网域名" maxlength="200" aria-label="搜索商业项目">
           <select name="status" aria-label="审核状态"><option value="">全部</option><option value="unread">未审核</option><option value="favorite">收藏</option><option value="ignored">忽略</option></select>
+          <select name="subject" aria-label="归属筛选"><option value="">全部归属</option><option value="suspected">疑似非主体</option></select>
           <button>筛选</button><button id="businessDuplicates" type="button" class="secondary">疑似重复</button>
         </form>
+        <p class="meta">如 Chrome 未翻译英文，可选中原文后右键翻译所选文字，或打开来源页使用 Chrome 整页翻译。</p>
         <div id="businessNotice" role="status"></div>
       </div>
       <div id="businessList"></div>

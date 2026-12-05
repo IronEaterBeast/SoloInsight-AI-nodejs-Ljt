@@ -14,11 +14,19 @@
   let page = savedList?.page ?? 1, duplicates = savedList?.duplicates ?? false, listSeq = 0, detailSeq = 0;
   search.elements.q.value = savedList?.q ?? '';
   search.elements.status.value = savedList?.status ?? '';
+  search.elements.subject.value = savedList?.subject ?? '';
   const detailUrl = id => `/business/projects/${id}`;
   function el(tag, content, parent) {
     const e = document.createElement(tag);
     if (content != null) e.textContent = content;
     parent?.append(e);
+    return e;
+  }
+  // Mark original-language content, not the surrounding Chinese UI. Non-English
+  // sources can still appear here; do not relabel text that contains CJK characters.
+  function original(tag, content, parent) {
+    const e = el(tag, content, parent);
+    if (/[a-z]/i.test(content || '') && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(content)) e.lang = 'en';
     return e;
   }
   const button = (parent, label, action) => {
@@ -38,7 +46,7 @@
     try {
       const url = new URL(value);
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return;
-      const a = el('a', title, parent);
+      const a = original('a', title, parent);
       a.href = url.href;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
@@ -52,7 +60,7 @@
   };
   const row = parent => { const e = el('div', null, parent); e.className = 'row'; return e; };
   function projectLink(parent, id, name) {
-    const title = el('a', `#${id} ${name}`, parent);
+    const title = original('a', `#${id} ${name}`, parent);
     title.className = 'topic-title inbox-title';
     title.href = detailUrl(id);
     return title;
@@ -76,8 +84,8 @@
         const main = el('div', null, line);
         main.className = 'topic-main';
         if (duplicates) {
-          projectLink(main, item.left_id, `${item.left_name} · ${item.left_host || '无官网'}`);
-          projectLink(main, item.right_id, `${item.right_name} · ${item.right_host || '无官网'}`);
+          projectLink(main, item.left_id, [item.left_name, item.left_host].filter(Boolean).join(' · '));
+          projectLink(main, item.right_id, [item.right_name, item.right_host].filter(Boolean).join(' · '));
           button(main, '合并左侧到右侧', async () => {
             if (!confirm(`确认合并「${item.left_name}」到「${item.right_name}」？`)) return;
             await request(`/projects/${item.right_id}/merge`, 'POST', { fromId: item.left_id });
@@ -85,11 +93,23 @@
           });
         } else {
           const title = projectLink(main, item.id, item.name);
+          if (item.summary) original('p', item.summary, main).className = 'business-summary';
+          const source = el('div', '来源：', main);
+          source.className = 'business-source';
+          el('span', item.source_site || '未知站点', source);
+          if (item.source_title) {
+            source.append(' · ');
+            if (item.source_url) link(source, item.source_url, item.source_title);
+            else original('span', item.source_title, source);
+          } else if (item.source_url) link(source, item.source_url, '打开来源页');
           const meta = el('div', null, main);
           meta.className = 'topic-meta';
           el('span', labels[item.status], meta).className = 'topic-node';
           el('span', `${item.mention_count} 条来源提及`, meta);
-          if (item.website_host) el('span', item.website_host, meta);
+          if (item.website_host) el('span', `官网候选（未核验）：${item.website_host}`, meta);
+          if (item.suspected_mention_count) el('span', `${item.suspected_mention_count} 条疑似非主体`, meta).className = 'topic-node';
+          const flags = ['pricing', 'revenue', 'users'];
+          el('span', flags.map(field => `${fields[field]}：${item.evidence_fields.includes(field) ? '有' : '—'}`).join(' · '), meta);
           line.onclick = event => {
             if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.target.closest('a') || window.getSelection()?.toString()) return;
             title.click();
@@ -115,7 +135,7 @@
     const seq = ++detailSeq;
     const item = await request(`/projects/${id}`);
     if (seq !== detailSeq) return;
-    $('#businessDetailTitle').textContent = `#${item.id} ${item.name}`;
+    $('#businessDetailTitle').replaceChildren(original('span', `#${item.id} ${item.name}`));
     detail.replaceChildren();
     const settings = el('section', null, detail);
     settings.className = 'forum-cell topic-detail-content';
@@ -155,10 +175,26 @@
       }
       link(heading, mention.url, mention.evidence[0]?.title || mention.url);
       el('span', mention.evidence[0]?.source_name || `采集源 #${mention.source_id}`, heading);
+      const origin = mention.evidence.find(ev => ev.field === 'identity');
+      if (origin?.title) original('p', origin.title, section);
+      const subjectTools = row(section);
+      const subjectState = el('select', null, subjectTools);
+      subjectState.setAttribute('aria-label', '来源归属审核');
+      for (const [value, label] of Object.entries({ auto: '系统判断', primary: '确认是主体', suspected: '标记疑似非主体' })) {
+        el('option', label, subjectState).value = value;
+      }
+      subjectState.value = mention.subject_review;
+      if (mention.subject_suspected) el('span', '疑似非主体，请核对来源页', subjectTools).className = 'topic-node';
+      button(subjectTools, '保存归属', async () => {
+        await request(`/mentions/${mention.id}/subject`, 'PATCH', { state: subjectState.value });
+        await open(id);
+      });
       for (const ev of mention.evidence) {
         const entry = el('div', null, section);
-        el('strong', `${fields[ev.field] || ev.field}：${ev.value}${ev.is_wrong ? '（已标错）' : ''}`, entry);
-        el('blockquote', ev.quote, entry);
+        const label = el('strong', `${fields[ev.field] || ev.field}：`, entry);
+        original('span', ev.value, label);
+        if (ev.is_wrong) label.append('（已标错）');
+        original('blockquote', ev.quote, entry);
         if (ev.review_note) el('p', ev.review_note, entry);
         const tools = row(entry);
         button(tools, `提取记录 #${ev.extraction_id}`, async () => {
@@ -169,8 +205,13 @@
           el('h3', `提取 #${record.id} · ${record.status} · ${record.model || '无模型'}`, snapshot);
           el('p', new Date(record.created_at).toLocaleString(), snapshot);
           link(el('p', '实际页面：', snapshot), record.page_url);
-          el('pre', record.text_snapshot, snapshot).style.whiteSpace = 'pre-wrap';
-          for (const candidate of record.candidates) link(el('p', `${candidate.label} · `, snapshot), candidate.url);
+          original('pre', record.text_snapshot, snapshot).style.whiteSpace = 'pre-wrap';
+          for (const candidate of record.candidates) {
+            const entry = el('p', null, snapshot);
+            original('span', candidate.label, entry);
+            entry.append(' · ');
+            link(entry, candidate.url);
+          }
           if (record.text_snapshot?.trim()) button(snapshot, '从此快照重新提取', async () => {
             const result = await request(`/extractions/${record.id}/reextract`, 'POST', {});
             el('p', `提取 #${result.id} · ${result.status} · ${result.projects ?? 0} 个项目`, snapshot);

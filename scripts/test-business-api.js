@@ -9,6 +9,7 @@ test('business SSE, source configuration, dashboard and reprocessing', { timeout
   const crawler = require('../crawler');
   const name = 'LetterDesk';
   const quote = 'LetterDesk charges $19 per month.';
+  const description = 'LetterDesk offers a shared inbox for small teams.';
   const href = 'https://letterdesk.example/';
   let fetches = 0, calls = 0, closed = 0;
   const demandCalls = [];
@@ -19,14 +20,14 @@ test('business SSE, source configuration, dashboard and reprocessing', { timeout
   crawler.closeBrowser = async () => {};
   crawler.crawlPostPage = async (_, url) => {
     fetches++;
-    return { title: name, pageUrl: url, rawContent: `<article><p>${quote}</p><p><a href="${href}">Official website</a></p></article>` };
+    return { title: name, pageUrl: url, rawContent: `<article><p>${quote}</p><p>${description}</p><p><a href="${href}">Official website</a></p></article>` };
   };
   require('../signalExtractor').signalEndpoint = () => ({ model: 'fixture' });
   const realExtractor = require('../business/extractor');
   realExtractor.requestExtraction = async () => {
     calls++;
     if (fail) throw new Error('fixture error');
-    return { projects: [{ name, quote, website_url: href, facts: [{ field: 'pricing', value: '$19', quote }] }] };
+    return { projects: [{ name, quote, website_url: href, facts: [{ field: 'pricing', value: '$19', quote }, { field: 'description', value: description, quote: description }] }] };
   };
   const app = require('../server');
   const server = app.listen(0, '127.0.0.1');
@@ -112,6 +113,28 @@ test('business SSE, source configuration, dashboard and reprocessing', { timeout
     assert.equal(projects.length, 1);
     const detail = await json(`/api/business/projects/${projects[0].id}`);
     assert.ok(detail.mentions[0].evidence.some(e => e.value === '$19' && e.quote === quote));
+    const mention = detail.mentions[0];
+    const subjectPath = `/api/business/mentions/${mention.id}/subject`;
+    await json(subjectPath, 'PATCH', { state: 'suspected' });
+    assert.equal((await json('/api/business/projects?subject=suspected'))[0].suspected_mention_count, 1);
+    await json(subjectPath, 'PATCH', { state: 'auto' });
+    assert.deepEqual(await json('/api/business/projects?subject=suspected'), []);
+    for (const ev of detail.mentions.flatMap(m => m.evidence).filter(e => e.field === 'description' || e.field === 'pricing')) {
+      await json(`/api/business/evidence/${ev.id}`, 'PATCH', { wrong: true });
+    }
+    const [fallback] = await json('/api/business/projects');
+    assert.equal(fallback.summary_field, 'identity');
+    assert.equal(fallback.summary, quote);
+    assert.deepEqual(fallback.evidence_fields, []);
+    for (const ev of detail.mentions.flatMap(m => m.evidence).filter(e => e.field === 'description' || e.field === 'pricing')) {
+      await json(`/api/business/evidence/${ev.id}`, 'PATCH', { wrong: false });
+    }
+    const identities = detail.mentions.flatMap(m => m.evidence).filter(e => e.field === 'identity' || e.field === 'description');
+    for (const ev of identities) await json(`/api/business/evidence/${ev.id}`, 'PATCH', { wrong: true });
+    const [titleFallback] = await json('/api/business/projects');
+    assert.equal(titleFallback.summary_field, 'title');
+    assert.equal(titleFallback.summary, name);
+    for (const ev of identities) await json(`/api/business/evidence/${ev.id}`, 'PATCH', { wrong: false });
     browser = await chromium.launch({ channel: 'chrome', headless: true });
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
@@ -135,6 +158,14 @@ test('business SSE, source configuration, dashboard and reprocessing', { timeout
     const detailPath = `/business/projects/${projects[0].id}`;
     const projectLink = listPanel.getByRole('link', { name: title, exact: true });
     assert.equal(await projectLink.getAttribute('href'), detailPath);
+    assert.equal(await projectLink.getAttribute('lang'), 'en');
+    assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+    assert.equal(await listPanel.getByText(description, { exact: true }).getAttribute('lang'), 'en');
+    assert.equal(await listPanel.getByRole('link', { name, exact: true }).getAttribute('lang'), 'en');
+    await listPanel.getByText('定价：有 · 收入：— · 用户数：—', { exact: true }).waitFor();
+    assert.equal(projects[0].summary_field, 'description');
+    assert.equal(projects[0].source_site, '127.0.0.1');
+    assert.equal(projects[0].website_host, 'letterdesk.example');
     assert.equal(await detailPanel.isVisible(), false);
     await projectLink.click();
     await page.waitForURL(`${base}${detailPath}`);

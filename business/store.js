@@ -40,13 +40,20 @@ function createStore(db) {
     );
     CREATE INDEX IF NOT EXISTS business_evidence_mention ON business_evidence(mention_id,extraction_id);
   `);
+  // Additive migration: never rewrite historical extractions or project evidence.
+  if (!db.pragma('table_info(business_extractions)').some(column => column.name === 'subject_heading')) {
+    db.exec('ALTER TABLE business_extractions ADD COLUMN subject_heading TEXT');
+  }
+  if (!db.pragma('table_info(business_mentions)').some(column => column.name === 'subject_review')) {
+    db.exec("ALTER TABLE business_mentions ADD COLUMN subject_review TEXT NOT NULL DEFAULT 'auto' CHECK(subject_review IN ('auto','primary','suspected'))");
+  }
   const review = initReview(db);
   const claim = db.prepare(`INSERT INTO business_extractions(source_id,source_name,url,kind,status,model,parent_id,created_at)
     VALUES (@sourceId,@sourceName,@url,@kind,'running',@model,@parentId,@now)
     ON CONFLICT DO NOTHING RETURNING id`);
   const finish = db.prepare(`UPDATE business_extractions SET status=?, error_code=?, finished_at=? WHERE id=? AND status='running'`);
   const setSnapshot = db.prepare(`UPDATE business_extractions SET title=@title,page_url=@pageUrl,text_snapshot=@text,
-    original_text=@originalText,candidates_json=@candidates WHERE id=@id AND status='running'`);
+    original_text=@originalText,subject_heading=@heading,candidates_json=@candidates WHERE id=@id AND status='running'`);
   const findMention = db.prepare(`SELECT id FROM business_mentions WHERE source_id=? AND url=? AND name_key=?`);
   const insertProject = db.prepare(`INSERT INTO business_projects(name,website_url,website_host,created_at,updated_at) VALUES (?,?,?,?,?)`);
   const insertMention = db.prepare(`INSERT INTO business_mentions(project_id,source_id,url,name_key,created_at) VALUES (?,?,?,?,?)`);
@@ -62,7 +69,7 @@ function createStore(db) {
       db.prepare(`UPDATE business_extractions SET status='failed', error_code='interrupted', finished_at=? WHERE status='running'`).run(Date.now());
     },
     finish(id, status, error = null) { finish.run(status, error, Date.now(), id); },
-    setSnapshot(id, snapshot) { setSnapshot.run({ ...snapshot, id, candidates: JSON.stringify(snapshot.candidates) }); },
+    setSnapshot(id, snapshot) { setSnapshot.run({ ...snapshot, id, heading: snapshot.heading ?? null, candidates: JSON.stringify(snapshot.candidates) }); },
     getExtraction(id) { return getExtraction.get(id); },
     listExtractions({ limit, offset, sourceId, url }) {
       return db.prepare(`SELECT id,source_id,source_name,url,kind,status,title,model,error_code,parent_id,created_at,finished_at,

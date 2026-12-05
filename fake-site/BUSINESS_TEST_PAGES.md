@@ -8,3 +8,7 @@
 6. 按 README 中的 API 操作重抓 `http://localhost:3100/business/launch.html`。先取消预检并检查没有新增记录，再继续并检查 `kind=recrawl`。分析中断开 SSE 后，不应留下 `running` 记录；若已认领，状态应为 `canceled` 或已完成，不会触发自动重试。
 
 离线：`node scripts/test-source-analysis.js`、`node scripts/test-business.js`、`node scripts/test-business-api.js`。最后一项需本机 Chrome（无头模式、隔离测试配置），但不需真实 Chrome 登录态或 AI 凭据。
+
+## Chrome 翻译验收（需要有界面）
+
+用非敏感测试数据，在 Chrome 打开商业情报列表。确认项目简述、来源标题和详情引文保留英文，筛选与状态等界面文字为中文。用右键菜单或地址栏的翻译入口尝试整页翻译为简体中文；观察简述是否实际变成中文，不只看翻译提示。若未翻译，选中整句英文后右键尝试翻译所选文字；还可点击来源标题，在独立英文来源页使用 Chrome 整页翻译。无头 Chrome 的 DOM 测试只验证 `lang="en"` 标注，不验证 Chrome 原生翻译功能。
