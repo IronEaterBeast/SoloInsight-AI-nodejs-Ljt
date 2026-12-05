@@ -8,13 +8,24 @@
   const paging = $('#businessPages');
   const duplicatesButton = $('#businessDuplicates');
   const search = $('#businessSearch');
+  const results = $('#businessResults');
+  const tabs = [...$('#businessStatusTabs').querySelectorAll('[data-status]')];
+  const reviewNotice = $('#businessReviewNotice');
+  const reviewError = $('#businessReviewError');
+  const PAGE_SIZE = 50;
+  const UNDO_MS = 6000;
+  const pendingReviews = new Set();
+  const undoEntries = new Map();
+  const detailCache = new Map();
   const labels = { unread: '未审核', favorite: '收藏', ignored: '忽略' };
   const fields = { identity: '项目', description: '描述', customer: '客户', business_model: '商业模式', revenue: '收入', pricing: '定价', users: '用户数', other: '其他', website_candidate: '官网候选（未核验）' };
   const savedList = location.hash === '#business' ? history.state?.businessList : null;
   let page = savedList?.page ?? 1, duplicates = savedList?.duplicates ?? false, listSeq = 0, detailSeq = 0;
   search.elements.q.value = savedList?.q ?? '';
-  search.elements.status.value = savedList?.status ?? '';
+  let status = Object.hasOwn(labels, savedList?.status) ? savedList.status : 'unread';
+  let expanded = null;
   search.elements.subject.value = savedList?.subject ?? '';
+  let filters = Object.fromEntries(new FormData(search));
   const detailUrl = id => `/business/projects/${id}`;
   function el(tag, content, parent) {
     const e = document.createElement(tag);
@@ -34,7 +45,9 @@
     e.type = 'button';
     e.className = 'secondary';
     e.onclick = async () => {
-      const notice = e.closest('dialog') ? snapshotNotice : e.closest('#panel-business-detail') ? detailNotice : listNotice;
+      const inlineNotice = e.closest('.business-inline-detail')?.querySelector('.business-inline-notice');
+      const notice = e.closest('dialog') ? snapshotNotice
+        : inlineNotice || (e.closest('#panel-business-detail') ? detailNotice : listNotice);
       e.disabled = true;
       try { notice.textContent = ''; await action(); }
       catch (err) { notice.textContent = err.message; }
@@ -59,40 +72,176 @@
     return data;
   };
   const row = parent => { const e = el('div', null, parent); e.className = 'row'; return e; };
-  function projectLink(parent, id, name) {
-    const title = original('a', `#${id} ${name}`, parent);
-    title.className = 'topic-title inbox-title';
-    title.href = detailUrl(id);
-    return title;
+  function clearExpansion() {
+    if (!expanded) return;
+    expanded.toggle.setAttribute('aria-expanded', 'false');
+    expanded.panel.hidden = true;
+    expanded.panel.replaceChildren();
+    expanded = null;
+  }
+  function detailsFor(id) {
+    if (!detailCache.has(id)) {
+      const loading = request(`/projects/${id}`).catch(err => {
+        if (detailCache.get(id) === loading) detailCache.delete(id);
+        throw err;
+      });
+      detailCache.set(id, loading);
+    }
+    return detailCache.get(id);
+  }
+  async function loadDetail(context) {
+    const { id, body, notice, inline } = context;
+    const seq = ++detailSeq;
+    const current = () => seq === detailSeq && (!inline || expanded === context);
+    notice.textContent = '正在加载项目详情…';
+    try {
+      const item = await (inline ? detailsFor(id) : request(`/projects/${id}`));
+      if (!current()) return;
+      if (!inline) $('#businessDetailTitle').replaceChildren(original('span', `#${item.id} ${item.name}`));
+      renderDetail(item, body, inline, async () => {
+        detailCache.delete(id);
+        if (!inline || expanded === context) await loadDetail(context);
+        if (inline) await refresh();
+      });
+      notice.textContent = '';
+    } catch (err) {
+      if (!current()) return;
+      notice.textContent = `项目详情加载失败：${err.message}`;
+      button(notice, '重试', () => loadDetail(context));
+    }
+  }
+  function projectToggle(parent, group, id, name) {
+    const key = `${group.dataset.key}-${id}`;
+    const toggle = original('button', `#${id} ${name}`, parent);
+    toggle.type = 'button';
+    toggle.className = 'topic-title inbox-title business-toggle secondary';
+    const isExpanded = expanded?.key === key;
+    const panel = isExpanded ? expanded.panel : el('div', null);
+    panel.id = `business-inline-${key}`;
+    panel.className = 'business-inline-detail';
+    panel.hidden = !isExpanded;
+    group.append(panel);
+    toggle.setAttribute('aria-controls', panel.id);
+    toggle.setAttribute('aria-expanded', String(isExpanded));
+    if (isExpanded) expanded.toggle = toggle;
+    toggle.onclick = () => {
+      if (window.getSelection()?.toString()) return;
+      if (expanded?.key === key) return clearExpansion();
+      clearExpansion();
+      panel.hidden = false;
+      const notice = el('div', null, panel);
+      notice.className = 'business-inline-notice';
+      notice.setAttribute('role', 'status');
+      const body = el('div', null, panel);
+      expanded = { id, key, toggle, panel, notice, body, inline: true };
+      toggle.setAttribute('aria-expanded', 'true');
+      loadDetail(expanded);
+    };
+    return toggle;
+  }
+  function updateReviewVisibility() {
+    for (const group of list.querySelectorAll('[data-project-id]')) {
+      group.hidden = pendingReviews.has(Number(group.dataset.projectId));
+    }
+  }
+  function dismissUndo(id) {
+    const entry = undoEntries.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.line.remove();
+    undoEntries.delete(id);
+  }
+  function offerUndo(item, nextStatus) {
+    const line = row(reviewNotice);
+    el('span', `「${item.name}」${nextStatus === 'unread' ? '已移回未审核' : `已${labels[nextStatus]}`}。`, line);
+    const undo = el('button', '撤销', line);
+    undo.type = 'button';
+    undo.className = 'secondary';
+    undoEntries.set(item.id, { line, timer: setTimeout(() => dismissUndo(item.id), UNDO_MS) });
+    undo.onclick = () => review({ ...item, status: nextStatus }, item.status, true);
+  }
+  async function review(item, nextStatus, undo = false) {
+    if (pendingReviews.has(item.id)) return;
+    dismissUndo(item.id);
+    reviewError.textContent = '';
+    pendingReviews.add(item.id);
+    updateReviewVisibility();
+    try {
+      await request(`/projects/${item.id}`, 'PATCH', { status: nextStatus });
+      if (expanded?.id === item.id) clearExpansion();
+      detailCache.delete(item.id);
+      list.querySelector(`[data-project-id="${item.id}"][data-review-status="${item.status}"]`)?.remove();
+      if (undo) {
+        const line = row(reviewNotice);
+        el('span', `已撤销对「${item.name}」的审核，恢复为${labels[nextStatus]}。`, line);
+        setTimeout(() => line.remove(), UNDO_MS);
+      } else offerUndo(item, nextStatus);
+      // Do not unhide the stale row before the replacement page arrives.
+      await refresh();
+    } catch (err) {
+      reviewError.textContent = `${undo ? '撤销' : '更新审核状态'}失败：${err.message}`;
+    } finally {
+      pendingReviews.delete(item.id);
+      updateReviewVisibility();
+    }
+  }
+  function changeView(nextStatus, showDuplicates = false) {
+    clearExpansion();
+    status = nextStatus;
+    duplicates = showDuplicates;
+    page = 1;
+    list.replaceChildren();
+    paging.replaceChildren();
+    return refresh();
   }
   async function refresh() {
     const seq = ++listSeq;
-    const filters = Object.fromEntries(new FormData(search));
-    history.replaceState({ ...history.state, businessList: { ...filters, page, duplicates } }, '');
+    const saveView = () => history.replaceState({ ...history.state, businessList: { ...filters, status, page, duplicates } }, '');
+    saveView();
+    for (const tab of tabs) {
+      tab.setAttribute('aria-selected', String(!duplicates && tab.dataset.status === status));
+      tab.tabIndex = tab.dataset.status === status ? 0 : -1;
+    }
+    results.setAttribute('role', duplicates ? 'region' : 'tabpanel');
+    results.setAttribute('aria-labelledby', duplicates ? 'businessDuplicates' : `businessStatus-${status}`);
     duplicatesButton.textContent = duplicates ? '返回项目列表' : '疑似重复';
     listNotice.textContent = '';
     list.setAttribute('aria-busy', 'true');
     try {
-      const params = new URLSearchParams({ ...filters, page });
-      const rows = await request(`${duplicates ? '/duplicates' : '/projects'}?${params}`);
-      if (seq !== listSeq) return;
-      list.replaceChildren();
-      if (!rows.length) el('div', duplicates ? '没有疑似重复。' : '没有符合条件的项目。', list).className = 'forum-cell meta';
+      let rows;
+      // Refill from the server after review; fall back if the last page becomes empty.
+      do {
+        const params = new URLSearchParams({ ...filters, status, page });
+        rows = await request(`${duplicates ? '/duplicates' : '/projects'}?${params}`);
+        if (seq !== listSeq) return;
+        if (rows.length || page <= 1) break;
+        page--;
+      } while (true);
+      saveView();
+      const content = document.createDocumentFragment();
+      if (!rows.length) el('div', duplicates ? '没有疑似重复。' : '没有符合条件的项目。', content).className = 'forum-cell meta';
       for (const item of rows) {
-        const line = el('article', null, list);
-        line.className = 'topic-row inbox-row';
+        const group = el('div', null, content);
+        group.dataset.key = duplicates ? `pair-${item.left_id}-${item.right_id}` : `project-${item.id}`;
+        const line = el('article', null, group);
+        line.className = duplicates ? 'topic-row' : 'topic-row inbox-row';
         const main = el('div', null, line);
         main.className = 'topic-main';
         if (duplicates) {
-          projectLink(main, item.left_id, [item.left_name, item.left_host].filter(Boolean).join(' · '));
-          projectLink(main, item.right_id, [item.right_name, item.right_host].filter(Boolean).join(' · '));
+          projectToggle(main, group, item.left_id, [item.left_name, item.left_host].filter(Boolean).join(' · '));
+          projectToggle(main, group, item.right_id, [item.right_name, item.right_host].filter(Boolean).join(' · '));
           button(main, '合并左侧到右侧', async () => {
             if (!confirm(`确认合并「${item.left_name}」到「${item.right_name}」？`)) return;
             await request(`/projects/${item.right_id}/merge`, 'POST', { fromId: item.left_id });
-            location.assign(detailUrl(item.right_id));
+            detailCache.delete(item.left_id);
+            detailCache.delete(item.right_id);
+            if (expanded?.id === item.left_id || expanded?.id === item.right_id) clearExpansion();
+            await refresh();
           });
         } else {
-          const title = projectLink(main, item.id, item.name);
+          group.dataset.projectId = item.id;
+          group.dataset.reviewStatus = item.status;
+          const title = projectToggle(main, group, item.id, item.name);
           if (item.summary) original('p', item.summary, main).className = 'business-summary';
           const source = el('div', '来源：', main);
           source.className = 'business-source';
@@ -104,24 +253,35 @@
           } else if (item.source_url) link(source, item.source_url, '打开来源页');
           const meta = el('div', null, main);
           meta.className = 'topic-meta';
-          el('span', labels[item.status], meta).className = 'topic-node';
           el('span', `${item.mention_count} 条来源提及`, meta);
           if (item.website_host) el('span', `官网候选（未核验）：${item.website_host}`, meta);
           if (item.suspected_mention_count) el('span', `${item.suspected_mention_count} 条疑似非主体`, meta).className = 'topic-node';
           const flags = ['pricing', 'revenue', 'users'];
           el('span', flags.map(field => `${fields[field]}：${item.evidence_fields.includes(field) ? '有' : '—'}`).join(' · '), meta);
+          const actions = row(line);
+          actions.classList.add('business-review-actions');
+          if (item.status === 'unread') {
+            button(actions, '收藏', () => review(item, 'favorite'));
+            button(actions, '忽略', () => review(item, 'ignored'));
+          } else button(actions, '移回未审核', () => review(item, 'unread'));
           line.onclick = event => {
-            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.target.closest('a') || window.getSelection()?.toString()) return;
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+                event.target.closest('a, button, input, textarea, select, label, summary, [contenteditable]') || window.getSelection()?.toString()) return;
             title.click();
           };
         }
       }
+      list.replaceChildren(content);
+      if (expanded && !list.contains(expanded.panel)) clearExpansion();
+      updateReviewVisibility();
       paging.replaceChildren();
-      if (page > 1) button(paging, '上一页', () => { page--; return refresh(); });
+      const changePage = next => { clearExpansion(); page = next; return refresh(); };
+      if (page > 1) button(paging, '上一页', () => changePage(page - 1));
       el('span', `第 ${page} 页`, paging).setAttribute('aria-current', 'page');
-      if (rows.length === 50) button(paging, '下一页', () => { page++; return refresh(); });
+      if (rows.length === PAGE_SIZE) button(paging, '下一页', () => changePage(page + 1));
     } catch (err) {
       if (seq === listSeq) {
+        clearExpansion();
         list.replaceChildren();
         paging.replaceChildren();
         listNotice.textContent = `项目列表加载失败：${err.message}`;
@@ -131,37 +291,37 @@
       if (seq === listSeq) list.removeAttribute('aria-busy');
     }
   }
-  async function open(id) {
-    const seq = ++detailSeq;
-    const item = await request(`/projects/${id}`);
-    if (seq !== detailSeq) return;
-    $('#businessDetailTitle').replaceChildren(original('span', `#${item.id} ${item.name}`));
+  function renderDetail(item, detail, inline, reload) {
+    const { id } = item;
     detail.replaceChildren();
     const settings = el('section', null, detail);
     settings.className = 'forum-cell topic-detail-content';
     if (item.website_url) link(el('p', '官网候选（未核验）：', settings), item.website_url);
     const edit = row(settings);
     const name = el('input', null, edit); name.value = item.name; name.maxLength = 160; name.setAttribute('aria-label', '项目名');
-    const status = el('select', null, edit); status.setAttribute('aria-label', '审核状态');
-    for (const [value, label] of Object.entries(labels)) el('option', label, status).value = value;
-    status.value = item.status;
     const notes = el('textarea', null, settings); notes.value = item.china_notes; notes.placeholder = '中国市场备注（仅人工填写）'; notes.maxLength = 10000; notes.setAttribute('aria-label', '中国市场备注');
     const actions = row(settings);
     button(actions, '保存项目', async () => {
-      await request(`/projects/${id}`, 'PATCH', { name: name.value, status: status.value, china_notes: notes.value });
-      await open(id);
+      await request(`/projects/${id}`, 'PATCH', { name: name.value, china_notes: notes.value });
+      await reload();
     });
-    button(actions, '合并其他项目到这里', async () => {
+    const advanced = el('details', null, settings);
+    advanced.className = 'business-detail-tools';
+    el('summary', '合并与拆分', advanced);
+    const tools = row(advanced);
+    button(tools, '合并其他项目到这里', async () => {
       const fromId = prompt('输入要合并进来的项目 ID');
       if (!fromId || !confirm(`确认合并 #${fromId} 到 #${id}？`)) return;
       await request(`/projects/${id}/merge`, 'POST', { fromId });
-      await open(id);
+      detailCache.delete(Number(fromId));
+      await reload();
     });
     for (const merge of item.merges) {
-      button(actions, `撤销合并 #${merge.from_id} ${merge.from_name}`, async () => {
+      button(tools, `撤销合并 #${merge.from_id} ${merge.from_name}`, async () => {
         if (!confirm('恢复原项目与其来源提及？')) return;
         await request(`/projects/${id}/merges/${merge.id}/undo`, 'POST', {});
-        await open(id);
+        detailCache.delete(merge.from_id);
+        await reload();
       });
     }
     const checks = [];
@@ -187,7 +347,7 @@
       if (mention.subject_suspected) el('span', '疑似非主体，请核对来源页', subjectTools).className = 'topic-node';
       button(subjectTools, '保存归属', async () => {
         await request(`/mentions/${mention.id}/subject`, 'PATCH', { state: subjectState.value });
-        await open(id);
+        await reload();
       });
       for (const ev of mention.evidence) {
         const entry = el('div', null, section);
@@ -215,7 +375,7 @@
           if (record.text_snapshot?.trim()) button(snapshot, '从此快照重新提取', async () => {
             const result = await request(`/extractions/${record.id}/reextract`, 'POST', {});
             el('p', `提取 #${result.id} · ${result.status} · ${result.projects ?? 0} 个项目`, snapshot);
-            await open(id);
+            await reload();
           });
           $('#businessSnapshotDialog').showModal();
         });
@@ -223,30 +383,37 @@
           const note = ev.is_wrong ? '' : prompt('错误说明（可空）', ev.review_note);
           if (note === null) return;
           await request(`/evidence/${ev.id}`, 'PATCH', { wrong: !ev.is_wrong, note });
-          await open(id);
+          await reload();
         });
       }
     }
-    if (checks.length) button(actions, '将勾选来源拆成新项目', async () => {
+    if (checks.length) button(tools, '将勾选来源拆成新项目', async () => {
       const mentionIds = checks.filter(([, check]) => check.checked).map(([key]) => key);
       if (!mentionIds.length) throw new Error('请勾选要拆分的来源');
       const name = prompt('新项目名称');
       if (!name) return;
       const result = await request(`/projects/${id}/split`, 'POST', { name, mentionIds });
-      location.replace(detailUrl(result.projectId));
+      await reload();
+      (inline ? listNotice : detailNotice).textContent = `已拆出新项目 #${result.projectId}。`;
     });
   }
   search.onsubmit = event => {
     event.preventDefault();
-    page = 1;
-    duplicates = false;
-    refresh();
+    filters = Object.fromEntries(new FormData(search));
+    changeView(status);
   };
-  duplicatesButton.onclick = () => {
-    duplicates = !duplicates;
-    page = 1;
-    refresh();
-  };
+  duplicatesButton.onclick = () => changeView(status, !duplicates);
+  for (const [index, tab] of tabs.entries()) {
+    tab.onclick = () => { if (duplicates || status !== tab.dataset.status) changeView(tab.dataset.status); };
+    tab.onkeydown = event => {
+      const keys = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+      if (!Object.hasOwn(keys, event.key)) return;
+      event.preventDefault();
+      const next = tabs[keys[event.key]];
+      next.focus();
+      next.click();
+    };
+  }
   $('#businessReturn').onclick = event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const previous = window.navigation?.entries()[window.navigation.currentEntry.index - 1];
@@ -256,11 +423,10 @@
       history.back();
     }
   };
-  window.loadBusiness = refresh;
-  window.loadBusinessDetail = id => {
-    detailNotice.textContent = '正在加载项目详情…';
-    open(id).then(() => { detailNotice.textContent = ''; }).catch(err => {
-      detailNotice.textContent = `项目详情加载失败：${err.message}`;
-    });
+  window.loadBusiness = () => {
+    clearExpansion();
+    detailCache.clear();
+    return refresh();
   };
+  window.loadBusinessDetail = id => loadDetail({ id: Number(id), body: detail, notice: detailNotice });
 })();

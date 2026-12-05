@@ -1189,7 +1189,7 @@
       flex: none; padding: 5px 8px; border: 0; border-radius: 3px;
       background: transparent; color: var(--muted); font-size: 14px; line-height: 14px;
     }
-    .tabs button.tab.active, .inbox-segments button[aria-pressed="true"] { background: var(--sky); color: #fff; }
+    .tabs button.tab.active, .inbox-segments button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--sky); color: #fff; }
     .tabs .tab:hover, .inbox-segments button:hover { transform: none; text-decoration: underline; }
     .forum-panel { max-width: 960px; margin: 0 auto; overflow-wrap: anywhere; }
     .forum-box { background: var(--card); border-radius: 3px; box-shadow: var(--shadow); }
@@ -1247,7 +1247,26 @@
     .inbox-panel .inbox-title { color: var(--ink); font-size: 20px; line-height: 1.4; font-weight: 600; }
     .inbox-panel .topic-meta { gap: 3px 8px; margin-top: 4px; font-size: 15px; line-height: 1.5; }
     #businessSearch { margin-top: 10px; }
-    #businessDetailNotice:not(:empty) { padding: 10px; }
+    #businessDetailNotice:not(:empty), .business-inline-notice:not(:empty) { padding: 10px 16px; }
+    #businessReviewNotice > .row { margin-top: 6px; }
+    button.business-toggle { text-align: start; padding: 0; border: 0; background: transparent; overflow-wrap: anywhere; }
+    button.business-toggle:hover:not(:disabled) { transform: none; text-decoration: underline; }
+    .business-toggle::after { content: ' ▸' / ''; color: var(--muted); }
+    .business-toggle[aria-expanded="true"]::after { content: ' ▾' / ''; color: var(--link); }
+    .business-review-actions { margin-inline-start: auto; }
+    #businessList .topic-row:has(.business-toggle[aria-expanded="true"]) { background: var(--surface-hover); }
+    .business-inline-detail {
+      margin: 8px clamp(8px, 2vw, 24px) 12px;
+      padding-block: 4px;
+      background: #263445;
+      border: 1px solid #435870;
+      border-inline-start: 4px solid #759dcb;
+      border-radius: 8px;
+      overflow-wrap: anywhere;
+    }
+    .business-inline-detail .forum-cell { border-bottom-color: #435870; }
+    .business-inline-detail .topic-detail-content blockquote { background: var(--card); }
+    .business-detail-tools > summary { cursor: pointer; }
     .business-summary { margin: 6px 0; white-space: pre-line; overflow-wrap: anywhere; }
     .business-source { margin: 4px 0; overflow-wrap: anywhere; }
     #businessSnapshot pre { overflow-wrap: anywhere; }
@@ -2025,17 +2044,24 @@
     <section class="panel forum-panel forum-box inbox-panel" id="panel-business" role="tabpanel" aria-labelledby="businessTab">
       <div class="forum-cell">
         <h2>海外商业项目情报</h2>
+        <div class="actions inbox-segments" id="businessStatusTabs" role="tablist" aria-label="商业项目审核状态">
+          <button type="button" role="tab" class="secondary" id="businessStatus-unread" data-status="unread" aria-selected="true" aria-controls="businessResults">未审核</button>
+          <button type="button" role="tab" class="secondary" id="businessStatus-favorite" data-status="favorite" aria-selected="false" aria-controls="businessResults" tabindex="-1">收藏</button>
+          <button type="button" role="tab" class="secondary" id="businessStatus-ignored" data-status="ignored" aria-selected="false" aria-controls="businessResults" tabindex="-1">忽略</button>
+        </div>
         <form id="businessSearch" class="row">
           <input name="q" placeholder="搜索项目或官网域名" maxlength="200" aria-label="搜索商业项目">
-          <select name="status" aria-label="审核状态"><option value="">全部</option><option value="unread">未审核</option><option value="favorite">收藏</option><option value="ignored">忽略</option></select>
           <select name="subject" aria-label="归属筛选"><option value="">全部归属</option><option value="suspected">疑似非主体</option></select>
           <button>筛选</button><button id="businessDuplicates" type="button" class="secondary">疑似重复</button>
         </form>
-        <p class="meta">如 Chrome 未翻译英文，可选中原文后右键翻译所选文字，或打开来源页使用 Chrome 整页翻译。</p>
         <div id="businessNotice" role="status"></div>
+        <div id="businessReviewNotice" role="status"></div>
+        <div id="businessReviewError" role="alert"></div>
       </div>
-      <div id="businessList"></div>
-      <nav id="businessPages" class="forum-pages" aria-label="商业项目分页"></nav>
+      <div id="businessResults" role="tabpanel" aria-labelledby="businessStatus-unread">
+        <div id="businessList"></div>
+        <nav id="businessPages" class="forum-pages" aria-label="商业项目分页"></nav>
+      </div>
     </section>
     <section class="panel forum-panel forum-box" id="panel-business-detail" aria-label="商业项目详情">
       <div class="forum-cell">
@@ -2044,10 +2070,10 @@
         <div id="businessDetailNotice" role="status"></div>
       </div>
       <div id="businessDetail"></div>
-      <dialog id="businessSnapshotDialog" style="max-width:min(780px,90vw)">
-        <form method="dialog"><button>关闭</button></form><div id="businessSnapshotNotice" role="status"></div><div id="businessSnapshot"></div>
-      </dialog>
     </section>
+    <dialog id="businessSnapshotDialog" style="max-width:min(780px,90vw)">
+      <form method="dialog"><button>关闭</button></form><div id="businessSnapshotNotice" role="status"></div><div id="businessSnapshot"></div>
+    </dialog>
   </main>
 
   <div id="clearDataModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="clearDataTitle">
