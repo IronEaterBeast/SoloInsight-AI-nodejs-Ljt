@@ -2,11 +2,19 @@
   const $ = (selector) => document.querySelector(selector);
   const list = $('#businessList');
   const detail = $('#businessDetail');
-  const notice = $('#businessNotice');
+  const listNotice = $('#businessNotice');
+  const detailNotice = $('#businessDetailNotice');
+  const snapshotNotice = $('#businessSnapshotNotice');
+  const paging = $('#businessPages');
+  const duplicatesButton = $('#businessDuplicates');
   const search = $('#businessSearch');
   const labels = { unread: '未审核', favorite: '收藏', ignored: '忽略' };
   const fields = { identity: '项目', description: '描述', customer: '客户', business_model: '商业模式', revenue: '收入', pricing: '定价', users: '用户数', other: '其他', website_candidate: '官网候选（未核验）' };
-  let page = 1, duplicates = false, selected, currentPage, listSeq = 0, detailSeq = 0;
+  const savedList = location.hash === '#business' ? history.state?.businessList : null;
+  let page = savedList?.page ?? 1, duplicates = savedList?.duplicates ?? false, listSeq = 0, detailSeq = 0;
+  search.elements.q.value = savedList?.q ?? '';
+  search.elements.status.value = savedList?.status ?? '';
+  const detailUrl = id => `/business/projects/${id}`;
   function el(tag, content, parent) {
     const e = document.createElement(tag);
     if (content != null) e.textContent = content;
@@ -18,6 +26,7 @@
     e.type = 'button';
     e.className = 'secondary';
     e.onclick = async () => {
+      const notice = e.closest('dialog') ? snapshotNotice : e.closest('#panel-business-detail') ? detailNotice : listNotice;
       e.disabled = true;
       try { notice.textContent = ''; await action(); }
       catch (err) { notice.textContent = err.message; }
@@ -36,77 +45,109 @@
     } catch { /* No link for invalid URLs. */ }
   }
   const request = async (path, method = 'GET', body) => {
-    const result = await fetch('/api/business' + path, { method, ...(body ? { headers: { 'Content-Type': 'application/json', 'X-Business-Action': 'local' }, body: JSON.stringify(body) } : {}) });
+    const result = await fetch('/api/business' + path, { method, cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json', 'X-Business-Action': 'local' }, body: JSON.stringify(body) } : {}) });
     const data = await result.json();
     if (!result.ok) throw new Error(data.error || '操作失败');
     return data;
   };
   const row = parent => { const e = el('div', null, parent); e.className = 'row'; return e; };
+  function projectLink(parent, id, name) {
+    const title = el('a', `#${id} ${name}`, parent);
+    title.className = 'topic-title inbox-title';
+    title.href = detailUrl(id);
+    return title;
+  }
   async function refresh() {
     const seq = ++listSeq;
-    const params = new URLSearchParams(new FormData(search));
-    params.set('page', page);
-    const rows = await request(`${duplicates ? '/duplicates' : '/projects'}?${params}`);
-    if (seq !== listSeq) return;
-    currentPage = page;
-    list.replaceChildren();
-    if (!rows.length) el('p', duplicates ? '没有疑似重复。' : '没有符合条件的项目。', list);
-    for (const item of rows) {
-      const line = row(list);
-      if (duplicates) {
-        button(line, `#${item.left_id} ${item.left_name} · ${item.left_host || '无官网'}`, () => open(item.left_id));
-        button(line, `#${item.right_id} ${item.right_name} · ${item.right_host || '无官网'}`, () => open(item.right_id));
-        button(line, '合并左侧到右侧', async () => {
-          if (!confirm(`确认合并「${item.left_name}」到「${item.right_name}」？`)) return;
-          await request(`/projects/${item.right_id}/merge`, 'POST', { fromId: item.left_id });
-          await Promise.all([refresh(), open(item.right_id)]);
-        });
-      } else {
-        button(line, `#${item.id} ${item.name}`, () => open(item.id));
-        el('span', `${labels[item.status]} · ${item.mention_count} 条来源提及${item.website_host ? ` · ${item.website_host}` : ''}`, line);
+    const filters = Object.fromEntries(new FormData(search));
+    history.replaceState({ ...history.state, businessList: { ...filters, page, duplicates } }, '');
+    duplicatesButton.textContent = duplicates ? '返回项目列表' : '疑似重复';
+    listNotice.textContent = '';
+    list.setAttribute('aria-busy', 'true');
+    try {
+      const params = new URLSearchParams({ ...filters, page });
+      const rows = await request(`${duplicates ? '/duplicates' : '/projects'}?${params}`);
+      if (seq !== listSeq) return;
+      list.replaceChildren();
+      if (!rows.length) el('div', duplicates ? '没有疑似重复。' : '没有符合条件的项目。', list).className = 'forum-cell meta';
+      for (const item of rows) {
+        const line = el('article', null, list);
+        line.className = 'topic-row inbox-row';
+        const main = el('div', null, line);
+        main.className = 'topic-main';
+        if (duplicates) {
+          projectLink(main, item.left_id, `${item.left_name} · ${item.left_host || '无官网'}`);
+          projectLink(main, item.right_id, `${item.right_name} · ${item.right_host || '无官网'}`);
+          button(main, '合并左侧到右侧', async () => {
+            if (!confirm(`确认合并「${item.left_name}」到「${item.right_name}」？`)) return;
+            await request(`/projects/${item.right_id}/merge`, 'POST', { fromId: item.left_id });
+            location.assign(detailUrl(item.right_id));
+          });
+        } else {
+          const title = projectLink(main, item.id, item.name);
+          const meta = el('div', null, main);
+          meta.className = 'topic-meta';
+          el('span', labels[item.status], meta).className = 'topic-node';
+          el('span', `${item.mention_count} 条来源提及`, meta);
+          if (item.website_host) el('span', item.website_host, meta);
+          line.onclick = event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.target.closest('a') || window.getSelection()?.toString()) return;
+            title.click();
+          };
+        }
       }
+      paging.replaceChildren();
+      if (page > 1) button(paging, '上一页', () => { page--; return refresh(); });
+      el('span', `第 ${page} 页`, paging).setAttribute('aria-current', 'page');
+      if (rows.length === 50) button(paging, '下一页', () => { page++; return refresh(); });
+    } catch (err) {
+      if (seq === listSeq) {
+        list.replaceChildren();
+        paging.replaceChildren();
+        listNotice.textContent = `项目列表加载失败：${err.message}`;
+        button(paging, '重试', refresh);
+      }
+    } finally {
+      if (seq === listSeq) list.removeAttribute('aria-busy');
     }
-    const paging = row(list);
-    if (currentPage > 1) button(paging, '上一页', () => { page--; return refresh(); });
-    el('span', `第 ${currentPage} 页`, paging);
-    if (rows.length === 50) button(paging, '下一页', () => { page++; return refresh(); });
   }
   async function open(id) {
     const seq = ++detailSeq;
     const item = await request(`/projects/${id}`);
     if (seq !== detailSeq) return;
-    selected = id;
+    $('#businessDetailTitle').textContent = `#${item.id} ${item.name}`;
     detail.replaceChildren();
-    el('h3', `#${item.id} ${item.name}`, detail);
-    if (item.website_url) link(el('p', '官网候选（未核验）：', detail), item.website_url);
-    const edit = row(detail);
+    const settings = el('section', null, detail);
+    settings.className = 'forum-cell topic-detail-content';
+    if (item.website_url) link(el('p', '官网候选（未核验）：', settings), item.website_url);
+    const edit = row(settings);
     const name = el('input', null, edit); name.value = item.name; name.maxLength = 160; name.setAttribute('aria-label', '项目名');
     const status = el('select', null, edit); status.setAttribute('aria-label', '审核状态');
     for (const [value, label] of Object.entries(labels)) el('option', label, status).value = value;
     status.value = item.status;
-    const notes = el('textarea', null, detail); notes.value = item.china_notes; notes.placeholder = '中国市场备注（仅人工填写）'; notes.maxLength = 10000; notes.setAttribute('aria-label', '中国市场备注');
-    const actions = row(detail);
+    const notes = el('textarea', null, settings); notes.value = item.china_notes; notes.placeholder = '中国市场备注（仅人工填写）'; notes.maxLength = 10000; notes.setAttribute('aria-label', '中国市场备注');
+    const actions = row(settings);
     button(actions, '保存项目', async () => {
       await request(`/projects/${id}`, 'PATCH', { name: name.value, status: status.value, china_notes: notes.value });
-      await Promise.all([refresh(), open(id)]);
+      await open(id);
     });
     button(actions, '合并其他项目到这里', async () => {
       const fromId = prompt('输入要合并进来的项目 ID');
       if (!fromId || !confirm(`确认合并 #${fromId} 到 #${id}？`)) return;
       await request(`/projects/${id}/merge`, 'POST', { fromId });
-      await Promise.all([refresh(), open(id)]);
+      await open(id);
     });
     for (const merge of item.merges) {
       button(actions, `撤销合并 #${merge.from_id} ${merge.from_name}`, async () => {
         if (!confirm('恢复原项目与其来源提及？')) return;
         await request(`/projects/${id}/merges/${merge.id}/undo`, 'POST', {});
-        await Promise.all([refresh(), open(id)]);
+        await open(id);
       });
     }
     const checks = [];
     for (const mention of item.mentions) {
       const section = el('section', null, detail);
-      section.className = 'card';
+      section.className = 'forum-cell topic-detail-content';
       const heading = row(section);
       if (item.mentions.length > 1 && !item.merges.length) {
         const check = el('input', null, heading); check.type = 'checkbox'; check.setAttribute('aria-label', `选择来源提及 ${mention.url}`);
@@ -123,6 +164,7 @@
         button(tools, `提取记录 #${ev.extraction_id}`, async () => {
           const record = await request(`/extractions/${ev.extraction_id}`);
           const snapshot = $('#businessSnapshot');
+          snapshotNotice.textContent = '';
           snapshot.replaceChildren();
           el('h3', `提取 #${record.id} · ${record.status} · ${record.model || '无模型'}`, snapshot);
           el('p', new Date(record.created_at).toLocaleString(), snapshot);
@@ -132,7 +174,7 @@
           if (record.text_snapshot?.trim()) button(snapshot, '从此快照重新提取', async () => {
             const result = await request(`/extractions/${record.id}/reextract`, 'POST', {});
             el('p', `提取 #${result.id} · ${result.status} · ${result.projects ?? 0} 个项目`, snapshot);
-            await Promise.all([refresh(), open(id)]);
+            await open(id);
           });
           $('#businessSnapshotDialog').showModal();
         });
@@ -150,19 +192,34 @@
       const name = prompt('新项目名称');
       if (!name) return;
       const result = await request(`/projects/${id}/split`, 'POST', { name, mentionIds });
-      await Promise.all([refresh(), open(result.projectId)]);
+      location.replace(detailUrl(result.projectId));
     });
   }
   search.onsubmit = event => {
-    event.preventDefault(); page = 1; duplicates = false; $('#businessDuplicates').textContent = '疑似重复'; refresh().catch(err => { notice.textContent = err.message; });
+    event.preventDefault();
+    page = 1;
+    duplicates = false;
+    refresh();
   };
-  $('#businessDuplicates').onclick = () => {
-    duplicates = !duplicates; page = 1;
-    $('#businessDuplicates').textContent = duplicates ? '返回项目列表' : '疑似重复';
-    refresh().catch(err => { notice.textContent = err.message; });
+  duplicatesButton.onclick = () => {
+    duplicates = !duplicates;
+    page = 1;
+    refresh();
   };
-  window.loadBusiness = () => {
-    refresh().catch(err => { notice.textContent = err.message; });
-    if (selected) open(selected).catch(err => { detail.replaceChildren(); notice.textContent = err.message; });
+  $('#businessReturn').onclick = event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const previous = window.navigation?.entries()[window.navigation.currentEntry.index - 1];
+    const url = previous?.url ? new URL(previous.url) : null;
+    if (url?.origin === location.origin && url.pathname === '/' && url.hash === '#business') {
+      event.preventDefault();
+      history.back();
+    }
+  };
+  window.loadBusiness = refresh;
+  window.loadBusinessDetail = id => {
+    detailNotice.textContent = '正在加载项目详情…';
+    open(id).then(() => { detailNotice.textContent = ''; }).catch(err => {
+      detailNotice.textContent = `项目详情加载失败：${err.message}`;
+    });
   };
 })();

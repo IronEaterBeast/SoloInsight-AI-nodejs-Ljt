@@ -114,20 +114,51 @@ test('business SSE, source configuration, dashboard and reprocessing', { timeout
     assert.ok(detail.mentions[0].evidence.some(e => e.value === '$19' && e.quote === quote));
     browser = await chromium.launch({ channel: 'chrome', headless: true });
     const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
     await page.goto(`${base}/#manage`);
     await page.getByRole('button', { name: '展开', exact: true }).click();
     assert.equal(await page.getByRole('combobox', { name: '分析类型' }).inputValue(), 'business');
-    await page.getByRole('combobox', { name: '分析类型' }).selectOption('mixed');
-    await page.waitForResponse(resp => resp.url().includes('/api/crawl-sites/tree') && resp.ok());
+    await Promise.all([
+      page.waitForResponse(resp => resp.url().includes('/api/crawl-sites/tree') && resp.ok()),
+      page.getByRole('combobox', { name: '分析类型' }).selectOption('mixed'),
+    ]);
     assert.equal(db.getSourceById(first.id).analysis_type, 'mixed');
     await page.getByRole('tab', { name: '商业情报' }).click();
-    await page.getByRole('button', { name: `#${projects[0].id} ${name}`, exact: true }).click();
-    await page.getByText('定价：$19', { exact: true }).first().waitFor();
-    await page.getByRole('combobox', { name:'审核状态' }).last().selectOption('favorite');
-    await page.getByRole('button', { name:'保存项目' }).click();
-    await page.getByText('收藏 · 1 条来源提及', { exact: false }).waitFor();
+    const listPanel = page.locator('#panel-business');
+    const detailPanel = page.locator('#panel-business-detail');
+    const search = listPanel.getByRole('textbox', { name: '搜索商业项目' });
+    await search.fill(name);
+    await listPanel.getByRole('button', { name: '筛选', exact: true }).click();
+    const title = `#${projects[0].id} ${name}`;
+    const detailPath = `/business/projects/${projects[0].id}`;
+    const projectLink = listPanel.getByRole('link', { name: title, exact: true });
+    assert.equal(await projectLink.getAttribute('href'), detailPath);
+    assert.equal(await detailPanel.isVisible(), false);
+    await projectLink.click();
+    await page.waitForURL(`${base}${detailPath}`);
+    await detailPanel.getByText('定价：$19', { exact: true }).first().waitFor();
+    assert.equal(await listPanel.isVisible(), false);
+    await detailPanel.getByRole('combobox', { name: '审核状态' }).selectOption('favorite');
+    await Promise.all([
+      page.waitForResponse(resp => resp.url().endsWith(`/api${detailPath}`) && resp.request().method() === 'GET' && resp.ok()),
+      detailPanel.getByRole('button', { name: '保存项目' }).click(),
+    ]);
+    await page.reload();
+    assert.equal(await detailPanel.getByRole('combobox', { name: '审核状态' }).inputValue(), 'favorite');
+    await page.getByRole('link', { name: '返回商业情报' }).click();
+    await page.waitForURL(`${base}/#business`);
+    await listPanel.locator('.topic-node').filter({ hasText: /^收藏$/ }).waitFor();
+    assert.equal(await search.inputValue(), name);
+    assert.equal(await detailPanel.isVisible(), false);
+    await projectLink.click();
+    await page.waitForURL(`${base}${detailPath}`);
+    await page.goBack();
+    assert.equal(await search.inputValue(), name);
+    await page.goto(`${base}/business/projects/999999`);
+    await detailPanel.getByText('项目详情加载失败：', { exact: false }).waitFor();
+    assert.equal(await listPanel.isVisible(), false);
     assert.deepEqual(errors, []);
     fail = false;
     const mixedUrl = `${base}/mixed`;

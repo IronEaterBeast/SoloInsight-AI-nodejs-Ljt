@@ -1239,13 +1239,16 @@
       .home-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
 
-    #panel-opportunity-inbox { font-size: 17px; }
-    #panel-opportunity-inbox .forum-cell { padding: 12px 16px; }
-    #panel-opportunity-inbox .forum-cell h2 { font-size: 24px; }
-    #panel-opportunity-inbox .inbox-segments button { padding: 8px 12px; font-size: 16px; line-height: 1.4; }
-    #panel-opportunity-inbox .inbox-row { padding: 14px 16px; }
-    #panel-opportunity-inbox .inbox-title { color: var(--ink); font-size: 20px; line-height: 1.4; font-weight: 600; }
-    #panel-opportunity-inbox .topic-meta { gap: 3px 8px; margin-top: 4px; font-size: 15px; line-height: 1.5; }
+    .inbox-panel { font-size: 17px; }
+    .inbox-panel .forum-cell { padding: 12px 16px; }
+    .inbox-panel .forum-cell h2 { font-size: 24px; }
+    .inbox-panel .inbox-segments button { padding: 8px 12px; font-size: 16px; line-height: 1.4; }
+    .inbox-panel .inbox-row { padding: 14px 16px; }
+    .inbox-panel .inbox-title { color: var(--ink); font-size: 20px; line-height: 1.4; font-weight: 600; }
+    .inbox-panel .topic-meta { gap: 3px 8px; margin-top: 4px; font-size: 15px; line-height: 1.5; }
+    #businessSearch { margin-top: 10px; }
+    #businessDetailNotice:not(:empty) { padding: 10px; }
+    #businessSnapshot pre { overflow-wrap: anywhere; }
     .opportunity-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
     .inbox-note-preview:not([hidden]) {
       display: -webkit-box;
@@ -1256,19 +1259,19 @@
     }
     #opportunityNotesText { min-height: 220px; }
     #opportunityNotesError:not([hidden]) { display: block; }
-    #panel-opportunity-inbox .topic-node,
-    #panel-opportunity-inbox .topic-count,
+    .inbox-panel .topic-node,
+    .inbox-panel .topic-count,
     #panel-opportunity-inbox .text-action { font-size: 15px; line-height: 1.4; }
     #panel-opportunity-inbox .text-action { padding: 2px 4px; }
     #panel-opportunity-inbox .advanced-filter-fields { min-width: 0; }
     #panel-opportunity-inbox .advanced-filter-fields > * { max-width: 100%; }
-    #panel-opportunity-inbox .forum-pages,
-    #panel-opportunity-inbox .forum-pages .meta { font-size: 15px; }
+    .inbox-panel .forum-pages,
+    .inbox-panel .forum-pages .meta { font-size: 15px; }
     @media (max-width: 480px) {
-      #panel-opportunity-inbox .inbox-row { flex-wrap: wrap; }
-      #panel-opportunity-inbox .topic-main { flex-basis: calc(100% - 54px); }
-      #panel-opportunity-inbox .inbox-title { padding-inline-end: 0; }
-      #panel-opportunity-inbox .topic-count { position: static; margin-inline-start: 54px; }
+      .inbox-panel .inbox-row { flex-wrap: wrap; }
+      .inbox-panel .topic-main { flex-basis: calc(100% - 54px); }
+      .inbox-panel .inbox-title { padding-inline-end: 0; }
+      .inbox-panel .topic-count { position: static; margin-inline-start: 54px; }
     }
   </style>
 </head>
@@ -1288,7 +1291,7 @@
       <button class="tab" data-tab="manage" role="tab" aria-selected="false">采集管理</button>
       <button class="tab" data-tab="stats" role="tab" aria-selected="false">统计</button>
       <button class="tab" data-tab="post-comparison" role="tab" aria-selected="false">帖子对比</button>
-      <button class="tab" data-tab="business" role="tab" aria-selected="false" aria-controls="panel-business">商业情报</button>
+      <button class="tab" id="businessTab" data-tab="business" role="tab" aria-selected="false" aria-controls="panel-business">商业情报</button>
       <button class="tab" data-tab="radar" role="tab" aria-selected="false">垂直市场雷达</button>
       <button class="tab" data-tab="trends" role="tab" aria-selected="false">Google Trends 飙升词</button>
       <button class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
@@ -1337,7 +1340,7 @@
       </div>
     </section>
 
-    <section id="panel-opportunity-inbox" class="panel forum-panel forum-box" role="tabpanel" aria-labelledby="opportunityInboxTab">
+    <section id="panel-opportunity-inbox" class="panel forum-panel forum-box inbox-panel" role="tabpanel" aria-labelledby="opportunityInboxTab">
       <div id="opportunityNotice" class="notice"></div>
       <div class="home-toolbar forum-cell">
         <h2>机会收件箱</h2>
@@ -2017,20 +2020,28 @@
         <div id="experimentStats"></div>
       </div>
     </section>
-    <section class="panel" id="panel-business" role="tabpanel">
-      <div class="card">
+    <section class="panel forum-panel forum-box inbox-panel" id="panel-business" role="tabpanel" aria-labelledby="businessTab">
+      <div class="forum-cell">
         <h2>海外商业项目情报</h2>
         <form id="businessSearch" class="row">
           <input name="q" placeholder="搜索项目或官网域名" maxlength="200" aria-label="搜索商业项目">
           <select name="status" aria-label="审核状态"><option value="">全部</option><option value="unread">未审核</option><option value="favorite">收藏</option><option value="ignored">忽略</option></select>
           <button>筛选</button><button id="businessDuplicates" type="button" class="secondary">疑似重复</button>
         </form>
-        <p id="businessNotice" role="status"></p>
-        <div id="businessList"></div>
+        <div id="businessNotice" role="status"></div>
+      </div>
+      <div id="businessList"></div>
+      <nav id="businessPages" class="forum-pages" aria-label="商业项目分页"></nav>
+    </section>
+    <section class="panel forum-panel forum-box" id="panel-business-detail" aria-label="商业项目详情">
+      <div class="forum-cell">
+        <nav class="topic-breadcrumb" aria-label="面包屑"><a href="/#business" id="businessReturn">返回商业情报</a></nav>
+        <h2 class="topic-detail-title" id="businessDetailTitle">商业项目详情</h2>
+        <div id="businessDetailNotice" role="status"></div>
       </div>
       <div id="businessDetail"></div>
       <dialog id="businessSnapshotDialog" style="max-width:min(780px,90vw)">
-        <form method="dialog"><button>关闭</button></form><div id="businessSnapshot"></div>
+        <form method="dialog"><button>关闭</button></form><div id="businessSnapshotNotice" role="status"></div><div id="businessSnapshot"></div>
       </dialog>
     </section>
   </main>
@@ -2918,7 +2929,7 @@
         localStorage.removeItem('opportunityValidationMode');
         renderOpportunityMode();
       }
-      if (opportunityDetailId != null) {
+      if (opportunityDetailId != null || businessDetailId != null) {
         location.assign(`/#${tab}`);
         return true;
       }
@@ -5803,6 +5814,7 @@ uniqueLinks`;
 
     let inboxSegment = 'pending';
     let inboxRequest = 0;
+    const businessDetailId = location.pathname.match(/^\/business\/projects\/([1-9]\d*)\/?$/)?.[1] ?? null;
     const opportunityDetailId = Number(location.pathname.match(/^\/opportunities\/(\d+)\/?$/)?.[1]) || null;
     let restoreInboxScroll = null;
     let detailRequest = 0;
@@ -8185,7 +8197,7 @@ uniqueLinks`;
       else setOpportunityLabel(opportunityDetailId, label).catch((err) => showOpportunityNotice(err.message, 'error'));
     });
     $('.site-header a').addEventListener('click', (event) => {
-      if (opportunityDetailId == null && isPlainClick(event)) {
+      if (opportunityDetailId == null && businessDetailId == null && isPlainClick(event)) {
         event.preventDefault();
         setActiveTab('opportunities');
       }
@@ -8834,16 +8846,19 @@ uniqueLinks`;
     renderOpportunityMode();
     const availableTabs = new Set([...document.querySelectorAll('.tab')].map((tab) => tab.dataset.tab));
     const requestedTab = String(window.location.hash || '').replace(/^#/, '') || sessionStorage.getItem('activeTab') || 'opportunities';
-    if (opportunityDetailId != null) {
-      state.activeTab = 'opportunity-detail';
+    if (opportunityDetailId != null || businessDetailId != null) {
+      const isBusinessDetail = businessDetailId != null;
+      const tab = isBusinessDetail ? $('#businessTab') : $('#opportunityInboxTab');
+      state.activeTab = isBusinessDetail ? 'business-detail' : 'opportunity-detail';
       $('#panel-opportunities').classList.remove('active');
-      $('#panel-opportunity-detail').classList.add('active');
+      $(`#panel-${state.activeTab}`).classList.add('active');
       $('.tabs .active').classList.remove('active');
       $('.tabs [aria-selected="true"]').setAttribute('aria-selected', 'false');
-      $('#opportunityInboxTab').classList.add('active');
-      $('#opportunityInboxTab').setAttribute('aria-selected', 'true');
-      $('#opportunityInboxTab').setAttribute('aria-controls', 'panel-opportunity-detail');
-      loadOpportunityDetail();
+      tab.classList.add('active');
+      tab.setAttribute('aria-selected', 'true');
+      tab.setAttribute('aria-controls', `panel-${state.activeTab}`);
+      if (isBusinessDetail) window.loadBusinessDetail(businessDetailId);
+      else loadOpportunityDetail();
     } else {
       if (requestedTab === 'opportunity-inbox') {
         restoreInboxSnapshot();
@@ -8861,6 +8876,7 @@ uniqueLinks`;
       }
       if (!setActiveTab(availableTabs.has(requestedTab) ? requestedTab : 'opportunities')) setActiveTab('opportunities');
       window.addEventListener('pageshow', (event) => {
+        if (event.persisted && state.activeTab === 'business') window.loadBusiness();
         if (event.persisted && state.activeTab === 'opportunity-inbox' && sessionStorage.getItem('refreshInboxOnReturn')) {
           sessionStorage.removeItem('refreshInboxOnReturn');
           restoreInboxScroll = window.scrollY;
